@@ -1,5 +1,6 @@
 /target
 /design/build
+/kit/gleam/*/build
 .env
 *.local
 /tests/e2e/.build/

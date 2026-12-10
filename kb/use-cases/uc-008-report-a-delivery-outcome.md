@@ -4,7 +4,7 @@ title: "UC-008 Report a delivery outcome"
 description: "Dispatching carrier records delivery or permanent delivery failure for a dispatched shipment."
 tags: [shipping, command, delivery]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T12:36:00-03:00" }
 x-spec-id: UC-008
 x-spec-operation-kind: command
 x-spec-trigger: actor
@@ -48,8 +48,9 @@ The [carrier](../concepts/carrier.md) is authenticated ([FR-GEN-001](../requirem
 - **2b. Order number differs from every stored shipment, or shipment stands in `awaiting picking`, `picked`, `unfulfillable`, or `cancelled`.** Shipping refuses locally while preserving state ([BR-SHP-011](../rules/br-shp-011-one-delivery-outcome.md)).
 - **2c. Reporting carrier differs from dispatching carrier.** Shipping refuses locally while preserving state ([BR-SHP-014](../rules/br-shp-014-dispatching-carrier-authority.md)).
 - **2d. Reported delivery timestamp falls earlier than physical `handover timestamp` or later than `current Shop time`.** Shipping refuses locally while preserving state ([BR-SHP-013](../rules/br-shp-013-delivery-outcome-timestamp.md)).
-- **2e. Failure reason differs from `recipient absent`, `parcel damaged`, and `parcel lost`.** Shipping refuses locally while preserving state ([delivery outcome](../concepts/delivery-outcome.md#failure-reason)).
-- **2f. Outcome type differs from `delivered` and `failed`.** Shipping refuses locally while preserving state ([delivery outcome](../concepts/delivery-outcome.md)).
+- **2e. Failure reason is missing or differs from `recipient absent`, `parcel damaged`, and `parcel lost` when outcome is `failed`.** Shipping refuses locally with `failure-reason-unknown` while preserving state ([delivery outcome](../concepts/delivery-outcome.md#failure-reason)).
+- **2f. Outcome type differs from `delivered` and `failed`.** Shipping refuses locally with `delivery-outcome-unknown` while preserving state ([delivery outcome](../concepts/delivery-outcome.md)).
+- **2g. Outcome is `delivered` and `delivered_at` is missing.** Shipping refuses locally with `delivery-timestamp-missing` while preserving state ([BR-SHP-013](../rules/br-shp-013-delivery-outcome-timestamp.md)).
 
 # Refusal outcomes
 
@@ -59,6 +60,7 @@ The [carrier](../concepts/carrier.md) is authenticated ([FR-GEN-001](../requirem
 | Shipment stage requires `dispatched` | [BR-SHP-011](../rules/br-shp-011-one-delivery-outcome.md) | Preserved | — |
 | Reporting carrier differs from dispatching carrier | [BR-SHP-014](../rules/br-shp-014-dispatching-carrier-authority.md) | Preserved | — |
 | Delivery outcome type requires `delivered` or `failed` | [delivery outcome](../concepts/delivery-outcome.md) | Preserved | — |
+| Delivery timestamp missing on `delivered` outcome | [BR-SHP-013](../rules/br-shp-013-delivery-outcome-timestamp.md) | Preserved | — |
 | Delivery timestamp falls earlier than physical handover timestamp or later than current Shop time | [BR-SHP-013](../rules/br-shp-013-delivery-outcome-timestamp.md) | Preserved | — |
 | Failure reason requires `recipient absent`, `parcel damaged`, or `parcel lost` | [delivery outcome](../concepts/delivery-outcome.md#failure-reason) | Preserved | — |
 | Delivery outcome conflict | [BR-SHP-011](../rules/br-shp-011-one-delivery-outcome.md), [BR-GEN-001](../rules/br-gen-001-repeated-requests.md) | Preserved | — |

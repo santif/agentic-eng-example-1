@@ -129,6 +129,7 @@ paths:
         - "unsupported-media-type"
         - "request-unreadable"
         - "delivery-outcome-unknown"
+        - "delivery-timestamp-missing"
         - "failure-reason-unknown"
         - "shipment-not-found"
         - "not-the-dispatching-carrier"
@@ -164,7 +165,7 @@ paths:
         "415":
           description: "Unsupported media type."
         "422":
-          description: "Unknown outcome/failure reason or delivery timestamp out of bounds."
+          description: "Unknown outcome/failure reason, missing delivered_at, or delivery timestamp out of bounds."
         "503":
           description: "Shipping unavailable."
 

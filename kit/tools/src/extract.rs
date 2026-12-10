@@ -1,20 +1,11 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use walkdir::WalkDir;
 
 use crate::config::WorkspacePaths;
-
-struct TempDirGuard(PathBuf);
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
     let kit_dir = ws.kit_dir();
@@ -34,15 +25,15 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
         return Ok(errors);
     }
 
-    // 3. Isolated temporary extraction build & test
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let scratch_root =
-        std::env::temp_dir().join(format!("specctl-extract-{}-{nonce}", std::process::id()));
+    // 3. Isolated extraction build & test inside persistent target/extract-check/
+    let extract_root = ws.root.join("target").join("extract-check");
+    let scratch_root = extract_root.join("workspace");
+    let cargo_target = extract_root.join("target");
+    if scratch_root.exists() {
+        fs::remove_dir_all(&scratch_root)?;
+    }
     fs::create_dir_all(&scratch_root)?;
-    let _guard = TempDirGuard(scratch_root.clone());
+    fs::create_dir_all(&cargo_target)?;
 
     let copied_kit = scratch_root.join("kit");
     copy_dir_filtered(&kit_dir, &copied_kit)?;
@@ -91,7 +82,7 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
         let status = Command::new("cargo")
             .args(["test", "--workspace", "--offline"])
             .current_dir(&scratch_root)
-            .env("CARGO_TARGET_DIR", scratch_root.join("target"))
+            .env("CARGO_TARGET_DIR", &cargo_target)
             .status()
             .context("failed to invoke cargo for standalone extraction test")?;
         if !status.success() {
@@ -102,23 +93,36 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
     // 4. Standalone Gleam package checks if kit/gleam/* exists
     let gleam_dir = copied_kit.join("gleam");
     if gleam_dir.is_dir() {
-        for entry in fs::read_dir(&gleam_dir)? {
-            let entry = entry?;
-            let pkg_dir = entry.path();
-            if pkg_dir.is_dir() && pkg_dir.join("gleam.toml").is_file() {
-                let status = Command::new("gleam")
-                    .arg("test")
-                    .current_dir(&pkg_dir)
-                    .status()
-                    .with_context(|| {
-                        format!("failed to run `gleam test` in {}", pkg_dir.display())
-                    })?;
-                if !status.success() {
-                    errors.push(format!(
-                        "standalone extraction `gleam test` failed for kit/gleam/{}",
-                        entry.file_name().to_string_lossy()
-                    ));
-                }
+        let mut pkg_dirs: Vec<std::path::PathBuf> = fs::read_dir(&gleam_dir)?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && p.join("gleam.toml").is_file())
+            .collect();
+        pkg_dirs.sort();
+
+        for pkg_dir in pkg_dirs {
+            let pkg_name = pkg_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // Reuse cached Hex packages if already downloaded in source kit/gleam/<pkg>/build/packages
+            let src_packages = kit_dir
+                .join("gleam")
+                .join(&pkg_name)
+                .join("build")
+                .join("packages");
+            if src_packages.is_dir() {
+                copy_dir_all(&src_packages, &pkg_dir.join("build").join("packages"))?;
+            }
+            let status = Command::new("gleam")
+                .arg("test")
+                .current_dir(&pkg_dir)
+                .status()
+                .with_context(|| format!("failed to run `gleam test` in {}", pkg_dir.display()))?;
+            if !status.success() {
+                errors.push(format!(
+                    "standalone extraction `gleam test` failed for kit/gleam/{pkg_name}"
+                ));
             }
         }
     }
@@ -255,6 +259,21 @@ fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<()> {
         let target = dst.join(entry.file_name());
         if p.is_dir() {
             copy_dir_filtered(&p, &target)?;
+        } else if p.is_file() {
+            fs::copy(&p, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let p = entry.path();
+        let target = dst.join(entry.file_name());
+        if p.is_dir() {
+            copy_dir_all(&p, &target)?;
         } else if p.is_file() {
             fs::copy(&p, &target)?;
         }

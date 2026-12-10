@@ -64,9 +64,6 @@ extra_field_schemas:
         problem:
           type: string
           enum:
-            - "picker-id-blank"
-            - "request-identifier-blank"
-            - "order-number-blank"
             - "product-code-blank"
         line_position: { type: integer, minimum: 1 }
 
@@ -261,7 +258,7 @@ refusals:
     status: 400
     scope: "shipping"
     extra_fields: ["problems"]
-    description: "Malformed fields in picking-result submission (blank picker/order/request-id/product-code)."
+    description: "Malformed product code in picking-result submission (blank product_code on one or more lines)."
   not-the-dispatching-carrier:
     status: 403
     scope: "shipping"
@@ -328,10 +325,14 @@ refusals:
     status: 422
     scope: "shipping"
     description: "Delivery outcome is not delivered or failed."
+  delivery-timestamp-missing:
+    status: 422
+    scope: "shipping"
+    description: "Delivery outcome delivered requires a delivered_at timestamp (UC-008)."
   failure-reason-unknown:
     status: 422
     scope: "shipping"
-    description: "Failure reason is not recipient-absent, parcel-damaged, or parcel-lost."
+    description: "Failure reason is missing or not recipient-absent, parcel-damaged, or parcel-lost."
   delivery-timestamp-out-of-bounds:
     status: 422
     scope: "shipping"

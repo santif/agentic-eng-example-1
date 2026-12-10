@@ -4,7 +4,7 @@ title: "payment"
 description: "A payment is the financial record tracking authorization attempts, capture, voiding, and refund payouts for one order."
 tags: [billing, ordering, subject, payment, lifecycle]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T12:36:00-03:00" }
 x-spec-concept-kind: subject
 x-spec-owner-context: billing
 ---
@@ -48,10 +48,14 @@ Forward-only categorization scheme partitioning every payment into one stage:
 | :---- | :---- |
 | `open` | Awaiting authorization; customer may initiate attempts strictly prior to cut-off. |
 | `authorized` | One attempt succeeded; maximum total is reserved. |
+| `capture failed` | Provider permanently refused capture (`CAP-<order>` or `0.00` `VOID-<order>`); automatic retries are halted and escalated to manual staff operations ([ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)). |
+| `void failed` | Provider permanently refused void (`VOID-<order>`) following order cancellation; automatic retries are halted and escalated to manual staff operations ([ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)). |
 | `captured` | Final total settled and remainder released; eligible for refund payouts (terminal stage). |
 | `lapsed` | Cut-off passed with settled declined attempts only (terminal). |
 | `closed` | Order cancelled while payment stood `open` (terminal). |
 | `voided` | Authorization fully released following order cancellation (terminal). |
+
+`capture failed` and `void failed` are internal operational escalation stages; Billing announces no customer-facing event upon entering them, so [UC-010](../use-cases/uc-010-track-an-order.md) continues displaying payment status `authorized` until staff resolve the escalation and settlement completes.
 
 # Stage properties
 
@@ -64,7 +68,9 @@ Every row lists the full set of properties present in that stage (and sub-stage 
 | `open` (attempt awaiting reply with pending cancellation) | Payment header; zero or more settled `declined` attempts; one active `awaiting reply` attempt with its permanent provider instruction identifier; pending cancellation record from [BIL-R002](../reactions/billing.md#bil-r002-handle-order-cancellation) |
 | `authorized` (awaiting capture) | Payment header; settled attempts comprising one `authorized` attempt and zero or more `declined` attempts; [authorized amount](#authorized-amount) |
 | `authorized` (capture in progress) | Payment header; settled attempts comprising one `authorized` attempt and zero or more `declined` attempts; [authorized amount](#authorized-amount); target [final total](order-total.md#final-total) and permanent capture (or full-release) instruction identifier awaiting provider settlement ([BIL-R003](../reactions/billing.md#bil-r003-capture-payment)); set of held [refunds](refund.md) identified by [refund reference](refund-reference.md) ([BIL-R004](../reactions/billing.md#bil-r004-pay-refund)) |
-| `captured` | Payment header; settled attempts comprising one `authorized` attempt and zero or more `declined` attempts; authorized amount; [captured amount](#captured-amount); [released amount](#released-amount); [refunded amount](#refunded-amount); set of paid [refund references](refund-reference.md); set of pending refund payout instructions (each carrying its [refund reference](refund-reference.md) and amount awaiting provider settlement, strictly disjoint from the paid refund references set) |
+| `capture failed` | Payment header; settled attempts comprising one `authorized` attempt and zero or more `declined` attempts; [authorized amount](#authorized-amount); target [final total](order-total.md#final-total) and failed permanent capture (or `0.00` void) instruction identifier; any held [refunds](refund.md) recorded prior to permanent failure; recorded `provider-instruction-failed` escalation |
+| `void failed` | Payment header; settled attempts comprising one `authorized` attempt and zero or more `declined` attempts; [authorized amount](#authorized-amount); failed permanent void instruction identifier (`VOID-<order>`); recorded `provider-instruction-failed` escalation |
+| `captured` | Payment header; settled attempts comprising one `authorized` attempt and zero or more `declined` attempts; authorized amount; [captured amount](#captured-amount); [released amount](#released-amount); [refunded amount](#refunded-amount); set of paid [refund references](refund-reference.md); set of pending refund payout instructions (each carrying its [refund reference](refund-reference.md) and amount awaiting provider settlement, strictly disjoint from the paid refund references set); set of permanently failed refund payout instructions (halted and escalated per [ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)) |
 | `lapsed` | Payment header; settled `declined` attempts (zero or more) |
 | `closed` | Payment header; settled `declined` attempts (zero or more) |
 | `voided` | Payment header; settled attempts comprising one `authorized` attempt and zero or more `declined` attempts; [released amount](#released-amount) (equal to prior authorized amount) |
