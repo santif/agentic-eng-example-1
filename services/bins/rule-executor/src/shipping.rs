@@ -752,7 +752,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
             );
             r.row(
                 6,
-                r#"| `" TRACK-22"` (leading `U+0020`) | refused (leading `U+0020` space) |"#,
+                r#"| `" TRACK-22"` (leading `U+0020`) | refused (non-visible leading character) |"#,
                 || {
                     ensure!(
                         !shipment::is_valid_tracking_number(" TRACK-22"),
@@ -763,7 +763,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
             );
             r.row(
                 7,
-                r#"| `"TRACK-22 "` (trailing `U+0020`) | refused (trailing `U+0020` space) |"#,
+                r#"| `"TRACK-22 "` (trailing `U+0020`) | refused (non-visible trailing character) |"#,
                 || {
                     ensure!(
                         !shipment::is_valid_tracking_number("TRACK-22 "),
@@ -774,11 +774,11 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
             );
             r.row(
                 8,
-                r#"| `"\u{00A0}TRACK-22\u{00A0}"` (leading and trailing `U+00A0`, neither `U+0020` nor control) | allowed |"#,
+                r#"| `"\u{00A0}TRACK-22\u{00A0}"` (leading and trailing Unicode `White_Space` `U+00A0`) | refused (non-visible boundary character) |"#,
                 || {
                     ensure!(
-                        shipment::is_valid_tracking_number("\u{00A0}TRACK-22\u{00A0}"),
-                        "leading/trailing U+00A0 allowed"
+                        !shipment::is_valid_tracking_number("\u{00A0}TRACK-22\u{00A0}"),
+                        "leading/trailing Unicode White_Space U+00A0 refused"
                     );
                     Ok(())
                 },

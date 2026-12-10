@@ -520,8 +520,10 @@ pub fn br_shp_009_row_7_trailing_ascii_space_refused_test() {
   assert shipment.is_valid_tracking_number("TRACK-22 ") == False
 }
 
-pub fn br_shp_009_row_8_leading_trailing_nbsp_allowed_test() {
-  assert shipment.is_valid_tracking_number("\u{00A0}TRACK-22\u{00A0}") == True
+pub fn br_shp_009_row_8_leading_trailing_nbsp_refused_test() {
+  assert shipment.is_valid_tracking_number("\u{00A0}TRACK-22\u{00A0}") == False
+  assert shipment.is_valid_tracking_number("\u{3000}TRACK-22") == False
+  assert shipment.is_valid_tracking_number("TRACK-22\u{2003}") == False
 }
 
 pub fn br_shp_009_row_9_c0_control_char_refused_test() {

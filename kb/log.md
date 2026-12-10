@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+- Restored visible-boundary requirement in `BR-SHP-009` (`tracking number` form): keeps `1..=64` Unicode code points and C0/DEL/C1 control-character rejection while refusing any Unicode `White_Space` (including `U+00A0`) at first or last position across KB, Gleam (explicit Unicode `White_Space` code-point set), Rust (`str::trim()`), and `rule-executor`.
 - Remediated cross-layer drift in `BR-SHP-009` (`tracking number` form): aligned KB, OpenAPI/event schemas, Gleam, Rust, and `rule-executor` (`AC-RULE-SHIPPING`: 15 rules, 60 rows) on `1..=64` Unicode code points, no leading/trailing `U+0020` (removing divergent `trim()`), and full C0/DEL/C1 control-character rejection.
 - Bound all 12 `BR-ORD-027` `# Examples` rows in `rule-executor` (`AC-RULE-ORDERING`: 29 rules, 105 rows) and added `AC-SCENARIO-DELIVERY-NOTE` for `tests/e2e/06-delivery-note.hurl`.
 - Added optional `delivery note` property to `order` and `shipment`, authored `BR-ORD-027` (`1..=200` Unicode code points, no leading/trailing `U+0020`, no Unicode control characters), and updated `UC-001`, `UC-010`, `Order Confirmed`, `SHP-R001`, `UC-005`, and Ordering/Shipping requirement sets.

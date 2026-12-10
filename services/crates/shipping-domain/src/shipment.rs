@@ -269,15 +269,15 @@ pub enum ShippingEvent {
 }
 
 /// Validates tracking number form (BR-SHP-009):
-/// 1..=64 Unicode code points (scalar values), neither beginning nor ending with U+0020,
-/// and containing no Unicode control characters (U+0000..=U+001F, U+007F, U+0080..=U+009F).
-/// Does NOT use trim(), so non-U+0020 non-control characters like U+00A0 stay allowed identically across layers.
+/// 1..=64 Unicode code points (scalar values), no Unicode control characters
+/// (U+0000..=U+001F, U+007F, U+0080..=U+009F), and visible characters (neither
+/// Unicode White_Space nor control) at both first and last positions.
 pub fn is_valid_tracking_number(value: &str) -> bool {
     let char_count = value.chars().count();
     if !(1..=64).contains(&char_count) {
         return false;
     }
-    if value.starts_with(' ') || value.ends_with(' ') {
+    if value.trim() != value {
         return false;
     }
     value.chars().all(|c| !c.is_control())

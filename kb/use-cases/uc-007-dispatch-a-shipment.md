@@ -4,7 +4,7 @@ title: "UC-007 Dispatch a shipment"
 description: "Carrier confirms collection of a picked shipment under a unique permanent tracking number and physical handover timestamp."
 tags: [shipping, command, dispatch]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T22:22:30Z" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T22:36:30Z" }
 x-spec-id: UC-007
 x-spec-operation-kind: command
 x-spec-trigger: actor
@@ -44,7 +44,7 @@ The [carrier](../concepts/carrier.md) is authenticated ([FR-GEN-001](../requirem
 
 # Extensions
 
-- **1a. Tracking number violates code-point length, `U+0020` boundary, or control-character rules.** Shipping refuses locally ([BR-SHP-009](../rules/br-shp-009-tracking-number-form.md)).
+- **1a. Tracking number violates code-point length, control-character, or boundary-visibility rules.** Shipping refuses locally ([BR-SHP-009](../rules/br-shp-009-tracking-number-form.md)).
 - **2a. Shipment stands in `dispatched`, `delivered`, or `delivery failed` under the identical carrier, tracking number, and handover timestamp.** Shipping returns original acceptance locally while preserving state ([BR-GEN-001](../rules/br-gen-001-repeated-requests.md)).
 - **2b. Shipment stands in `dispatched`, `delivered`, or `delivery failed` under a conflicting tracking number, carrier, or handover timestamp.** Shipping refuses as a dispatch conflict while preserving state ([BR-SHP-010](../rules/br-shp-010-tracking-number-permanence.md)).
 - **3a. Tracking number already identifies another shipment.** Shipping refuses while preserving state ([BR-SHP-010](../rules/br-shp-010-tracking-number-permanence.md)).
