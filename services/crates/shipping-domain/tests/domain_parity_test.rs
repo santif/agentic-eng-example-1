@@ -617,18 +617,35 @@ fn br_shp_008_row_4_dispatch_unfulfillable_refused() {
     );
 }
 
-// --- BR-SHP-009 (5 rows) ---
+// --- BR-SHP-009 (11 rows) ---
 
 #[test]
-fn br_shp_009_row_1_valid_tracking_number_and_64_chars_allowed() {
+fn br_shp_009_row_1_valid_tracking_number_allowed() {
     assert!(shipment::is_valid_tracking_number("TRACK-22"));
-    assert!(shipment::is_valid_tracking_number(&"A".repeat(64)));
-    assert!(!shipment::is_valid_tracking_number("TRK\n1"));
-    assert!(!shipment::is_valid_tracking_number("TRK\t1"));
 }
 
 #[test]
-fn br_shp_009_row_2_empty_tracking_number_refused() {
+fn br_shp_009_row_2_single_code_point_allowed() {
+    assert!(shipment::is_valid_tracking_number("A"));
+}
+
+#[test]
+fn br_shp_009_row_3_64_code_points_63_graphemes_allowed() {
+    let s = format!("{}e\u{0301}", "A".repeat(62));
+    assert_eq!(s.chars().count(), 64);
+    assert!(shipment::is_valid_tracking_number(&s));
+}
+
+#[test]
+fn br_shp_009_row_4_65_code_points_64_graphemes_refused() {
+    let s = format!("{}e\u{0301}", "A".repeat(63));
+    assert_eq!(s.chars().count(), 65);
+    assert!(!shipment::is_valid_tracking_number(&s));
+    assert!(!shipment::is_valid_tracking_number(&"A".repeat(65)));
+}
+
+#[test]
+fn br_shp_009_row_5_empty_tracking_number_refused() {
     assert!(!shipment::is_valid_tracking_number(""));
     assert_eq!(
         shipment::dispatch(
@@ -644,18 +661,36 @@ fn br_shp_009_row_2_empty_tracking_number_refused() {
 }
 
 #[test]
-fn br_shp_009_row_3_leading_space_tracking_number_refused() {
+fn br_shp_009_row_6_leading_ascii_space_refused() {
     assert!(!shipment::is_valid_tracking_number(" TRACK-22"));
 }
 
 #[test]
-fn br_shp_009_row_4_trailing_space_tracking_number_refused() {
+fn br_shp_009_row_7_trailing_ascii_space_refused() {
     assert!(!shipment::is_valid_tracking_number("TRACK-22 "));
 }
 
 #[test]
-fn br_shp_009_row_5_65_chars_tracking_number_refused() {
-    assert!(!shipment::is_valid_tracking_number(&"A".repeat(65)));
+fn br_shp_009_row_8_leading_trailing_nbsp_allowed() {
+    assert!(shipment::is_valid_tracking_number(
+        "\u{00A0}TRACK-22\u{00A0}"
+    ));
+}
+
+#[test]
+fn br_shp_009_row_9_c0_control_char_refused() {
+    assert!(!shipment::is_valid_tracking_number("TRACK\n22"));
+    assert!(!shipment::is_valid_tracking_number("TRACK\t22"));
+}
+
+#[test]
+fn br_shp_009_row_10_del_control_char_refused() {
+    assert!(!shipment::is_valid_tracking_number("TRACK\u{007F}22"));
+}
+
+#[test]
+fn br_shp_009_row_11_c1_control_char_refused() {
+    assert!(!shipment::is_valid_tracking_number("TRACK\u{0085}22"));
 }
 
 // --- BR-SHP-010 (5 rows) ---

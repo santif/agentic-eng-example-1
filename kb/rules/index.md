@@ -48,7 +48,7 @@
 - [BR-SHP-006 Complete picking result](br-shp-006-complete-picking-result.md) - A picking result supplies exactly one picked quantity for every shipment line of its shipment.
 - [BR-SHP-007 Unfulfillable shipment](br-shp-007-unfulfillable-shipment.md) - A shipment whose picking result records zero on every line is classified as unfulfillable.
 - [BR-SHP-008 Dispatch of picked shipments](br-shp-008-dispatch-of-picked-shipments.md) - A shipment may transition to dispatched only when its current stage is picked.
-- [BR-SHP-009 Tracking number form](br-shp-009-tracking-number-form.md) - A tracking number contains 1 to 64 printable characters with visible characters at first and last positions.
+- [BR-SHP-009 Tracking number form](br-shp-009-tracking-number-form.md) - A tracking number contains 1 to 64 Unicode code points, neither begins nor ends with an ASCII space (U+0020), and contains no Unicode control characters.
 - [BR-SHP-010 Tracking number permanence](br-shp-010-tracking-number-permanence.md) - A dispatched shipment must keep its assigned tracking number permanently, and each tracking number must identify at most one shipment.
 - [BR-SHP-011 One delivery outcome](br-shp-011-one-delivery-outcome.md) - A delivery outcome may be recorded only when the shipment is dispatched, at most once per shipment.
 - [BR-SHP-012 Shipment of a cancelled order](br-shp-012-shipment-of-a-cancelled-order.md) - Order cancellation transitions an awaiting-picking or picked shipment to terminal stage cancelled.

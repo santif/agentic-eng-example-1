@@ -219,23 +219,30 @@ pub fn upper_weight_limit_grams(line: ShipmentLine) -> Option(Int) {
   }
 }
 
-/// Validates tracking number form (BR-SHP-009): 1..=64 printable ASCII/Unicode chars, visible first & last.
+/// Validates tracking number form (BR-SHP-009):
+/// 1..=64 Unicode code points (scalar values), neither beginning nor ending with U+0020,
+/// and containing no Unicode control characters (U+0000..=U+001F, U+007F, U+0080..=U+009F).
+/// Does NOT use string.length (graphemes) or string.trim(), keeping exact parity with Rust.
 pub fn is_valid_tracking_number(value: String) -> Bool {
-  let len = string.length(value)
+  let cps = string.to_utf_codepoints(value)
+  let len = list.length(cps)
   case len >= 1 && len <= 64 {
     False -> False
     True -> {
-      let trimmed = string.trim(value)
-      case trimmed == value {
-        False -> False
-        True ->
-          value
-          |> string.to_utf_codepoints
-          |> list.all(fn(cp) {
-            let n = string.utf_codepoint_to_int(cp)
-            n >= 32 && n != 127
-          })
+      let first_ok = case list.first(cps) {
+        Ok(cp) -> string.utf_codepoint_to_int(cp) != 32
+        Error(Nil) -> False
       }
+      let last_ok = case list.last(cps) {
+        Ok(cp) -> string.utf_codepoint_to_int(cp) != 32
+        Error(Nil) -> False
+      }
+      first_ok
+      && last_ok
+      && list.all(cps, fn(cp) {
+        let n = string.utf_codepoint_to_int(cp)
+        n >= 32 && n != 127 && !{ n >= 128 && n <= 159 }
+      })
     }
   }
 }

@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+- Remediated cross-layer drift in `BR-SHP-009` (`tracking number` form): aligned KB, OpenAPI/event schemas, Gleam, Rust, and `rule-executor` (`AC-RULE-SHIPPING`: 15 rules, 60 rows) on `1..=64` Unicode code points, no leading/trailing `U+0020` (removing divergent `trim()`), and full C0/DEL/C1 control-character rejection.
 - Bound all 12 `BR-ORD-027` `# Examples` rows in `rule-executor` (`AC-RULE-ORDERING`: 29 rules, 105 rows) and added `AC-SCENARIO-DELIVERY-NOTE` for `tests/e2e/06-delivery-note.hurl`.
 - Added optional `delivery note` property to `order` and `shipment`, authored `BR-ORD-027` (`1..=200` Unicode code points, no leading/trailing `U+0020`, no Unicode control characters), and updated `UC-001`, `UC-010`, `Order Confirmed`, `SHP-R001`, `UC-005`, and Ordering/Shipping requirement sets.
 - Bound every `rule-executor` case to its canonical `# Examples` row text and SHA-256 hash verified against `kb/rules/*.md`, replaced volatile `target/debug/rule-executor` receipt bindings with full internal crate sources plus `Cargo.toml`/`Cargo.lock`, improved rule failure diagnostics in `specctl attest run`, and renewed `process:specctl-attester` stamps across all 54 rules and 16 computations.

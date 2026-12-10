@@ -505,7 +505,7 @@ components:
           additionalProperties: false
           properties:
             carrier_id: { type: string, minLength: 1 }
-            tracking_number: { type: string, minLength: 1 }
+            tracking_number: { type: string, minLength: 1, maxLength: 64 }
             outcome: { type: string, enum: ["delivered", "failed"] }
             delivered_at:
               type: string

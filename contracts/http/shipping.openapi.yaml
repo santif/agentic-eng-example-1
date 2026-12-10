@@ -285,7 +285,7 @@ components:
       properties:
         order_number: { type: string, minLength: 1 }
         carrier_id: { type: string, minLength: 1 }
-        tracking_number: { type: string, minLength: 1 }
+        tracking_number: { type: string, minLength: 1, maxLength: 64 }
         handed_over_at:
           type: string
           format: date-time

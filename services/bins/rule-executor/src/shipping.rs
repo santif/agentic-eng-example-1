@@ -1,4 +1,4 @@
-//! Deterministic Shipping business rule example verification (BR-SHP-001..015, 54 rows).
+//! Deterministic Shipping business rule example verification (BR-SHP-001..015, 60 rows).
 //! @implements ADR-0010, BR-SHP-001, BR-SHP-002, BR-SHP-003, BR-SHP-004, BR-SHP-005, BR-SHP-006, BR-SHP-007, BR-SHP-008, BR-SHP-009, BR-SHP-010, BR-SHP-011, BR-SHP-012, BR-SHP-013, BR-SHP-014, BR-SHP-015
 
 use shipping_domain::shipment::{
@@ -702,53 +702,116 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 Ok(())
             });
         }),
-        // BR-SHP-009: 5 rows
+        // BR-SHP-009: 11 rows
         rule("BR-SHP-009", |r| {
-            r.row(1, r#"| `"TRACK-22"` | allowed |"#, || {
+            r.row(1, r#"| `"TRACK-22"` (`8` code points) | allowed |"#, || {
                 ensure!(
                     shipment::is_valid_tracking_number("TRACK-22"),
                     "TRACK-22 valid"
                 );
                 Ok(())
             });
-            r.row(
-                2,
-                r#"| `""` (length 0) | refused (length below `1`) |"#,
-                || {
-                    ensure!(!shipment::is_valid_tracking_number(""), "empty refused");
-                    Ok(())
-                },
-            );
+            r.row(2, r#"| `"A"` (`1` code point) | allowed |"#, || {
+                ensure!(
+                    shipment::is_valid_tracking_number("A"),
+                    "single code point valid"
+                );
+                Ok(())
+            });
             r.row(
                 3,
-                r#"| `" TRACK-22"` (leading space) | refused (leading whitespace) |"#,
+                r#"| `62` ASCII `'A'` + `"e\u{0301}"` (`64` Unicode code points, `63` graphemes) | allowed |"#,
                 || {
+                    let s = format!("{}e\u{0301}", "A".repeat(62));
                     ensure!(
-                        !shipment::is_valid_tracking_number(" TRACK-22"),
-                        "leading space refused"
+                        s.chars().count() == 64 && shipment::is_valid_tracking_number(&s),
+                        "64 Unicode code points (63 graphemes) allowed"
                     );
                     Ok(())
                 },
             );
             r.row(
                 4,
-                r#"| `"TRACK-22 "` (trailing space) | refused (trailing whitespace) |"#,
+                r#"| `63` ASCII `'A'` + `"e\u{0301}"` (`65` Unicode code points, `64` graphemes) | refused (length exceeds `64` code points) |"#,
                 || {
+                    let s = format!("{}e\u{0301}", "A".repeat(63));
                     ensure!(
-                        !shipment::is_valid_tracking_number("TRACK-22 "),
-                        "trailing space refused"
+                        s.chars().count() == 65 && !shipment::is_valid_tracking_number(&s),
+                        "65 Unicode code points (64 graphemes) refused"
                     );
                     Ok(())
                 },
             );
             r.row(
                 5,
-                "| `65` printable characters | refused (length exceeds `64`) |",
+                r#"| `""` (`0` code points) | refused (length below `1` code point) |"#,
                 || {
-                    let too_long = "A".repeat(65);
+                    ensure!(!shipment::is_valid_tracking_number(""), "empty refused");
+                    Ok(())
+                },
+            );
+            r.row(
+                6,
+                r#"| `" TRACK-22"` (leading `U+0020`) | refused (leading `U+0020` space) |"#,
+                || {
                     ensure!(
-                        !shipment::is_valid_tracking_number(&too_long),
-                        "65 chars refused"
+                        !shipment::is_valid_tracking_number(" TRACK-22"),
+                        "leading U+0020 refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                7,
+                r#"| `"TRACK-22 "` (trailing `U+0020`) | refused (trailing `U+0020` space) |"#,
+                || {
+                    ensure!(
+                        !shipment::is_valid_tracking_number("TRACK-22 "),
+                        "trailing U+0020 refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                8,
+                r#"| `"\u{00A0}TRACK-22\u{00A0}"` (leading and trailing `U+00A0`, neither `U+0020` nor control) | allowed |"#,
+                || {
+                    ensure!(
+                        shipment::is_valid_tracking_number("\u{00A0}TRACK-22\u{00A0}"),
+                        "leading/trailing U+00A0 allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                9,
+                r#"| `"TRACK\n22"` (contains C0 control `U+000A`) | refused (control character) |"#,
+                || {
+                    ensure!(
+                        !shipment::is_valid_tracking_number("TRACK\n22"),
+                        "C0 control U+000A refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                10,
+                r#"| `"TRACK\u{007F}22"` (contains DEL control `U+007F`) | refused (control character) |"#,
+                || {
+                    ensure!(
+                        !shipment::is_valid_tracking_number("TRACK\u{007F}22"),
+                        "DEL control U+007F refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                11,
+                r#"| `"TRACK\u{0085}22"` (contains C1 control `U+0085`) | refused (control character) |"#,
+                || {
+                    ensure!(
+                        !shipment::is_valid_tracking_number("TRACK\u{0085}22"),
+                        "C1 control U+0085 refused"
                     );
                     Ok(())
                 },
