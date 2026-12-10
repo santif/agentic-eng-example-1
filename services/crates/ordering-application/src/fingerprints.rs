@@ -113,3 +113,53 @@ pub fn change_offer_status(code: &str, offer_status: &str) -> String {
         ],
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pins the exact SHA-256 hex fingerprint produced by the pre-delivery-note
+    /// `phase/6-skills` code for an order without `delivery_note`, ensuring
+    /// omitted and explicit-null retries never conflict with HTTP 409 (BR-GEN-001, ADR-0003).
+    #[test]
+    fn place_order_without_delivery_note_matches_phase_6_skills_literal_fingerprint() {
+        const PHASE_6_SKILLS_FINGERPRINT: &str =
+            "4804e1177478fe7de2931b771e8d1ebeb6d54fa89d0fdf6afb8afca945018503";
+
+        let delivery_date = NaiveDate::from_ymd_opt(2026, 3, 4).unwrap();
+        let address = DeliveryAddress {
+            recipient_name: "Ada Lovelace".to_owned(),
+            street_and_number: "12 High St".to_owned(),
+            city: "London".to_owned(),
+            postcode: "SW1A 1AA".to_owned(),
+        };
+        let lines = vec![
+            OrderLineInput {
+                product_code: "PEAR-CONF".to_owned(),
+                requested_quantity: RequestedQuantity::Grams(500),
+            },
+            OrderLineInput {
+                product_code: "APPL-GALA".to_owned(),
+                requested_quantity: RequestedQuantity::Grams(500),
+            },
+            OrderLineInput {
+                product_code: "OIL-OLIV-1L".to_owned(),
+                requested_quantity: RequestedQuantity::Pieces(2),
+            },
+        ];
+
+        assert_eq!(
+            place_order(delivery_date, &address, None, &lines),
+            PHASE_6_SKILLS_FINGERPRINT
+        );
+        assert_ne!(
+            place_order(
+                delivery_date,
+                &address,
+                Some("Leave by the back gate"),
+                &lines,
+            ),
+            PHASE_6_SKILLS_FINGERPRINT
+        );
+    }
+}

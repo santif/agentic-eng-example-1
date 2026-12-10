@@ -535,9 +535,15 @@ mod tests {
             req_note.delivery_note.as_deref(),
             &req_note.to_domain_lines(),
         );
+        const PHASE_6_SKILLS_FINGERPRINT: &str =
+            "4804e1177478fe7de2931b771e8d1ebeb6d54fa89d0fdf6afb8afca945018503";
         assert_eq!(
-            fp_null, fp_absent,
-            "explicit null delivery_note must yield the exact same fingerprint as omitted"
+            fp_absent, PHASE_6_SKILLS_FINGERPRINT,
+            "omitted delivery_note must match literal phase/6-skills fingerprint"
+        );
+        assert_eq!(
+            fp_null, PHASE_6_SKILLS_FINGERPRINT,
+            "explicit null delivery_note must yield the exact same literal phase/6-skills fingerprint as omitted"
         );
         assert_ne!(
             fp_note, fp_absent,
