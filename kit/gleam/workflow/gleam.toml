@@ -1,0 +1,9 @@
+name = "workflow"
+version = "0.1.0"
+description = "Project-agnostic DMMF workflow primitives: optimistic commits, idempotent commands, idempotent reactions, SHA-256 fingerprinting, and error accumulation."
+
+[dependencies]
+gleam_stdlib = ">= 0.55.0 and < 2.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

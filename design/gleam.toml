@@ -1,0 +1,15 @@
+name = "shop"
+version = "0.1.0"
+description = "Pure in-memory DMMF executable functional reference for The Shop."
+
+[dependencies]
+gleam_stdlib = ">= 0.55.0 and < 2.0.0"
+gleam_json = ">= 3.0.0 and < 4.0.0"
+timekit = { path = "../kit/gleam/timekit" }
+workflow = { path = "../kit/gleam/workflow" }
+memstore = { path = "../kit/gleam/memstore" }
+httpkit = { path = "../kit/gleam/httpkit" }
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
+simplifile = ">= 2.0.0 and < 3.0.0"
