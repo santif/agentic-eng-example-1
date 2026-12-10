@@ -4,6 +4,7 @@
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/set.{type Set}
 import notifications/application/ports.{
   type IncomingEvent, type NotificationsDeps, type NotificationsSnapshot,
   type QueuedEmail, Delivered, GivenUp, NotificationsSnapshot, OrderCancelledIn,
@@ -13,6 +14,7 @@ import notifications/application/ports.{
 }
 import notifications/domain/recipient.{type NotificationLetter}
 import workflow/commit
+import workflow/reaction
 
 /// Handles an incoming Ordering, Billing, or Shipping event idempotently, recording letters atomically.
 pub fn handle_event(
@@ -22,26 +24,38 @@ pub fn handle_event(
   let event_id = incoming_event_id(incoming)
   commit.attempt(3, fn() {
     deps.store.transact(fn(snap) {
-      case list.contains(snap.handled_events, event_id) {
-        True -> Ok(snap)
-        False -> {
-          let handled_events = [event_id, ..snap.handled_events]
-          let #(next_recipients, new_letters) = apply_event(snap, incoming)
-          let #(next_emails, next_pos) =
-            enqueue_letters(snap.emails, snap.next_email_pos, new_letters)
-          Ok(NotificationsSnapshot(
-            recipients: next_recipients,
-            emails: next_emails,
-            handled_events:,
-            next_email_pos: next_pos,
-          ))
-        }
-      }
+      let #(next_snap, _, _) =
+        reaction.once(
+          snap,
+          event_id,
+          fn(s, id) { list.contains(s.handled_events, id) },
+          fn(s, id) {
+            NotificationsSnapshot(..s, handled_events: [id, ..s.handled_events])
+          },
+          Nil,
+          fn(s) {
+            let #(next_recipients, new_letters) = apply_event(s, incoming)
+            let #(next_emails, next_pos) =
+              enqueue_letters(s.emails, s.next_email_pos, new_letters)
+            #(
+              NotificationsSnapshot(
+                ..s,
+                recipients: next_recipients,
+                emails: next_emails,
+                next_email_pos: next_pos,
+              ),
+              [],
+              Nil,
+            )
+          },
+        )
+      Ok(next_snap)
     })
   })
 }
 
 /// Drains queued letters in recording order via the mail sender port (`notifications-mailer`).
+/// A transient failure halts delivery only for that order's subsequent emails, never other orders.
 pub fn drain_mail(deps: NotificationsDeps) -> Result(Int, String) {
   case deps.store.read_snapshot() {
     Error(reason) -> Error(reason)
@@ -53,7 +67,7 @@ pub fn drain_mail(deps: NotificationsDeps) -> Result(Int, String) {
             _ -> False
           }
         })
-      send_pending(deps, pending, 0)
+      send_pending(deps, pending, set.new(), 0)
     }
   }
 }
@@ -61,63 +75,73 @@ pub fn drain_mail(deps: NotificationsDeps) -> Result(Int, String) {
 fn send_pending(
   deps: NotificationsDeps,
   items: List(QueuedEmail),
+  blocked_orders: Set(String),
   sent_count: Int,
 ) -> Result(Int, String) {
   case items {
     [] -> Ok(sent_count)
-    [item, ..rest] -> {
-      let now = deps.clock.now()
-      case deps.mailer.send(item.letter) {
-        Ok(Nil) -> {
-          let _ =
-            commit.attempt(3, fn() {
-              deps.store.transact(fn(snap) {
-                Ok(
-                  update_email(snap, item.position, fn(e) {
-                    QueuedEmail(
-                      ..e,
-                      attempts: e.attempts + 1,
-                      state: Delivered(now),
+    [item, ..rest] ->
+      case set.contains(blocked_orders, item.letter.order_number) {
+        True -> send_pending(deps, rest, blocked_orders, sent_count)
+        False -> {
+          let now = deps.clock.now()
+          case deps.mailer.send(item.letter) {
+            Ok(Nil) -> {
+              let _ =
+                commit.attempt(3, fn() {
+                  deps.store.transact(fn(snap) {
+                    Ok(
+                      update_email(snap, item.position, fn(e) {
+                        QueuedEmail(
+                          ..e,
+                          attempts: e.attempts + 1,
+                          state: Delivered(now),
+                        )
+                      }),
                     )
-                  }),
-                )
-              })
-            })
-          send_pending(deps, rest, sent_count + 1)
-        }
-        Error(PermanentMailError(reason)) -> {
-          let _ =
-            commit.attempt(3, fn() {
-              deps.store.transact(fn(snap) {
-                Ok(
-                  update_email(snap, item.position, fn(e) {
-                    QueuedEmail(
-                      ..e,
-                      attempts: e.attempts + 1,
-                      state: GivenUp(now, reason),
+                  })
+                })
+              send_pending(deps, rest, blocked_orders, sent_count + 1)
+            }
+            Error(PermanentMailError(reason)) -> {
+              let _ =
+                commit.attempt(3, fn() {
+                  deps.store.transact(fn(snap) {
+                    Ok(
+                      update_email(snap, item.position, fn(e) {
+                        QueuedEmail(
+                          ..e,
+                          attempts: e.attempts + 1,
+                          state: GivenUp(now, reason),
+                        )
+                      }),
                     )
-                  }),
-                )
-              })
-            })
-          send_pending(deps, rest, sent_count)
-        }
-        Error(TransientMailError(_)) -> {
-          let _ =
-            commit.attempt(3, fn() {
-              deps.store.transact(fn(snap) {
-                Ok(
-                  update_email(snap, item.position, fn(e) {
-                    QueuedEmail(..e, attempts: e.attempts + 1)
-                  }),
-                )
-              })
-            })
-          // Stop per-order sequence on transient outage; retry on next poll
-          Ok(sent_count)
+                  })
+                })
+              send_pending(deps, rest, blocked_orders, sent_count)
+            }
+            Error(TransientMailError(_)) -> {
+              let _ =
+                commit.attempt(3, fn() {
+                  deps.store.transact(fn(snap) {
+                    Ok(
+                      update_email(snap, item.position, fn(e) {
+                        QueuedEmail(..e, attempts: e.attempts + 1)
+                      }),
+                    )
+                  })
+                })
+              // Halt only this order's remaining emails; continue delivering other orders.
+              send_pending(
+                deps,
+                rest,
+                set.insert(blocked_orders, item.letter.order_number),
+                sent_count,
+              )
+            }
+          }
         }
       }
-    }
   }
 }
 
@@ -207,6 +231,7 @@ fn apply_event(
     OrderTotalFinalizedIn(
       event_id:,
       order_number:,
+      lines:,
       final_total_cents:,
       occurred_at:,
     ) -> {
@@ -216,6 +241,7 @@ fn apply_event(
           existing,
           order_number,
           event_id,
+          lines,
           final_total_cents,
           occurred_at,
         )

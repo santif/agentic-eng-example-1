@@ -26,7 +26,7 @@ import shipping/domain/shipment.{
 }
 import timekit/calendar
 import timekit/timestamp.{type Timestamp}
-import workflow/command.{Refusal, Unavailable}
+import workflow/command.{Refusal, Unavailable} as workflow_command
 
 pub fn routes(deps: ShippingDeps) -> List(Route) {
   [
@@ -105,43 +105,7 @@ fn handle_pick(
                           #("shipment_stage", json.string(stage_str)),
                         ]),
                       )
-                    Error(Unavailable(_)) ->
-                      response.refusal(503, "shipping-unavailable")
-                    Error(Refusal(PickRequestConflict)) ->
-                      response.refusal(409, "request-identifier-conflict")
-                    Error(Refusal(PickFailed(PickingResultUnreadable(probs)))) ->
-                      response.refusal_with_fields(
-                        400,
-                        "picking-result-unreadable",
-                        [#("problems", json.array(probs, encode_problem))],
-                      )
-                    Error(Refusal(PickFailed(PickShipmentNotFound))) ->
-                      response.refusal(404, "shipment-not-found")
-                    Error(Refusal(PickFailed(PickingConflict))) ->
-                      response.refusal(409, "picking-conflict")
-                    Error(Refusal(PickFailed(ShipmentNotAwaitingPicking(st)))) ->
-                      response.refusal_with_fields(
-                        409,
-                        "shipment-not-awaiting-picking",
-                        [#("shipment_stage", json.string(st))],
-                      )
-                    Error(Refusal(PickFailed(OrderCutOffNotReached(co)))) ->
-                      response.refusal_with_fields(
-                        409,
-                        "order-cut-off-not-reached",
-                        [
-                          #(
-                            "order_cut_off",
-                            json.string(timestamp.to_rfc3339_utc(co)),
-                          ),
-                        ],
-                      )
-                    Error(Refusal(PickFailed(PickingResultInvalid(vs)))) ->
-                      response.refusal_with_fields(
-                        422,
-                        "picking-result-invalid",
-                        [#("violations", json.array(vs, encode_violation))],
-                      )
+                    Error(err) -> pick_failure_response(err)
                   }
               }
           }
@@ -316,6 +280,50 @@ pub fn decode_picking_result_body(
     Ok(lines) -> Ok(lines)
     Error(_) -> Error("request-unreadable")
   }
+}
+
+pub fn pick_failure_response(
+  err: workflow_command.Failure(use_cases.PickFailureRefusal),
+) -> Response {
+  case err {
+    Unavailable(_) -> response.refusal(503, "shipping-unavailable")
+    Refusal(PickRequestConflict) ->
+      response.refusal(409, "request-identifier-conflict")
+    Refusal(PickFailed(PickingResultUnreadable(probs))) ->
+      response.refusal_with_fields(400, "picking-result-unreadable", [
+        #("problems", json.array(probs, encode_problem)),
+      ])
+    Refusal(PickFailed(PickShipmentNotFound)) ->
+      response.refusal(404, "shipment-not-found")
+    Refusal(PickFailed(PickingConflict)) ->
+      response.refusal(409, "picking-conflict")
+    Refusal(PickFailed(ShipmentNotAwaitingPicking(st))) ->
+      response.refusal_with_fields(409, "shipment-not-awaiting-picking", [
+        #("shipment_stage", json.string(st)),
+      ])
+    Refusal(PickFailed(OrderCutOffNotReached(co))) ->
+      response.refusal_with_fields(409, "order-cut-off-not-reached", [
+        #("order_cut_off", json.string(timestamp.to_rfc3339_utc(co))),
+      ])
+    Refusal(PickFailed(PickingResultInvalid(vs))) ->
+      response.refusal_with_fields(422, "picking-result-invalid", [
+        #("violations", json.array(vs, encode_violation)),
+      ])
+  }
+}
+
+pub fn encode_picking_result_body(lines: List(PickLineInput)) -> Json {
+  json.object([
+    #(
+      "lines",
+      json.array(lines, fn(l) {
+        json.object([
+          #("product_code", json.string(l.product_code)),
+          #("picked_quantity", encode_quantity(l.picked_quantity)),
+        ])
+      }),
+    ),
+  ])
 }
 
 pub fn decode_dispatch_body(

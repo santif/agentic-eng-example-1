@@ -7,15 +7,16 @@ import gleam/list
 import gleam/option.{None, Some}
 import ordering/application/fingerprints
 import ordering/application/ports.{
-  type IncomingEvent, type OrderingDeps, type OrderingSnapshot,
-  type PlaceOrderInput, type TrackRefusal, type TrackResult, CancelledReplay,
-  CatalogueCommit, CatalogueDomainRefusal, CatalogueIdempotenceConflict,
-  DeliveryFailedIn, JournalEntry, OrderingSnapshot, PaymentAuthorizedIn,
-  PaymentCapturedIn, PaymentDeclinedIn, PaymentLapsedIn, PaymentRefundedIn,
-  PaymentVoidedIn, PlaceCommit, PlaceConflict, PlaceRefusal, PlacedReplay,
-  ProductReplay, RefundCommit, RefundDomainRefusal, RefundIdempotenceConflict,
-  RefundReplay, ShipmentDeliveredIn, ShipmentDispatchedIn, ShipmentPickedIn,
-  ShipmentUnfulfillableIn, TrackOrderNotFound, Tracked, TxOutput,
+  type IncomingEvent, type OrderingDeps, type OrderingReplay,
+  type OrderingSnapshot, type PlaceOrderInput, type TrackRefusal,
+  type TrackResult, CancelledReplay, CatalogueCommit, CatalogueDomainRefusal,
+  CatalogueIdempotenceConflict, DeliveryFailedIn, JournalEntry, OrderingSnapshot,
+  PaymentAuthorizedIn, PaymentCapturedIn, PaymentDeclinedIn, PaymentLapsedIn,
+  PaymentRefundedIn, PaymentVoidedIn, PlaceCommit, PlaceConflict, PlaceRefusal,
+  PlacedReplay, ProductReplay, RefundCommit, RefundDomainRefusal,
+  RefundIdempotenceConflict, RefundReplay, ShipmentDeliveredIn,
+  ShipmentDispatchedIn, ShipmentPickedIn, ShipmentUnfulfillableIn,
+  TrackOrderNotFound, Tracked, TxOutput,
 }
 import ordering/domain/catalogue.{type CatalogueRefusal}
 import ordering/domain/order.{
@@ -24,6 +25,7 @@ import ordering/domain/order.{
 import ordering/domain/types.{type CancellationReason, type RefundRecord}
 import workflow/command.{type Failure, Refusal, Unavailable}
 import workflow/commit
+import workflow/reaction
 
 pub type PlaceFailureRefusal {
   PlaceRequestConflict
@@ -43,6 +45,33 @@ pub type LineRefundFailureRefusal {
 pub type CatalogueFailureRefusal {
   CatalogueRequestConflict
   CatalogueFailed(CatalogueRefusal)
+}
+
+fn lookup_replay(
+  snap: OrderingSnapshot,
+  requester: String,
+  request_id: String,
+) -> option.Option(#(String, OrderingReplay)) {
+  case ports.lookup_journal(snap, requester, request_id) {
+    Some(JournalEntry(fingerprint:, replay:)) -> Some(#(fingerprint, replay))
+    None -> None
+  }
+}
+
+fn record_replay(
+  requester: String,
+  request_id: String,
+) -> fn(OrderingSnapshot, String, OrderingReplay) -> OrderingSnapshot {
+  fn(next_snap, fingerprint, replay) {
+    OrderingSnapshot(
+      ..next_snap,
+      journal: dict.insert(
+        next_snap.journal,
+        #(requester, request_id),
+        JournalEntry(fingerprint:, replay:),
+      ),
+    )
+  }
 }
 
 /// UC-001 Place an order.
@@ -68,45 +97,45 @@ fn run_place_attempts(
   let current_now = deps.clock.now()
   case
     deps.store.transact_order(fn(snap) {
-      case ports.lookup_journal(snap, input.customer_id, input.request_id) {
-        Some(JournalEntry(fingerprint:, replay: PlacedReplay(order)))
-          if fingerprint == fp
-        -> Ok(TxOutput(next: snap, events: [], value: order))
-        Some(_) -> Error(PlaceConflict)
-        None -> {
-          let order_num = order.format_order_number(snap.next_order_seq)
-          case
-            order.place(
-              order_num,
-              input.customer_id,
-              input.customer_email,
-              input.delivery_date,
-              input.delivery_address,
-              input.lines,
-              snap.products,
-              current_now,
-            )
-          {
-            Error(refusal) -> Error(PlaceRefusal(refusal))
-            Ok(#(new_order, event)) -> {
-              let next_snap =
-                OrderingSnapshot(
-                  ..snap,
-                  orders: dict.insert(snap.orders, order_num, new_order),
-                  journal: dict.insert(
-                    snap.journal,
-                    #(input.customer_id, input.request_id),
-                    JournalEntry(
-                      fingerprint: fp,
-                      replay: PlacedReplay(new_order),
-                    ),
-                  ),
-                  next_order_seq: snap.next_order_seq + 1,
-                )
-              Ok(TxOutput(next: next_snap, events: [event], value: new_order))
+      case
+        command.once(
+          snap,
+          fn(s) { lookup_replay(s, input.customer_id, input.request_id) },
+          fp,
+          PlaceConflict,
+          fn(s) {
+            let order_num = order.format_order_number(s.next_order_seq)
+            case
+              order.place(
+                order_num,
+                input.customer_id,
+                input.customer_email,
+                input.delivery_date,
+                input.delivery_address,
+                input.lines,
+                s.products,
+                current_now,
+              )
+            {
+              Error(refusal) -> Error(PlaceRefusal(refusal))
+              Ok(#(new_order, event)) -> {
+                let next_snap =
+                  OrderingSnapshot(
+                    ..s,
+                    orders: dict.insert(s.orders, order_num, new_order),
+                    next_order_seq: s.next_order_seq + 1,
+                  )
+                Ok(#(next_snap, PlacedReplay(new_order), [event]))
+              }
             }
-          }
-        }
+          },
+          record_replay(input.customer_id, input.request_id),
+        )
+      {
+        Error(e) -> Error(e)
+        Ok(#(next, PlacedReplay(ord), events)) ->
+          Ok(TxOutput(next:, events:, value: ord))
+        Ok(_) -> Error(PlaceConflict)
       }
     })
   {
@@ -160,46 +189,37 @@ fn run_cancel_attempts(
   let now = deps.clock.now()
   case
     deps.store.transact_cancel(fn(snap) {
-      case ports.lookup_journal(snap, customer_id, request_id) {
-        Some(JournalEntry(
-          fingerprint:,
-          replay: CancelledReplay(order_number: onum, reason:),
-        ))
-          if fingerprint == fp
-        -> Ok(TxOutput(next: snap, events: [], value: #(onum, reason)))
-        Some(_) -> Error(ports.CancelIdempotenceConflict)
-        None -> {
-          let ord_opt =
-            dict.get(snap.orders, order_number) |> option.from_result
-          case order.cancel(ord_opt, customer_id, now) {
-            Error(r) -> Error(ports.CancelDomainRefusal(r))
-            Ok(#(updated, reason, evt_opt)) -> {
-              let events = case evt_opt {
-                Some(e) -> [e]
-                None -> []
+      case
+        command.once(
+          snap,
+          fn(s) { lookup_replay(s, customer_id, request_id) },
+          fp,
+          ports.CancelIdempotenceConflict,
+          fn(s) {
+            let ord_opt = dict.get(s.orders, order_number) |> option.from_result
+            case order.cancel(ord_opt, customer_id, now) {
+              Error(r) -> Error(ports.CancelDomainRefusal(r))
+              Ok(#(updated, reason, evt_opt)) -> {
+                let events = case evt_opt {
+                  Some(e) -> [e]
+                  None -> []
+                }
+                let next_snap =
+                  OrderingSnapshot(
+                    ..s,
+                    orders: dict.insert(s.orders, order_number, updated),
+                  )
+                Ok(#(next_snap, CancelledReplay(order_number:, reason:), events))
               }
-              let next_snap =
-                OrderingSnapshot(
-                  ..snap,
-                  orders: dict.insert(snap.orders, order_number, updated),
-                  journal: dict.insert(
-                    snap.journal,
-                    #(customer_id, request_id),
-                    JournalEntry(
-                      fingerprint: fp,
-                      replay: CancelledReplay(order_number:, reason:),
-                    ),
-                  ),
-                )
-              Ok(
-                TxOutput(next: next_snap, events:, value: #(
-                  order_number,
-                  reason,
-                )),
-              )
             }
-          }
-        }
+          },
+          record_replay(customer_id, request_id),
+        )
+      {
+        Error(e) -> Error(e)
+        Ok(#(next, CancelledReplay(order_number: onum, reason:), events)) ->
+          Ok(TxOutput(next:, events:, value: #(onum, reason)))
+        Ok(_) -> Error(ports.CancelIdempotenceConflict)
       }
     })
   {
@@ -259,42 +279,44 @@ fn run_refund_attempts(
   let now = deps.clock.now()
   case
     deps.store.transact_refund(fn(snap) {
-      case ports.lookup_journal(snap, customer_id, request_id) {
-        Some(JournalEntry(fingerprint:, replay: RefundReplay(rec)))
-          if fingerprint == fp
-        -> Ok(TxOutput(next: snap, events: [], value: rec))
-        Some(_) -> Error(RefundIdempotenceConflict)
-        None -> {
-          let ord_opt =
-            dict.get(snap.orders, order_number) |> option.from_result
-          let ref_id = order.format_refund_reference(snap.next_refund_seq)
-          case
-            order.request_line_refund(
-              ord_opt,
-              customer_id,
-              product_code,
-              reason_raw,
-              ref_id,
-              now,
-            )
-          {
-            Error(r) -> Error(RefundDomainRefusal(r))
-            Ok(#(updated, refund, event)) -> {
-              let next_snap =
-                OrderingSnapshot(
-                  ..snap,
-                  orders: dict.insert(snap.orders, order_number, updated),
-                  journal: dict.insert(
-                    snap.journal,
-                    #(customer_id, request_id),
-                    JournalEntry(fingerprint: fp, replay: RefundReplay(refund)),
-                  ),
-                  next_refund_seq: snap.next_refund_seq + 1,
-                )
-              Ok(TxOutput(next: next_snap, events: [event], value: refund))
+      case
+        command.once(
+          snap,
+          fn(s) { lookup_replay(s, customer_id, request_id) },
+          fp,
+          RefundIdempotenceConflict,
+          fn(s) {
+            let ord_opt = dict.get(s.orders, order_number) |> option.from_result
+            let ref_id = order.format_refund_reference(s.next_refund_seq)
+            case
+              order.request_line_refund(
+                ord_opt,
+                customer_id,
+                product_code,
+                reason_raw,
+                ref_id,
+                now,
+              )
+            {
+              Error(r) -> Error(RefundDomainRefusal(r))
+              Ok(#(updated, refund, event)) -> {
+                let next_snap =
+                  OrderingSnapshot(
+                    ..s,
+                    orders: dict.insert(s.orders, order_number, updated),
+                    next_refund_seq: s.next_refund_seq + 1,
+                  )
+                Ok(#(next_snap, RefundReplay(refund), [event]))
+              }
             }
-          }
-        }
+          },
+          record_replay(customer_id, request_id),
+        )
+      {
+        Error(e) -> Error(e)
+        Ok(#(next, RefundReplay(rec), events)) ->
+          Ok(TxOutput(next:, events:, value: rec))
+        Ok(_) -> Error(RefundIdempotenceConflict)
       }
     })
   {
@@ -398,31 +420,32 @@ fn run_catalogue_attempts(
 ) -> Result(String, Failure(CatalogueFailureRefusal)) {
   case
     deps.store.transact_catalogue(fn(snap) {
-      case ports.lookup_journal(snap, requester, request_id) {
-        Some(JournalEntry(fingerprint:, replay: ProductReplay(code)))
-          if fingerprint == fp
-        -> Ok(TxOutput(next: snap, events: [], value: code))
-        Some(_) -> Error(CatalogueIdempotenceConflict)
-        None ->
-          case decide(snap) {
-            Error(r) -> Error(CatalogueDomainRefusal(r))
-            Ok(prod) -> {
-              let next_snap =
-                OrderingSnapshot(
-                  ..snap,
-                  products: dict.insert(snap.products, prod.code, prod),
-                  journal: dict.insert(
-                    snap.journal,
-                    #(requester, request_id),
-                    JournalEntry(
-                      fingerprint: fp,
-                      replay: ProductReplay(prod.code),
-                    ),
-                  ),
-                )
-              Ok(TxOutput(next: next_snap, events: [], value: prod.code))
+      case
+        command.once(
+          snap,
+          fn(s) { lookup_replay(s, requester, request_id) },
+          fp,
+          CatalogueIdempotenceConflict,
+          fn(s) {
+            case decide(s) {
+              Error(r) -> Error(CatalogueDomainRefusal(r))
+              Ok(prod) -> {
+                let next_snap =
+                  OrderingSnapshot(
+                    ..s,
+                    products: dict.insert(s.products, prod.code, prod),
+                  )
+                Ok(#(next_snap, ProductReplay(prod.code), []))
+              }
             }
-          }
+          },
+          record_replay(requester, request_id),
+        )
+      {
+        Error(e) -> Error(e)
+        Ok(#(next, ProductReplay(code), events)) ->
+          Ok(TxOutput(next:, events:, value: code))
+        Ok(_) -> Error(CatalogueIdempotenceConflict)
       }
     })
   {
@@ -454,33 +477,34 @@ pub fn handle_event(
   let event_id = incoming_event_id(incoming)
   commit.attempt(3, fn() {
     deps.store.transact_reaction(fn(snap) {
-      case list.contains(snap.handled_events, event_id) {
-        True -> Ok(TxOutput(next: snap, events: [], value: Nil))
-        False -> {
-          let handled_events = [event_id, ..snap.handled_events]
-          let onum = incoming_order_number(incoming)
-          case dict.get(snap.orders, onum) {
-            Error(Nil) ->
-              Ok(TxOutput(
-                next: OrderingSnapshot(..snap, handled_events:),
-                events: [],
-                value: Nil,
-              ))
-            Ok(ord) -> {
-              let #(updated_ord, events, next_refund_seq) =
-                apply_event_to_order(ord, incoming, snap.next_refund_seq)
-              let next_snap =
-                OrderingSnapshot(
-                  ..snap,
-                  orders: dict.insert(snap.orders, onum, updated_ord),
-                  handled_events:,
-                  next_refund_seq:,
-                )
-              Ok(TxOutput(next: next_snap, events:, value: Nil))
+      let #(next_snap, events, value) =
+        reaction.once(
+          snap,
+          event_id,
+          fn(s, id) { list.contains(s.handled_events, id) },
+          fn(s, id) {
+            OrderingSnapshot(..s, handled_events: [id, ..s.handled_events])
+          },
+          Nil,
+          fn(s) {
+            let onum = incoming_order_number(incoming)
+            case dict.get(s.orders, onum) {
+              Error(Nil) -> #(s, [], Nil)
+              Ok(ord) -> {
+                let #(updated_ord, evts, next_refund_seq) =
+                  apply_event_to_order(ord, incoming, s.next_refund_seq)
+                let next =
+                  OrderingSnapshot(
+                    ..s,
+                    orders: dict.insert(s.orders, onum, updated_ord),
+                    next_refund_seq:,
+                  )
+                #(next, evts, Nil)
+              }
             }
-          }
-        }
-      }
+          },
+        )
+      Ok(TxOutput(next: next_snap, events:, value:))
     })
   })
 }

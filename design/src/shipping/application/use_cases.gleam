@@ -18,6 +18,7 @@ import shipping/domain/shipment.{
 import timekit/timestamp.{type Timestamp}
 import workflow/command.{type Failure, Refusal, Unavailable}
 import workflow/commit
+import workflow/reaction
 
 pub type PickFailureRefusal {
   PickRequestConflict
@@ -52,39 +53,56 @@ pub fn pick_shipment(
       let now = deps.clock.now()
       case
         deps.store.transact_pick(fn(snap) {
-          case ports.lookup_journal(snap, picker_id, request_id) {
-            Some(JournalEntry(fingerprint:, stage_name:)) if fingerprint == fp ->
-              Ok(TxOutput(next: snap, events: [], value: stage_name))
-            Some(_) -> Error(PickIdempotenceConflict)
-            None -> {
-              let ship_opt =
-                dict.get(snap.shipments, order_number) |> option.from_result
-              case shipment.pick(ship_opt, lines, now) {
-                Error(r) -> Error(PickDomainRefusal(r))
-                Ok(#(updated, evt_opt)) -> {
-                  let st = shipment.stage_name(updated.stage)
-                  let events = case evt_opt {
-                    Some(e) -> [e]
-                    None -> []
-                  }
-                  let next_snap =
-                    ShippingSnapshot(
-                      ..snap,
-                      shipments: dict.insert(
-                        snap.shipments,
-                        order_number,
-                        updated,
-                      ),
-                      journal: dict.insert(
-                        snap.journal,
-                        #(picker_id, request_id),
-                        JournalEntry(fingerprint: fp, stage_name: st),
-                      ),
-                    )
-                  Ok(TxOutput(next: next_snap, events:, value: st))
+          case
+            command.once(
+              snap,
+              fn(s) {
+                case ports.lookup_journal(s, picker_id, request_id) {
+                  Some(JournalEntry(fingerprint:, stage_name:)) ->
+                    Some(#(fingerprint, stage_name))
+                  None -> None
                 }
-              }
-            }
+              },
+              fp,
+              PickIdempotenceConflict,
+              fn(s) {
+                let ship_opt =
+                  dict.get(s.shipments, order_number) |> option.from_result
+                case shipment.pick(ship_opt, lines, now) {
+                  Error(r) -> Error(PickDomainRefusal(r))
+                  Ok(#(updated, evt_opt)) -> {
+                    let st = shipment.stage_name(updated.stage)
+                    let events = case evt_opt {
+                      Some(e) -> [e]
+                      None -> []
+                    }
+                    let next_snap =
+                      ShippingSnapshot(
+                        ..s,
+                        shipments: dict.insert(
+                          s.shipments,
+                          order_number,
+                          updated,
+                        ),
+                      )
+                    Ok(#(next_snap, st, events))
+                  }
+                }
+              },
+              fn(next_snap, fingerprint, stage_name) {
+                ShippingSnapshot(
+                  ..next_snap,
+                  journal: dict.insert(
+                    next_snap.journal,
+                    #(picker_id, request_id),
+                    JournalEntry(fingerprint:, stage_name:),
+                  ),
+                )
+              },
+            )
+          {
+            Error(e) -> Error(e)
+            Ok(#(next, value, events)) -> Ok(TxOutput(next:, events:, value:))
           }
         })
       {
@@ -123,21 +141,17 @@ pub fn dispatch_shipment(
         )
       {
         Error(#(refusal, None)) -> Error(DispatchDomainRefusal(refusal))
-        Error(#(refusal, Some(esc))) -> {
-          // Persist collected-after-cancellation escalation even though response is 409 shipment-cancelled!
-          let _ =
-            deps.store.transact_reaction(fn(s2) {
-              Ok(TxOutput(
-                next: ShippingSnapshot(
-                  ..s2,
-                  escalations: list.append(s2.escalations, [esc]),
-                ),
-                events: [],
-                value: Nil,
-              ))
-            })
-          Error(DispatchDomainRefusal(refusal))
-        }
+        Error(#(refusal, Some(esc))) ->
+          // UC-007 3d: atomically persist collected-after-cancellation escalation in the same
+          // transaction while still returning the 409 shipment-cancelled refusal.
+          Ok(TxOutput(
+            next: ShippingSnapshot(
+              ..snap,
+              escalations: list.append(snap.escalations, [esc]),
+            ),
+            events: [],
+            value: Error(refusal),
+          ))
         Ok(#(updated, evt_opt)) -> {
           let events = case evt_opt {
             Some(e) -> [e]
@@ -152,18 +166,17 @@ pub fn dispatch_shipment(
                 tracking_number,
               ),
             )
-          Ok(
-            TxOutput(next: next_snap, events:, value: #(
-              carrier_id,
-              tracking_number,
-              handed_over_at,
-            )),
-          )
+          Ok(TxOutput(
+            next: next_snap,
+            events:,
+            value: Ok(#(carrier_id, tracking_number, handed_over_at)),
+          ))
         }
       }
     })
   {
-    Ok(v) -> Ok(v)
+    Ok(Ok(v)) -> Ok(v)
+    Ok(Error(r)) -> Error(Refusal(r))
     Error(DispatchDomainRefusal(r)) -> Error(Refusal(r))
     Error(DispatchCommit(commit.Conflict)) ->
       Error(Unavailable("optimistic concurrency conflict"))
@@ -239,79 +252,73 @@ pub fn handle_event(
   let now = deps.clock.now()
   commit.attempt(3, fn() {
     deps.store.transact_reaction(fn(snap) {
-      case list.contains(snap.handled_events, event_id) {
-        True -> Ok(TxOutput(next: snap, events: [], value: Nil))
-        False -> {
-          let handled_events = [event_id, ..snap.handled_events]
-          case incoming {
-            OrderConfirmedIn(
-              order_number:,
-              delivery_date:,
-              order_cut_off:,
-              delivery_address:,
-              lines:,
-              ..,
-            ) -> {
-              let next_shipments = case
-                dict.has_key(snap.shipments, order_number)
-              {
-                True -> snap.shipments
-                False ->
-                  dict.insert(
-                    snap.shipments,
-                    order_number,
-                    shipment.create_shipment(
+      let #(next_snap, events, value) =
+        reaction.once(
+          snap,
+          event_id,
+          fn(s, id) { list.contains(s.handled_events, id) },
+          fn(s, id) {
+            ShippingSnapshot(..s, handled_events: [id, ..s.handled_events])
+          },
+          Nil,
+          fn(s) {
+            case incoming {
+              OrderConfirmedIn(
+                order_number:,
+                delivery_date:,
+                order_cut_off:,
+                delivery_address:,
+                lines:,
+                ..,
+              ) -> {
+                let next_shipments = case
+                  dict.has_key(s.shipments, order_number)
+                {
+                  True -> s.shipments
+                  False ->
+                    dict.insert(
+                      s.shipments,
                       order_number,
-                      delivery_date,
-                      order_cut_off,
-                      delivery_address,
-                      lines,
-                    ),
-                  )
-              }
-              Ok(TxOutput(
-                next: ShippingSnapshot(
-                  ..snap,
-                  shipments: next_shipments,
-                  handled_events:,
-                ),
-                events: [],
-                value: Nil,
-              ))
-            }
-            OrderCancelledIn(order_number:, ..) ->
-              case dict.get(snap.shipments, order_number) {
-                Error(Nil) ->
-                  Ok(TxOutput(
-                    next: ShippingSnapshot(..snap, handled_events:),
-                    events: [],
-                    value: Nil,
-                  ))
-                Ok(s) -> {
-                  let #(updated, esc_opt) = shipment.cancel_shipment(s, now)
-                  let escalations = case esc_opt {
-                    Some(e) -> list.append(snap.escalations, [e])
-                    None -> snap.escalations
-                  }
-                  Ok(TxOutput(
-                    next: ShippingSnapshot(
-                      ..snap,
-                      shipments: dict.insert(
-                        snap.shipments,
+                      shipment.create_shipment(
                         order_number,
-                        updated,
+                        delivery_date,
+                        order_cut_off,
+                        delivery_address,
+                        lines,
                       ),
-                      handled_events:,
-                      escalations:,
-                    ),
-                    events: [],
-                    value: Nil,
-                  ))
+                    )
                 }
+                #(ShippingSnapshot(..s, shipments: next_shipments), [], Nil)
               }
-          }
-        }
-      }
+              OrderCancelledIn(order_number:, ..) ->
+                case dict.get(s.shipments, order_number) {
+                  Error(Nil) -> #(s, [], Nil)
+                  Ok(ship) -> {
+                    let #(updated, esc_opt) =
+                      shipment.cancel_shipment(ship, now)
+                    let escalations = case esc_opt {
+                      Some(e) -> list.append(s.escalations, [e])
+                      None -> s.escalations
+                    }
+                    #(
+                      ShippingSnapshot(
+                        ..s,
+                        shipments: dict.insert(
+                          s.shipments,
+                          order_number,
+                          updated,
+                        ),
+                        escalations:,
+                      ),
+                      [],
+                      Nil,
+                    )
+                  }
+                }
+            }
+          },
+        )
+      Ok(TxOutput(next: next_snap, events:, value:))
     })
   })
 }

@@ -562,8 +562,16 @@ pub fn confirm(
       #(updated, [OrderConfirmedEvent(updated)])
     }
     Cancelled(..) -> {
+      let next_status = case order.payment.status {
+        PaymentOpen | PaymentClosedAtZero -> PaymentAuthorized
+        other -> other
+      }
       let next_payment =
-        PaymentFacts(..order.payment, authorized_cents: Some(authorized_cents))
+        PaymentFacts(
+          ..order.payment,
+          status: next_status,
+          authorized_cents: Some(authorized_cents),
+        )
       #(Order(..order, payment: next_payment, history:), [])
     }
     _ -> #(Order(..order, history:), [])
@@ -913,12 +921,27 @@ pub fn record_refund_paid(
   )
 }
 
+/// Returns the latest `occurred_at` across all recorded history entries (FR-GEN-012, FR-GEN-013).
+pub fn latest_event_at(order: Order) -> Option(Timestamp) {
+  list.fold(order.history, None, fn(acc, h) {
+    case acc {
+      None -> Some(h.occurred_at)
+      Some(best) ->
+        case timestamp.is_after(h.occurred_at, best) {
+          True -> Some(h.occurred_at)
+          False -> Some(best)
+        }
+    }
+  })
+}
+
 fn append_history(
   history: List(HistoryEntry),
   event: String,
   occurred_at: Timestamp,
 ) -> List(HistoryEntry) {
   list.append(history, [HistoryEntry(event:, occurred_at:)])
+  |> list.sort(fn(a, b) { timestamp.compare(a.occurred_at, b.occurred_at) })
 }
 
 pub fn format_order_number(seq: Int) -> String {

@@ -48,6 +48,12 @@ pub fn europe_london_dst_transitions_test() {
   let assert Ok(fall_ts) =
     calendar.local_to_utc(calendar.EuropeLondon, fall_day, 20, 0, 0)
   assert timestamp.to_rfc3339_utc(fall_ts) == "2026-10-25T20:00:00Z"
+
+  // Local time formatting in GMT vs BST
+  assert calendar.format_local(calendar.EuropeLondon, winter_ts)
+    == "2026-03-03 20:00:00 GMT"
+  assert calendar.format_local(calendar.EuropeLondon, summer_ts)
+    == "2026-07-15 20:00:00 BST"
 }
 
 pub fn adjustable_clock_test() {

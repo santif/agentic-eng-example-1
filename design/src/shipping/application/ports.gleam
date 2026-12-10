@@ -59,8 +59,15 @@ pub type ShippingStore {
     ) -> Result(String, PickTxError),
     transact_dispatch: fn(
       fn(ShippingSnapshot) ->
-        Result(TxOutput(#(String, String, Timestamp)), DispatchTxError),
-    ) -> Result(#(String, String, Timestamp), DispatchTxError),
+        Result(
+          TxOutput(Result(#(String, String, Timestamp), DispatchRefusal)),
+          DispatchTxError,
+        ),
+    ) ->
+      Result(
+        Result(#(String, String, Timestamp), DispatchRefusal),
+        DispatchTxError,
+      ),
     transact_delivery: fn(
       fn(ShippingSnapshot) -> Result(TxOutput(String), DeliveryTxError),
     ) -> Result(String, DeliveryTxError),

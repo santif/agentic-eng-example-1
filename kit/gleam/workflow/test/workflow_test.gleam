@@ -1,4 +1,6 @@
-import gleam/option.{None, Some}
+import gleam/dict
+import gleam/list
+import gleam/option
 import gleeunit
 import workflow/command
 import workflow/commit
@@ -45,29 +47,87 @@ pub fn fingerprint_sorts_object_keys_and_preserves_list_order_test() {
     == "{\"a\":2,\"z\":1}"
 }
 
-pub fn command_and_reaction_idempotence_test() {
-  let journal_hit =
-    command.Journal(
-      lookup: fn(_, _) {
-        Ok(
-          Some(command.RecordedOutcome(fingerprint: "fp1", response_json: "ok")),
-        )
-      },
-      record: fn(_, _, _) { Ok(Nil) },
+pub fn command_once_records_atomically_replays_and_rejects_conflicts_test() {
+  let initial = #(0, dict.new())
+  let lookup = fn(st: #(Int, dict.Dict(String, #(String, Int)))) {
+    dict.get(st.1, "k1") |> option.from_result
+  }
+  let record = fn(
+    st: #(Int, dict.Dict(String, #(String, Int))),
+    fp: String,
+    out: Int,
+  ) {
+    #(st.0, dict.insert(st.1, "k1", #(fp, out)))
+  }
+
+  // Fresh execution mutates state AND records journal atomically
+  let assert Ok(#(s1, 1, ["ev-1"])) =
+    command.once(
+      initial,
+      lookup,
+      "fp1",
+      "conflict",
+      fn(st) { Ok(#(#(st.0 + 1, st.1), st.0 + 1, ["ev-1"])) },
+      record,
     )
-  assert command.check(journal_hit, "u1", "k1", "fp1")
-    == Ok(command.Replay("ok"))
-  assert command.check(journal_hit, "u1", "k1", "fp2")
-    == Ok(command.FingerprintConflict)
+  assert s1.0 == 1
+  assert dict.get(s1.1, "k1") == Ok(#("fp1", 1))
 
-  let journal_miss =
-    command.Journal(lookup: fn(_, _) { Ok(None) }, record: fn(_, _, _) {
-      Ok(Nil)
+  // Identical retry replays without mutating state or emitting events
+  let assert Ok(#(s2, 1, [])) =
+    command.once(
+      s1,
+      lookup,
+      "fp1",
+      "conflict",
+      fn(_) { Error("must not run") },
+      record,
+    )
+  assert s2 == s1
+
+  // Conflicting fingerprint refuses
+  assert command.once(
+      s1,
+      lookup,
+      "fp2",
+      "conflict",
+      fn(_) { Ok(#(s1, 99, [])) },
+      record,
+    )
+    == Error("conflict")
+
+  // Domain refusal does not consume the key
+  assert command.once(
+      initial,
+      lookup,
+      "fp1",
+      "conflict",
+      fn(_) { Error("domain-refusal") },
+      record,
+    )
+    == Error("domain-refusal")
+}
+
+pub fn reaction_once_marks_handled_atomically_and_skips_duplicates_test() {
+  let initial = #(0, [])
+  let has = fn(st: #(Int, List(String)), id: String) { list.contains(st.1, id) }
+  let mark = fn(st: #(Int, List(String)), id: String) { #(st.0, [id, ..st.1]) }
+
+  let #(s1, evts1, out1) =
+    reaction.once(initial, "e-1", has, mark, Nil, fn(st) {
+      #(#(st.0 + 1, st.1), ["emitted"], Nil)
     })
-  assert command.check(journal_miss, "u1", "k1", "fp1") == Ok(command.Fresh)
+  assert s1 == #(1, ["e-1"])
+  assert evts1 == ["emitted"]
+  assert out1 == Nil
 
-  let seen = reaction.HandledLedger(has_handled: fn(_) { Ok(True) })
-  assert reaction.once(seen, "ev-1", fn() { Error("must not run") }) == Ok(Nil)
+  // Duplicate event is skipped cleanly
+  let #(s2, evts2, _) =
+    reaction.once(s1, "e-1", has, mark, Nil, fn(st) {
+      #(#(st.0 + 100, st.1), ["must-not-emit"], Nil)
+    })
+  assert s2 == s1
+  assert evts2 == []
 }
 
 pub fn validation_accumulates_all_errors_test() {

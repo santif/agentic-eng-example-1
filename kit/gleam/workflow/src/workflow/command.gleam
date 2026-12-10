@@ -1,7 +1,6 @@
-//// Idempotent command execution backed by a requester/request-identifier journal.
+//// Atomic in-transaction idempotent command execution.
 
 import gleam/option.{type Option, None, Some}
-import workflow/commit
 
 /// Uniform command failure separating domain refusals from infrastructure unavailability.
 pub type Failure(refusal) {
@@ -9,64 +8,38 @@ pub type Failure(refusal) {
   Unavailable(reason: String)
 }
 
-/// Persisted outcome for a committed idempotent command.
-pub type RecordedOutcome {
-  RecordedOutcome(fingerprint: String, response_json: String)
-}
-
-/// Port to inspect and persist idempotent command outcomes.
-pub type Journal {
-  Journal(
-    lookup: fn(String, String) -> Result(Option(RecordedOutcome), String),
-    record: fn(String, String, RecordedOutcome) ->
-      Result(Nil, commit.CommitError),
-  )
-}
-
-/// Outcome of checking an incoming command against the request journal.
-pub type IdempotenceCheck {
-  Fresh
-  Replay(response_json: String)
-  FingerprintConflict
-}
-
-/// Checks whether `(requester, request_id)` has already committed with the same or a conflicting fingerprint.
-pub fn check(
-  journal: Journal,
-  requester: String,
-  request_id: String,
-  fingerprint: String,
-) -> Result(IdempotenceCheck, String) {
-  case journal.lookup(requester, request_id) {
-    Error(reason) -> Error(reason)
-    Ok(None) -> Ok(Fresh)
-    Ok(Some(recorded)) ->
-      case recorded.fingerprint == fingerprint {
-        True -> Ok(Replay(recorded.response_json))
-        False -> Ok(FingerprintConflict)
-      }
-  }
-}
-
-/// Runs an idempotent command: replays identical retries, maps fingerprint mismatches
-/// to `on_conflict`, and otherwise runs `execute`.
+/// Runs an idempotent command decision inside a single atomic transaction/state transition:
+/// - If `lookup(state)` finds a recorded `#(stored_fp, stored_outcome)`:
+///   - Matching fingerprint -> preserves `state`, emits zero events, replays `stored_outcome`.
+///   - Different fingerprint -> refuses with `on_conflict`, preserving `state`.
+/// - If `lookup(state)` returns `None`:
+///   - Runs `decide(state)`.
+///   - On `Error(refusal)` -> preserves `state` without consuming the request identifier.
+///   - On `Ok(#(next_state, outcome, events))` -> atomically records `(fingerprint, outcome)`
+///     inside `next_state` via `record_outcome` before returning.
 pub fn once(
-  journal: Journal,
-  requester: String,
-  request_id: String,
+  state: state,
+  lookup: fn(state) -> Option(#(String, outcome)),
   fingerprint: String,
   on_conflict: refusal,
-  decode_replay: fn(String) -> Result(outcome, String),
-  execute: fn() -> Result(outcome, Failure(refusal)),
-) -> Result(outcome, Failure(refusal)) {
-  case check(journal, requester, request_id, fingerprint) {
-    Error(reason) -> Error(Unavailable(reason))
-    Ok(FingerprintConflict) -> Error(Refusal(on_conflict))
-    Ok(Replay(payload)) ->
-      case decode_replay(payload) {
-        Ok(outcome) -> Ok(outcome)
-        Error(reason) -> Error(Unavailable(reason))
+  decide: fn(state) -> Result(#(state, outcome, List(event)), refusal),
+  record_outcome: fn(state, String, outcome) -> state,
+) -> Result(#(state, outcome, List(event)), refusal) {
+  case lookup(state) {
+    Some(#(stored_fp, stored_outcome)) ->
+      case stored_fp == fingerprint {
+        True -> Ok(#(state, stored_outcome, []))
+        False -> Error(on_conflict)
       }
-    Ok(Fresh) -> execute()
+    None ->
+      case decide(state) {
+        Error(refusal) -> Error(refusal)
+        Ok(#(next_state, outcome, events)) ->
+          Ok(#(
+            record_outcome(next_state, fingerprint, outcome),
+            outcome,
+            events,
+          ))
+      }
   }
 }

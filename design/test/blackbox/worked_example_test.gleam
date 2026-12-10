@@ -1,8 +1,11 @@
-//// Black-box end-to-end tests exercising the full Worked Example, its 9 boundary variations,
-//// unified HTTP refusal priority, and dev operations controller.
+//// Black-box end-to-end tests driven from `../tests/fixtures/` exercising the full Worked Example,
+//// boundary variations, unified HTTP refusal priority, and dev operations controller.
 
 import billing/domain/payment.{ProviderDeclined}
 import billing/infra/provider/simulator
+import fixtures
+import gleam/int
+import gleam/json
 import gleam/list
 import gleam/string
 import httpkit/request.{type Request, Get, Post, Put, Request}
@@ -13,6 +16,8 @@ import notifications/domain/recipient.{
 }
 import notifications/infra/persistence/store as ntf_store
 import operations
+import ordering/presentation/http/dto as ord_http
+import shipping/presentation/http/routes as shp_http
 import shop.{type Shop}
 import timekit/timestamp
 
@@ -30,64 +35,71 @@ fn json_req(
   )
 }
 
-fn seed_catalogue(site: Shop) -> Nil {
-  let r1 =
-    shop.handle_http(
-      site,
-      json_req(
-        Post,
-        "/ordering/products",
-        [#("x-merchandiser-id", "M-1"), #("idempotency-key", "ADD-1")],
-        "{\"code\":\"PEAR-CONF\",\"name\":\"Conference pears\",\"selling_method\":\"weighed\",\"price_cents\":201}",
-      ),
-    )
-  assert r1.status == 201
-
-  let r2 =
-    shop.handle_http(
-      site,
-      json_req(
-        Post,
-        "/ordering/products",
-        [#("x-merchandiser-id", "M-1"), #("idempotency-key", "ADD-2")],
-        "{\"code\":\"APPL-GALA\",\"name\":\"Gala apples\",\"selling_method\":\"weighed\",\"price_cents\":201}",
-      ),
-    )
-  assert r2.status == 201
-
-  let r3 =
-    shop.handle_http(
-      site,
-      json_req(
-        Post,
-        "/ordering/products",
-        [#("x-merchandiser-id", "M-1"), #("idempotency-key", "ADD-3")],
-        "{\"code\":\"OIL-OLIV-1L\",\"name\":\"Olive oil, 1 litre\",\"selling_method\":\"unit\",\"price_cents\":890}",
-      ),
-    )
-  assert r3.status == 201
+fn seed_catalogue_from_fixtures(site: Shop, merchandiser_sub: String) -> Nil {
+  let products = fixtures.load_catalogue()
+  list.index_map(products, fn(p, idx) {
+    let body =
+      json.object([
+        #("code", json.string(p.code)),
+        #("name", json.string(p.name)),
+        #("selling_method", json.string(p.selling_method)),
+        #("price_cents", json.int(p.price_cents)),
+      ])
+      |> json.to_string
+    let r =
+      shop.handle_http(
+        site,
+        json_req(
+          Post,
+          "/ordering/products",
+          [
+            #("x-merchandiser-id", merchandiser_sub),
+            #("idempotency-key", "ADD-" <> int.to_string(idx + 1)),
+          ],
+          body,
+        ),
+      )
+    assert r.status == 201
+  })
+  Nil
 }
 
-fn place_worked_example_order(site: Shop, key: String) -> Response {
+fn place_order_from_fixture(
+  site: Shop,
+  actors: fixtures.ActorsFixture,
+  wx: fixtures.WorkedExampleFixture,
+  key: String,
+) -> Response {
+  let body =
+    ord_http.encode_place_order_body(ord_http.PlaceOrderBody(
+      delivery_date: wx.delivery_date,
+      delivery_address: wx.delivery_address,
+      lines: wx.order_lines,
+    ))
+    |> json.to_string
   shop.handle_http(
     site,
     json_req(
       Post,
       "/ordering/orders",
       [
-        #("x-customer-id", "CUST-1"),
-        #("x-customer-email", "ada@example.com"),
+        #("x-customer-id", actors.customer.sub),
+        #("x-customer-email", actors.customer.email),
         #("idempotency-key", key),
       ],
-      "{\"delivery_date\":\"2026-03-04\",\"delivery_address\":{\"recipient_name\":\"Ada Lovelace\",\"street_and_number\":\"12 High St\",\"city\":\"London\",\"postcode\":\"SW1A 1AA\"},\"lines\":[{\"product_code\":\"PEAR-CONF\",\"requested_quantity\":{\"grams\":500}},{\"product_code\":\"APPL-GALA\",\"requested_quantity\":{\"grams\":500}},{\"product_code\":\"OIL-OLIV-1L\",\"requested_quantity\":{\"pieces\":2}}]}",
+      body,
     ),
   )
 }
 
 pub fn full_worked_example_end_to_end_test() {
-  let assert Ok(t_place) = timestamp.parse("2026-03-02T10:15:00Z")
-  let site = shop.start(t_place)
-  seed_catalogue(site)
+  let actors = fixtures.load_actors()
+  let addr = fixtures.load_delivery_address()
+  let wx = fixtures.load_worked_example()
+  assert wx.delivery_address == addr
+
+  let site = shop.start(wx.placed_at)
+  seed_catalogue_from_fixtures(site, actors.merchandiser_sub)
 
   // Script pm-1 to decline with "insufficient funds"
   simulator.script_method(
@@ -96,15 +108,24 @@ pub fn full_worked_example_end_to_end_test() {
     ProviderDeclined("insufficient funds"),
   )
 
-  // 1. Place order (UC-001)
-  let placed = place_worked_example_order(site, "REQ-100")
+  // 1. Place order (UC-001) driven directly from worked-example-order.json
+  let placed = place_order_from_fixture(site, actors, wx, wx.request_identifier)
+  let onum = wx.expected_placement.order_number
   assert placed.status == 201
-  assert string.contains(placed.body, "\"order_number\":\"O-1001\"")
-  assert string.contains(placed.body, "\"estimated_total_cents\":2471")
-  assert string.contains(placed.body, "\"maximum_total_cents\":2491")
+  assert string.contains(placed.body, "\"order_number\":\"" <> onum <> "\"")
   assert string.contains(
     placed.body,
-    "\"order_cut_off\":\"2026-03-03T20:00:00Z\"",
+    "\"estimated_total_cents\":"
+      <> int.to_string(wx.expected_placement.estimated_total_cents),
+  )
+  assert string.contains(
+    placed.body,
+    "\"maximum_total_cents\":"
+      <> int.to_string(wx.expected_placement.maximum_total_cents),
+  )
+  assert string.contains(
+    placed.body,
+    "\"order_cut_off\":\"" <> timestamp.to_rfc3339_utc(wx.order_cut_off) <> "\"",
   )
 
   // Before settle: payment does not exist yet in Billing -> 404 payment-pending without consuming Idempotency-Key!
@@ -113,8 +134,8 @@ pub fn full_worked_example_end_to_end_test() {
       site,
       json_req(
         Post,
-        "/billing/payments/O-1001/attempts",
-        [#("x-customer-id", "CUST-1"), #("idempotency-key", "PAY-1")],
+        "/billing/payments/" <> onum <> "/attempts",
+        [#("x-customer-id", actors.customer.sub), #("idempotency-key", "PAY-1")],
         "{\"payment_method\":\"pm-1\"}",
       ),
     )
@@ -131,8 +152,8 @@ pub fn full_worked_example_end_to_end_test() {
       site,
       json_req(
         Post,
-        "/billing/payments/O-1001/attempts",
-        [#("x-customer-id", "CUST-1"), #("idempotency-key", "PAY-1")],
+        "/billing/payments/" <> onum <> "/attempts",
+        [#("x-customer-id", actors.customer.sub), #("idempotency-key", "PAY-1")],
         "{\"payment_method\":\"pm-1\"}",
       ),
     )
@@ -141,23 +162,27 @@ pub fn full_worked_example_end_to_end_test() {
   assert string.contains(pay1.body, "\"decline_reason\":\"insufficient funds\"")
   let assert Ok(Nil) = shop.settle(site)
 
-  // Payment attempt 2 -> authorized for 2491
+  // Payment attempt 2 -> authorized for maximum_total_cents
   let pay2 =
     shop.handle_http(
       site,
       json_req(
         Post,
-        "/billing/payments/O-1001/attempts",
-        [#("x-customer-id", "CUST-1"), #("idempotency-key", "PAY-2")],
+        "/billing/payments/" <> onum <> "/attempts",
+        [#("x-customer-id", actors.customer.sub), #("idempotency-key", "PAY-2")],
         "{\"payment_method\":\"pm-2\"}",
       ),
     )
   assert pay2.status == 201
   assert string.contains(pay2.body, "\"attempt_status\":\"authorized\"")
-  assert string.contains(pay2.body, "\"authorized_cents\":2491")
+  assert string.contains(
+    pay2.body,
+    "\"authorized_cents\":"
+      <> int.to_string(wx.expected_placement.maximum_total_cents),
+  )
   let assert Ok(Nil) = shop.settle(site)
 
-  // 3. Price update at 15:00 + Variation 1: idempotent replay of REQ-100 still returns 201 @ original price
+  // 3. Price update at 15:00 + Variation 1: idempotent replay still returns 201 @ original price
   let assert Ok(t_price) = timestamp.parse("2026-03-02T15:00:00Z")
   shop.set_clock(site, t_price)
   let reprice =
@@ -166,26 +191,28 @@ pub fn full_worked_example_end_to_end_test() {
       json_req(
         Put,
         "/ordering/products/PEAR-CONF/price",
-        [#("x-merchandiser-id", "M-1"), #("idempotency-key", "PRC-1")],
+        [
+          #("x-merchandiser-id", actors.merchandiser_sub),
+          #("idempotency-key", "PRC-1"),
+        ],
         "{\"price_cents\":249}",
       ),
     )
   assert reprice.status == 200
-  let replay = place_worked_example_order(site, "REQ-100")
+  let replay = place_order_from_fixture(site, actors, wx, wx.request_identifier)
   assert replay.status == 201
   assert replay.body == placed.body
 
-  // 4. Cut-off reached (2026-03-03T20:00:00Z): Variation 6 cancel refused; picking list shows O-1001 with 550g limit
-  let assert Ok(t_cutoff) = timestamp.parse("2026-03-03T20:00:00Z")
-  shop.set_clock(site, t_cutoff)
+  // 4. Cut-off reached: cancel refused; picking list shows order with 550g limit
+  shop.set_clock(site, wx.order_cut_off)
   let late_cancel =
     shop.handle_http(
       site,
       Request(
         method: Put,
-        path: "/ordering/orders/O-1001/cancellation",
+        path: "/ordering/orders/" <> onum <> "/cancellation",
         headers: [
-          #("x-customer-id", "CUST-1"),
+          #("x-customer-id", actors.customer.sub),
           #("idempotency-key", "CAN-LATE"),
         ],
         body: "",
@@ -200,7 +227,7 @@ pub fn full_worked_example_end_to_end_test() {
       Request(
         method: Get,
         path: "/shipping/picking-list",
-        headers: [#("x-picker-id", "P-1")],
+        headers: [#("x-picker-id", actors.picker_sub)],
         body: "",
       ),
     )
@@ -208,7 +235,7 @@ pub fn full_worked_example_end_to_end_test() {
   assert string.contains(plist.body, "\"upper_weight_limit_grams\":550")
   assert string.contains(plist.body, "\"upper_weight_limit_grams\":null")
 
-  // 5. Picking at 07:40 (540g, 0g, 2pcs) -> Variation 7 overweight refused first, then valid pick succeeds
+  // 5. Picking at 07:40 -> overweight refused first, then fixture picking result succeeds
   let assert Ok(t_pick) = timestamp.parse("2026-03-04T07:40:00Z")
   shop.set_clock(site, t_pick)
   let overweight =
@@ -216,109 +243,164 @@ pub fn full_worked_example_end_to_end_test() {
       site,
       json_req(
         Put,
-        "/shipping/shipments/O-1001/picking-result",
-        [#("x-picker-id", "P-1"), #("idempotency-key", "PICK-BAD")],
+        "/shipping/shipments/" <> onum <> "/picking-result",
+        [
+          #("x-picker-id", actors.picker_sub),
+          #("idempotency-key", "PICK-BAD"),
+        ],
         "{\"lines\":[{\"product_code\":\"PEAR-CONF\",\"picked_quantity\":{\"grams\":551}},{\"product_code\":\"APPL-GALA\",\"picked_quantity\":{\"grams\":0}},{\"product_code\":\"OIL-OLIV-1L\",\"picked_quantity\":{\"pieces\":2}}]}",
       ),
     )
   assert overweight.status == 422
   assert string.contains(overweight.body, "weight-out-of-bounds")
 
+  let pick_body =
+    shp_http.encode_picking_result_body(wx.picking_lines) |> json.to_string
   let pick_ok =
     shop.handle_http(
       site,
       json_req(
         Put,
-        "/shipping/shipments/O-1001/picking-result",
-        [#("x-picker-id", "P-1"), #("idempotency-key", "PICK-1")],
-        "{\"lines\":[{\"product_code\":\"PEAR-CONF\",\"picked_quantity\":{\"grams\":540}},{\"product_code\":\"APPL-GALA\",\"picked_quantity\":{\"grams\":0}},{\"product_code\":\"OIL-OLIV-1L\",\"picked_quantity\":{\"pieces\":2}}]}",
+        "/shipping/shipments/" <> onum <> "/picking-result",
+        [#("x-picker-id", actors.picker_sub), #("idempotency-key", "PICK-1")],
+        pick_body,
       ),
     )
   assert pick_ok.status == 200
   assert string.contains(pick_ok.body, "\"shipment_stage\":\"picked\"")
   let assert Ok(Nil) = shop.settle(site)
 
-  // 6. Dispatch at 08:30
-  let assert Ok(t_dispatch) = timestamp.parse("2026-03-04T08:30:00Z")
-  shop.set_clock(site, t_dispatch)
+  // 6. Dispatch from fixture
+  shop.set_clock(site, wx.dispatch.handed_over_at)
+  let disp_body =
+    json.object([
+      #("tracking_number", json.string(wx.dispatch.tracking_number)),
+      #(
+        "handed_over_at",
+        json.string(timestamp.to_rfc3339_utc(wx.dispatch.handed_over_at)),
+      ),
+    ])
+    |> json.to_string
   let disp =
     shop.handle_http(
       site,
       json_req(
         Put,
-        "/shipping/shipments/O-1001/dispatch",
-        [#("x-carrier-id", "C-1")],
-        "{\"tracking_number\":\"TRACK-22\",\"handed_over_at\":\"2026-03-04T08:30:00Z\"}",
+        "/shipping/shipments/" <> onum <> "/dispatch",
+        [#("x-carrier-id", actors.carrier_sub)],
+        disp_body,
       ),
     )
   assert disp.status == 200
   let assert Ok(Nil) = shop.settle(site)
 
-  // 7. Delivery outcome at 11:20 (verify delivered without delivered_at -> 422 delivery-timestamp-missing!)
-  let assert Ok(t_deliver) = timestamp.parse("2026-03-04T11:20:00Z")
-  shop.set_clock(site, t_deliver)
+  // 7. Delivery outcome from fixture (first verify missing delivered_at -> 422)
+  shop.set_clock(site, wx.delivery.delivered_at)
   let missing_ts =
     shop.handle_http(
       site,
       json_req(
         Put,
-        "/shipping/shipments/O-1001/delivery-outcome",
-        [#("x-carrier-id", "C-1")],
+        "/shipping/shipments/" <> onum <> "/delivery-outcome",
+        [#("x-carrier-id", actors.carrier_sub)],
         "{\"outcome\":\"delivered\"}",
       ),
     )
   assert missing_ts.status == 422
   assert missing_ts.body == "{\"refusal\":\"delivery-timestamp-missing\"}"
 
+  let deliv_body =
+    json.object([
+      #("outcome", json.string(wx.delivery.outcome)),
+      #(
+        "delivered_at",
+        json.string(timestamp.to_rfc3339_utc(wx.delivery.delivered_at)),
+      ),
+    ])
+    |> json.to_string
   let deliv =
     shop.handle_http(
       site,
       json_req(
         Put,
-        "/shipping/shipments/O-1001/delivery-outcome",
-        [#("x-carrier-id", "C-1")],
-        "{\"outcome\":\"delivered\",\"delivered_at\":\"2026-03-04T11:20:00Z\"}",
+        "/shipping/shipments/" <> onum <> "/delivery-outcome",
+        [#("x-carrier-id", actors.carrier_sub)],
+        deliv_body,
       ),
     )
   assert deliv.status == 200
   let assert Ok(Nil) = shop.settle(site)
 
-  // 8. Line refund at 2026-03-05T09:00:00Z (PEAR-CONF, poor-quality -> 109 cents)
+  // 8. Line refund from fixture
   let assert Ok(t_refund) = timestamp.parse("2026-03-05T09:00:00Z")
   shop.set_clock(site, t_refund)
+  let ref_body =
+    json.object([
+      #("product_code", json.string(wx.line_refund.product_code)),
+      #("reason", json.string(wx.line_refund.reason)),
+    ])
+    |> json.to_string
   let ref_resp =
     shop.handle_http(
       site,
       json_req(
         Post,
-        "/ordering/orders/O-1001/line-refunds",
-        [#("x-customer-id", "CUST-1"), #("idempotency-key", "REF-REQ-1")],
-        "{\"product_code\":\"PEAR-CONF\",\"reason\":\"poor-quality\"}",
+        "/ordering/orders/" <> onum <> "/line-refunds",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "REF-REQ-1"),
+        ],
+        ref_body,
       ),
     )
   assert ref_resp.status == 201
-  assert string.contains(ref_resp.body, "\"reference\":\"REF-1\"")
-  assert string.contains(ref_resp.body, "\"amount_cents\":109")
+  assert string.contains(
+    ref_resp.body,
+    "\"reference\":\"" <> wx.line_refund.expected_reference <> "\"",
+  )
+  assert string.contains(
+    ref_resp.body,
+    "\"amount_cents\":" <> int.to_string(wx.line_refund.expected_amount_cents),
+  )
   let assert Ok(Nil) = shop.settle(site)
 
-  // 9. Track order (UC-010) confirms exact Worked Example financial summary
+  // 9. Track order (UC-010) confirms exact Worked Example financial summary from fixture
   let view =
     shop.handle_http(
       site,
       Request(
         method: Get,
-        path: "/ordering/orders/O-1001",
-        headers: [#("x-customer-id", "CUST-1")],
+        path: "/ordering/orders/" <> onum,
+        headers: [#("x-customer-id", actors.customer.sub)],
         body: "",
       ),
     )
   assert view.status == 200
   assert string.contains(view.body, "\"stage\":\"delivered\"")
-  assert string.contains(view.body, "\"final_total_cents\":2379")
-  assert string.contains(view.body, "\"authorized_cents\":2491")
-  assert string.contains(view.body, "\"captured_cents\":2379")
-  assert string.contains(view.body, "\"released_cents\":112")
-  assert string.contains(view.body, "\"refunded_cents\":109")
+  assert string.contains(
+    view.body,
+    "\"final_total_cents\":"
+      <> int.to_string(wx.expected_finalization.final_total_cents),
+  )
+  assert string.contains(
+    view.body,
+    "\"authorized_cents\":"
+      <> int.to_string(wx.expected_placement.maximum_total_cents),
+  )
+  assert string.contains(
+    view.body,
+    "\"captured_cents\":"
+      <> int.to_string(wx.expected_finalization.final_total_cents),
+  )
+  assert string.contains(
+    view.body,
+    "\"released_cents\":"
+      <> int.to_string(wx.expected_finalization.released_cents),
+  )
+  assert string.contains(
+    view.body,
+    "\"refunded_cents\":" <> int.to_string(wx.line_refund.expected_amount_cents),
+  )
   assert string.contains(
     view.body,
     "\"latest_decline_reason\":\"insufficient funds\"",
@@ -351,9 +433,10 @@ pub fn full_worked_example_end_to_end_test() {
 }
 
 pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
-  let assert Ok(t0) = timestamp.parse("2026-03-02T10:15:00Z")
-  let site = shop.start(t0)
-  seed_catalogue(site)
+  let actors = fixtures.load_actors()
+  let wx = fixtures.load_worked_example()
+  let site = shop.start(wx.placed_at)
+  seed_catalogue_from_fixtures(site, actors.merchandiser_sub)
 
   // Unified refusal priority: identity (401) before missing key (400) before media-type (415) before bad JSON (400)
   let r_unauth =
@@ -376,8 +459,8 @@ pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
         method: Post,
         path: "/ordering/orders",
         headers: [
-          #("x-customer-id", "CUST-1"),
-          #("x-customer-email", "ada@example.com"),
+          #("x-customer-id", actors.customer.sub),
+          #("x-customer-email", actors.customer.email),
           #("idempotency-key", "K-1"),
           #("content-type", "text/plain"),
         ],
@@ -388,12 +471,11 @@ pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
   assert r_media.body == "{\"refusal\":\"unsupported-media-type\"}"
 
   // Variation 4: Unpaid order lapses at cut-off -> cancelled with payment-lapsed, closed-at-zero
-  let p1 = place_worked_example_order(site, "LAPSE-1")
+  let p1 = place_order_from_fixture(site, actors, wx, "LAPSE-1")
   assert p1.status == 201
   let assert Ok(Nil) = shop.settle(site)
 
-  let assert Ok(t_cutoff) = timestamp.parse("2026-03-03T20:00:00Z")
-  shop.set_clock(site, t_cutoff)
+  shop.set_clock(site, wx.order_cut_off)
   let assert Ok(Nil) = shop.run_scheduled(site)
 
   let view_lapsed =
@@ -402,7 +484,7 @@ pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
       Request(
         method: Get,
         path: "/ordering/orders/O-1001",
-        headers: [#("x-customer-id", "CUST-1")],
+        headers: [#("x-customer-id", actors.customer.sub)],
         body: "",
       ),
     )
@@ -413,9 +495,9 @@ pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
   )
   assert string.contains(view_lapsed.body, "\"status\":\"closed-at-zero\"")
 
-  // Variation 8: All-zero picking -> unfulfillable -> auto-cancel -> Billing voids 2491
-  shop.set_clock(site, t0)
-  let p2 = place_worked_example_order(site, "UNF-1")
+  // Variation 8: All-zero picking -> unfulfillable -> auto-cancel -> Billing voids maximum_total_cents
+  shop.set_clock(site, wx.placed_at)
+  let p2 = place_order_from_fixture(site, actors, wx, "UNF-1")
   assert p2.status == 201
   let assert Ok(Nil) = shop.settle(site)
   let pay =
@@ -424,7 +506,10 @@ pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
       json_req(
         Post,
         "/billing/payments/O-1002/attempts",
-        [#("x-customer-id", "CUST-1"), #("idempotency-key", "PAY-UNF")],
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "PAY-UNF"),
+        ],
         "{\"payment_method\":\"pm-2\"}",
       ),
     )
@@ -439,7 +524,10 @@ pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
       json_req(
         Put,
         "/shipping/shipments/O-1002/picking-result",
-        [#("x-picker-id", "P-1"), #("idempotency-key", "PICK-ZERO")],
+        [
+          #("x-picker-id", actors.picker_sub),
+          #("idempotency-key", "PICK-ZERO"),
+        ],
         "{\"lines\":[{\"product_code\":\"PEAR-CONF\",\"picked_quantity\":{\"grams\":0}},{\"product_code\":\"APPL-GALA\",\"picked_quantity\":{\"grams\":0}},{\"product_code\":\"OIL-OLIV-1L\",\"picked_quantity\":{\"pieces\":0}}]}",
       ),
     )
@@ -453,7 +541,7 @@ pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
       Request(
         method: Get,
         path: "/ordering/orders/O-1002",
-        headers: [#("x-customer-id", "CUST-1")],
+        headers: [#("x-customer-id", actors.customer.sub)],
         body: "",
       ),
     )
@@ -463,7 +551,11 @@ pub fn http_refusal_priority_and_unfulfillable_lapse_variations_test() {
     "\"cancellation_reason\":\"shipment-unfulfillable\"",
   )
   assert string.contains(view_unf.body, "\"status\":\"voided\"")
-  assert string.contains(view_unf.body, "\"released_cents\":2491")
+  assert string.contains(
+    view_unf.body,
+    "\"released_cents\":"
+      <> int.to_string(wx.expected_placement.maximum_total_cents),
+  )
 
   shop.stop(site)
 }

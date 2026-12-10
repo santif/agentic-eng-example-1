@@ -98,6 +98,48 @@ pub fn local_date_at(tz: TimeZone, ts: Timestamp) -> Date {
   Date(year:, month:, day:)
 }
 
+/// Formats a UTC instant in local wall-clock time for `tz` (`YYYY-MM-DD HH:MM:SS <TZ>`).
+pub fn format_local(tz: TimeZone, ts: Timestamp) -> String {
+  let offset = utc_offset_seconds(tz, ts)
+  let shifted = timestamp.add_seconds(ts, offset)
+  let #(year, month, day, hour, minute, second) =
+    timestamp.to_utc_parts(shifted)
+  let label = case tz {
+    Utc -> "UTC"
+    EuropeLondon ->
+      case offset == 3600 {
+        True -> "BST"
+        False -> "GMT"
+      }
+    FixedOffsetSeconds(secs) -> {
+      let sign = case secs < 0 {
+        True -> "-"
+        False -> "+"
+      }
+      let abs_secs = case secs < 0 {
+        True -> -secs
+        False -> secs
+      }
+      let h = abs_secs / 3600
+      let m = { abs_secs % 3600 } / 60
+      sign <> timestamp.pad2(h) <> ":" <> timestamp.pad2(m)
+    }
+  }
+  timestamp.pad4(year)
+  <> "-"
+  <> timestamp.pad2(month)
+  <> "-"
+  <> timestamp.pad2(day)
+  <> " "
+  <> timestamp.pad2(hour)
+  <> ":"
+  <> timestamp.pad2(minute)
+  <> ":"
+  <> timestamp.pad2(second)
+  <> " "
+  <> label
+}
+
 /// Converts a local wall-clock `(date, hour, minute, second)` in `tz` to a UTC `Timestamp`.
 /// On DST fall-back ambiguous times, resolves to the earlier (summer) occurrence; on
 /// spring-forward nonexistent times, advances by the DST offset.

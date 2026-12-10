@@ -12,6 +12,9 @@ import notifications/application/ports.{
   PaymentRefundedIn, ShipmentDeliveredIn, ShipmentDispatchedIn,
 }
 import notifications/application/use_cases
+import notifications/domain/recipient.{
+  FinalizedLineSummary, PickedGrams, PickedPieces,
+}
 import shop/event_envelope
 import timekit/timestamp
 
@@ -142,9 +145,33 @@ pub fn decode_order_cancelled(
 pub fn decode_order_total_finalized(
   payload: String,
 ) -> Result(IncomingEvent, String) {
+  let qty_decoder =
+    decode.one_of(
+      {
+        use g <- decode.field("grams", decode.int)
+        decode.success(PickedGrams(g))
+      },
+      [
+        {
+          use p <- decode.field("pieces", decode.int)
+          decode.success(PickedPieces(p))
+        },
+      ],
+    )
+  let line_decoder = {
+    use product_code <- decode.field("product_code", decode.string)
+    use picked_quantity <- decode.field("picked_quantity", qty_decoder)
+    use final_amount_cents <- decode.field("final_amount_cents", decode.int)
+    decode.success(FinalizedLineSummary(
+      product_code:,
+      picked_quantity:,
+      final_amount_cents:,
+    ))
+  }
   let d = {
+    use lines <- decode.field("lines", decode.list(line_decoder))
     use ft <- decode.field("final_total_cents", decode.int)
-    decode.success(ft)
+    decode.success(#(lines, ft))
   }
   case event_envelope.decode_envelope(payload, "order-total-finalized", d) {
     Error(e) -> Error(e)
@@ -152,7 +179,8 @@ pub fn decode_order_total_finalized(
       Ok(OrderTotalFinalizedIn(
         event_id: env.event_id,
         order_number: env.order_number,
-        final_total_cents: env.data,
+        lines: env.data.0,
+        final_total_cents: env.data.1,
         occurred_at: env.occurred_at,
       ))
   }

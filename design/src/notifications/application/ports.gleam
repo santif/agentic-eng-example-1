@@ -3,7 +3,9 @@
 
 import gleam/dict.{type Dict}
 import gleam/option.{type Option}
-import notifications/domain/recipient.{type NotificationLetter, type Recipient}
+import notifications/domain/recipient.{
+  type FinalizedLineSummary, type NotificationLetter, type Recipient,
+}
 import timekit/clock.{type Clock}
 import timekit/timestamp.{type Timestamp}
 import workflow/commit.{type CommitError}
@@ -80,6 +82,7 @@ pub type IncomingEvent {
   OrderTotalFinalizedIn(
     event_id: String,
     order_number: String,
+    lines: List(FinalizedLineSummary),
     final_total_cents: Int,
     occurred_at: Timestamp,
   )

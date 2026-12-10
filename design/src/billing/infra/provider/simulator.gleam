@@ -8,8 +8,10 @@ import billing/domain/payment.{
   ProviderDeclined, ProviderNotFound, ProviderPending, VoidInstruction,
 }
 import gleam/dict.{type Dict}
+import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
+import gleam/option.{None, Some}
 import memstore/store.{type Store}
 import timekit/clock.{type Clock}
 import timekit/timestamp
@@ -226,6 +228,98 @@ fn instr_id(instr: ProviderInstruction) -> String {
     CaptureInstruction(id:, ..) -> id
     VoidInstruction(id:, ..) -> id
     PayOutInstruction(id:, ..) -> id
+  }
+}
+
+/// Wire JSON decoder matching `contracts/external/payment-provider.openapi.yaml` (`InstructionRequest`).
+pub fn decode_instruction_request(
+  id: String,
+  body: String,
+) -> Result(ProviderInstruction, String) {
+  let kind_decoder = {
+    use kind <- decode.field("kind", decode.string)
+    use order_number <- decode.field("order_number", decode.string)
+    decode.success(#(kind, order_number))
+  }
+  case json.parse(body, kind_decoder) {
+    Error(_) -> Error("invalid instruction request JSON")
+    Ok(#("authorize", order_number)) -> {
+      let d = {
+        use pm <- decode.field("payment_method", decode.string)
+        use amt <- decode.field("amount_cents", decode.int)
+        use vu <- decode.field("valid_until", decode.string)
+        decode.success(#(pm, amt, vu))
+      }
+      case json.parse(body, d) {
+        Error(_) -> Error("invalid authorize instruction fields")
+        Ok(#(payment_method, amount_cents, vu_str)) ->
+          case timestamp.parse(vu_str) {
+            Error(e) -> Error("invalid valid_until: " <> e)
+            Ok(valid_until) ->
+              Ok(AuthorizeInstruction(
+                id:,
+                order_number:,
+                payment_method:,
+                amount_cents:,
+                valid_until:,
+              ))
+          }
+      }
+    }
+    Ok(#("capture", order_number)) -> {
+      let d = {
+        use amt <- decode.field("amount_cents", decode.int)
+        decode.success(amt)
+      }
+      case json.parse(body, d) {
+        Error(_) -> Error("invalid capture instruction fields")
+        Ok(amount_cents) ->
+          Ok(CaptureInstruction(id:, order_number:, amount_cents:))
+      }
+    }
+    Ok(#("void", order_number)) -> Ok(VoidInstruction(id:, order_number:))
+    Ok(#("pay-out", order_number)) -> {
+      let d = {
+        use refund_reference <- decode.field("refund_reference", decode.string)
+        use amt <- decode.field("amount_cents", decode.int)
+        decode.success(#(refund_reference, amt))
+      }
+      case json.parse(body, d) {
+        Error(_) -> Error("invalid pay-out instruction fields")
+        Ok(#(refund_reference, amount_cents)) ->
+          Ok(PayOutInstruction(
+            id:,
+            order_number:,
+            refund_reference:,
+            amount_cents:,
+          ))
+      }
+    }
+    Ok(#(other, _)) -> Error("unknown instruction kind: " <> other)
+  }
+}
+
+/// Wire JSON decoder matching `contracts/external/payment-provider.openapi.yaml` (`InstructionReply`).
+pub fn decode_instruction_reply(
+  body: String,
+) -> Result(#(String, ProviderReply), String) {
+  let d = {
+    use id <- decode.field("identifier", decode.string)
+    use status <- decode.field("status", decode.string)
+    use reason <- decode.optional_field(
+      "decline_reason",
+      None,
+      decode.optional(decode.string),
+    )
+    decode.success(#(id, status, reason))
+  }
+  case json.parse(body, d) {
+    Error(_) -> Error("invalid instruction reply JSON")
+    Ok(#(id, "accepted", _)) -> Ok(#(id, ProviderAccepted))
+    Ok(#(id, "declined", Some(reason))) -> Ok(#(id, ProviderDeclined(reason)))
+    Ok(#(_, "declined", None)) -> Error("declined reply missing decline_reason")
+    Ok(#(id, "pending", _)) -> Ok(#(id, ProviderPending))
+    Ok(#(_, other, _)) -> Error("unknown instruction reply status: " <> other)
   }
 }
 

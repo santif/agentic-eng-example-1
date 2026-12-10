@@ -44,12 +44,12 @@ pub fn waiting_news_cancellation_suppression_and_window_wording_test() {
   // Waiting declined occurred at cut-off -> window must be classified as "closed"!
   assert string.contains(l2.body, "closed")
 
-  // Order confirmed before cut-off -> open until cut-off
+  // Order confirmed before cut-off -> open until cut-off in Shop time (GMT in March)
   let #(_, conf_letters) =
     recipient.on_order_confirmed(Some(active_r), "O-1001", "e-conf", t_before)
   let assert [cl] = conf_letters
   assert cl.kind == ConfirmedLetter
-  assert string.contains(cl.body, "open until 2026-03-03T20:00:00Z")
+  assert string.contains(cl.body, "open until 2026-03-03 20:00:00 GMT")
 
   // BR-NTF-002: After Order Cancelled, suppress Declined/Dispatched/Delivered, keep Refunded!
   let assert #(Some(cancelled_r), cancel_letters) =

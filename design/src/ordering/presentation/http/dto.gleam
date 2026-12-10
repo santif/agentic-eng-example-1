@@ -106,6 +106,25 @@ pub fn decode_place_order_body(body: String) -> Result(PlaceOrderBody, String) {
   }
 }
 
+pub fn encode_place_order_body(body: PlaceOrderBody) -> Json {
+  json.object([
+    #("delivery_date", json.string(calendar.to_iso(body.delivery_date))),
+    #("delivery_address", encode_address(body.delivery_address)),
+    #(
+      "lines",
+      json.array(body.lines, fn(l) {
+        json.object([
+          #("product_code", json.string(l.product_code)),
+          #(
+            "requested_quantity",
+            encode_requested_quantity(l.requested_quantity),
+          ),
+        ])
+      }),
+    ),
+  ])
+}
+
 pub fn decode_line_refund_body(body: String) -> Result(LineRefundBody, String) {
   let d = {
     use product_code <- decode.field("product_code", decode.string)
@@ -298,14 +317,11 @@ pub fn encode_order_view(ord: Order, now: Timestamp) -> Json {
     _ -> []
   }
 
-  let latest_event_field = case list.last(ord.history) {
-    Ok(last) -> [
-      #(
-        "latest_event_at",
-        json.string(timestamp.to_rfc3339_utc(last.occurred_at)),
-      ),
+  let latest_event_field = case order.latest_event_at(ord) {
+    Some(ts) -> [
+      #("latest_event_at", json.string(timestamp.to_rfc3339_utc(ts))),
     ]
-    Error(Nil) -> []
+    None -> []
   }
 
   let lines_json =

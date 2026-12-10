@@ -5,6 +5,8 @@
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
+import timekit/calendar.{EuropeLondon}
 import timekit/timestamp.{type Timestamp}
 
 pub type ActionWindow {
@@ -71,8 +73,17 @@ pub type NotificationLetter {
   )
 }
 
+pub type FinalizedQuantity {
+  PickedGrams(Int)
+  PickedPieces(Int)
+}
+
 pub type FinalizedLineSummary {
-  FinalizedLineSummary(product_code: String, final_amount_cents: Int)
+  FinalizedLineSummary(
+    product_code: String,
+    picked_quantity: FinalizedQuantity,
+    final_amount_cents: Int,
+  )
 }
 
 /// Classifies the customer action window against order_cut_off (BR-NTF-003).
@@ -89,7 +100,7 @@ pub fn classify_window(
 pub fn window_phrase(window: ActionWindow) -> String {
   case window {
     WindowOpenUntil(cut_off) ->
-      "open until " <> timestamp.to_rfc3339_utc(cut_off)
+      "open until " <> calendar.format_local(EuropeLondon, cut_off)
     WindowClosed -> "closed"
   }
 }
@@ -131,7 +142,7 @@ pub fn on_order_placed(
             <> ", maximum total: "
             <> format_money(maximum_total_cents)
             <> ", cut-off: "
-            <> timestamp.to_rfc3339_utc(order_cut_off),
+            <> calendar.format_local(EuropeLondon, order_cut_off),
           recorded_at: occurred_at,
         )
       let flushed =
@@ -284,17 +295,30 @@ pub fn on_order_cancelled(
   }
 }
 
-/// NTF-R005 Compose order-total-finalized letter.
+/// NTF-R005 Compose order-total-finalized letter with picked quantities and zero-picked lines.
 pub fn on_order_total_finalized(
   existing: Option(Recipient),
   order_number: String,
   event_id: String,
+  lines: List(FinalizedLineSummary),
   final_total_cents: Int,
   occurred_at: Timestamp,
 ) -> #(Option(Recipient), List(NotificationLetter)) {
   case existing {
     Some(Recipient(standing: Active(email, _), ..) as r)
     | Some(Recipient(standing: OfCancelledOrder(email, _), ..) as r) -> {
+      let lines_text =
+        lines
+        |> list.map(format_finalized_line)
+        |> string.join(", ")
+      let body = case lines {
+        [] -> "Final total: " <> format_money(final_total_cents)
+        _ ->
+          "Final total: "
+          <> format_money(final_total_cents)
+          <> "; lines: "
+          <> lines_text
+      }
       let letter =
         NotificationLetter(
           id: "letter-" <> order_number <> "-" <> event_id,
@@ -303,13 +327,32 @@ pub fn on_order_total_finalized(
           event_id:,
           recipient: email,
           subject: "Order " <> order_number <> " final total",
-          body: "Final total: " <> format_money(final_total_cents),
+          body:,
           recorded_at: occurred_at,
         )
       #(Some(r), [letter])
     }
     other -> #(other, [])
   }
+}
+
+fn format_finalized_line(line: FinalizedLineSummary) -> String {
+  let #(qty_str, is_zero) = case line.picked_quantity {
+    PickedGrams(g) -> #(int.to_string(g) <> " g", g == 0)
+    PickedPieces(1) -> #("1 piece", False)
+    PickedPieces(p) -> #(int.to_string(p) <> " pieces", p == 0)
+  }
+  let zero_note = case is_zero {
+    True -> " (not supplied)"
+    False -> ""
+  }
+  line.product_code
+  <> ": "
+  <> qty_str
+  <> " ("
+  <> format_money(line.final_amount_cents)
+  <> ")"
+  <> zero_note
 }
 
 /// NTF-R006 Compose shipment-dispatched letter (BR-NTF-001, BR-NTF-002).
@@ -494,7 +537,7 @@ fn make_delivered_letter(
     event_id:,
     recipient: email,
     subject: "Order " <> order_number <> " delivered",
-    body: "Delivered at " <> timestamp.to_rfc3339_utc(delivered_at),
+    body: "Delivered at " <> calendar.format_local(EuropeLondon, delivered_at),
     recorded_at: occurred_at,
   )
 }

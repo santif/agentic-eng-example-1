@@ -13,3 +13,5 @@ httpkit = { path = "../kit/gleam/httpkit" }
 [dev-dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
 simplifile = ">= 2.0.0 and < 3.0.0"
+architecture_guard = { path = "../kit/gleam/architecture_guard" }
+contract_test = { path = "../kit/gleam/contract_test" }
