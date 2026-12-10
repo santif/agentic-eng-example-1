@@ -22,6 +22,7 @@ mod dev_ops {
     use std::collections::BTreeMap;
     use std::net::SocketAddr;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     use async_nats::jetstream;
@@ -57,6 +58,7 @@ mod dev_ops {
         provider_sim_url: Option<String>,
         mailpit_url: Option<String>,
         http: reqwest::Client,
+        reset_epoch: AtomicU64,
     }
 
     pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -94,6 +96,7 @@ mod dev_ops {
             provider_sim_url,
             mailpit_url,
             http,
+            reset_epoch: AtomicU64::new(Utc::now().timestamp_millis().max(0) as u64),
         });
 
         let app = Router::new()
@@ -345,9 +348,11 @@ mod dev_ops {
                 );
             }
         };
-        let msg_id = req
-            .msg_id
-            .unwrap_or_else(|| format!("ops-{}", Uuid::new_v4()));
+        let epoch = state.reset_epoch.load(Ordering::Relaxed);
+        let msg_id = match req.msg_id {
+            Some(id) => format!("r{epoch}-{id}"),
+            None => format!("ops-{}", Uuid::new_v4()),
+        };
         match natskit::publish_with_msg_id(&state.js, &req.subject, &msg_id, &bytes).await {
             Ok(()) => httpkit::json_value(
                 StatusCode::ACCEPTED,
@@ -515,7 +520,9 @@ mod dev_ops {
     }
 
     async fn perform_reset(state: &OpsState) -> Result<(), String> {
-        // 1. Reset clock to Live
+        // 1. Advance reset epoch so post-reset synthetic Nats-Msg-Id values never collide
+        // with JetStream's 2-minute duplicate window from earlier test runs, and reset clock.
+        state.reset_epoch.fetch_add(1, Ordering::Relaxed);
         adjustable::put_state(&state.js, &state.clock_bucket, &ClockState::Live)
             .await
             .map_err(|e| format!("reset clock: {e}"))?;
@@ -565,6 +572,12 @@ mod dev_ops {
             if pass == 0 {
                 tokio::time::sleep(Duration::from_millis(150)).await;
             }
+        }
+
+        // Clear Mailpit again after DB truncation in case notifications-mailer flushed an old row mid-reset
+        if let Some(mailpit_url) = &state.mailpit_url {
+            let url = format!("{}/api/v1/messages", mailpit_url.trim_end_matches('/'));
+            let _ = state.http.delete(&url).send().await;
         }
 
         // 4. Clear Redis rate-limit keys across all gateway prefixes
