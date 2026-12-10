@@ -39,7 +39,7 @@ Rust module under `<services_root>/`:
    - Confirm edge gateway policy embeds or loads the updated `contracts/edge.yaml`.
 5. **Binaries, Deployment, and Runtime Docs (`services/bins/`, `compose.yaml`, `Dockerfile`, `<kb_root>/design/reference-architecture.md`):**
    - Wire new handlers, subscriptions, or routes in context binaries.
-   - Keep `dev-clock` and dev binaries strictly excluded from production Dockerfile stages, keep localhost-only ports and restart policies in `compose.yaml`, and document every `envcfg` variable in `<kb_root>/design/reference-architecture.md`.
+   - Keep `dev-clock` and dev binaries strictly excluded from production Dockerfile stages, keep localhost-only ports and restart policies in `compose.yaml`, and document every `envcfg` variable in `<kb_root>/design/reference-architecture.md`. If `<kb_root>/design/reference-architecture.md` is edited and its `generated.at` is refreshed, remove stale `verified:` entries (`verified.at <= generated.at`) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains.
 
 ## Verification Gate
 

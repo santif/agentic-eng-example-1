@@ -31,7 +31,7 @@ Implement or harden production external I/O adapters in `<services_root>/`
    - Remote key/JWKS or auth fetches must use single-flight deduplication, cache TTL, and post-failure cooldown.
 3. **Configuration and secrets hygiene:**
    - Read every setting at startup through `kit/rust/envcfg` with fail-fast validation; wrap credentials in `SecretString` so secrets never reach logs or debug output.
-   - Document EVERY newly introduced `envcfg` variable in the `# Runtime configuration` table of `<kb_root>/design/reference-architecture.md` (enforced by `specctl invariants`).
+   - Document EVERY newly introduced `envcfg` variable in the `# Runtime configuration` table of `<kb_root>/design/reference-architecture.md` (enforced by `specctl invariants`). When editing `<kb_root>/design/reference-architecture.md` and refreshing `generated.at`, remove stale `verified:` entries (`verified.at <= generated.at`) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains.
 4. **Update dev simulators (if applicable):**
    - If an external HTTP protocol changed, mirror the protocol change in any local dev simulator binary (excluded from production Docker stages).
 5. **Write deterministic adapter tests:**

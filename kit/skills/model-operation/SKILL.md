@@ -33,8 +33,9 @@ Author or update behavioral specifications in `<kb_root>/use-cases/`,
 4. **Requirements (`<kb_root>/requirements/<context>.md` or `general.md`):**
    - Set `type: Requirement Set` with `# Requirements` table mapping each `FR-<CTX>-<NNN>` statement to every implementing operation (`UC-NNN` / `<CTX>-R<NNN>`) and governing rule (`BR-*`).
    - Verify reverse links: every operation cited by an `FR-*` must cite that `FR-*` under its own `# Requirements` section.
-5. **Update indexes and log:**
+5. **Update stamps, indexes, and log:**
    - Refresh `generated.at` on every modified KB document.
+   - Whenever refreshing `generated.at` on an existing KB document, remove every stale `verified:` entry (`verified.at <= generated.at`, i.e., drop the old `verified:` block) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains; otherwise `okf check` fails and `okf stamp` refuses to re-stamp. Never manually fabricate `verified:` or set `status: stable`.
    - Keep `use-cases/index.md`, `reactions/index.md`, `events/index.md`, `requirements/index.md`, and `<kb_root>/log.md` synchronized.
 
 ## Verification Gate

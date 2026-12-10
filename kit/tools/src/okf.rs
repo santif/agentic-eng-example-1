@@ -829,6 +829,18 @@ pub fn stamp_targets(
     dry_run: bool,
     targets: &[PathBuf],
 ) -> Result<()> {
+    stamp_targets_with_options(ws, by, at, status, dry_run, false, targets)
+}
+
+pub fn stamp_targets_with_options(
+    ws: &WorkspacePaths,
+    by: &str,
+    at: Option<&str>,
+    status: Option<&str>,
+    dry_run: bool,
+    replace_actor: bool,
+    targets: &[PathBuf],
+) -> Result<()> {
     if targets.is_empty() {
         bail!("stamp requires at least one target file path");
     }
@@ -889,7 +901,7 @@ pub fn stamp_targets(
             );
         }
 
-        let updated = frontmatter::apply_stamp(&src, by, &ts, status)?;
+        let updated = frontmatter::apply_stamp_with_options(&src, by, &ts, status, replace_actor)?;
         if dry_run {
             println!("[dry-run] would stamp {} ({by} @ {ts})", file.display());
         } else {

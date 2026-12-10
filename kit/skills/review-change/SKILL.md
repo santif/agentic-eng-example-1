@@ -23,7 +23,7 @@ Done review across all layers.
    - Pure declarative business language in business docs; technical details confined to `design/` and `decisions/`.
    - Every new/edited `Business Rule` has concrete boundary `# Examples` rows (no `TBD`).
    - Bidirectional `# Applies in` <-> `# Rules applied` and `FR-*` <-> `# Requirements` links are closed.
-   - `generated.at` refreshed on modified docs; no forged `human:` stamps or unauthorized `status: stable` promotions; `index.md` files and `log.md` updated.
+   - `generated.at` refreshed on modified docs; stale `verified:` entries (`verified.at <= generated.at`) removed (with `status: stable` demoted to `status: draft` if no valid `human:` stamp remains); no forged `human:` stamps or unauthorized `status: stable` promotions; `index.md` files and `log.md` updated.
 2. **Contracts (`<contracts_root>/`):**
    - Strict OpenAPI 3.1 (`additionalProperties: false`), whole-second UTC timestamps, matching `refusals.yaml` and `edge.yaml`, zero `json`/`jsonb` domain columns in `data/*.yaml`, updated golden samples.
 3. **Executable Design (`<design_root>/`) and Production Services (`<services_root>/`):**

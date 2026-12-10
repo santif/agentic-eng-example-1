@@ -49,7 +49,7 @@ Inspect each boundary for subtle drift not fully covered by static checks:
 5. **Deliberate difference filter:**
    - Classify each observed difference as either:
      - **Deliberate** (explicitly listed in `translation-guide.md`, e.g., in-memory vs PostgreSQL/NATS/Redis/SMTP/gateways) -> document as expected.
-     - **Genuine drift** -> fix at the authoritative layer using the appropriate skill (`write-rule`, `sync-contracts`, `design-workflow`, `port-to-services`, or `attest`).
+     - **Genuine drift** -> fix at the authoritative layer using the appropriate skill (`write-rule`, `sync-contracts`, `design-workflow`, `port-to-services`, or `attest`). Whenever a remediation edits an existing KB document and refreshes `generated.at`, strip stale `verified:` entries (`verified.at <= generated.at`) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains so `okf check` and later re-stamping succeed.
 
 ## Verification Gate
 

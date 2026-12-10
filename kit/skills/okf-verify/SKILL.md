@@ -41,6 +41,7 @@ cargo run --quiet --package specctl -- okf status --verbose
      - Which exact files are approved.
      - Whether approved files should remain `status: draft` or be promoted to `status: stable`.
 3. **Preview with `--dry-run`, then stamp approved targets only:**
+   - Ensure no target carries a stale `verified:` entry (`verified.at <= generated.at`); strip stale entries first or `okf stamp` will reject the file.
 
 ```sh
 cargo run --quiet --package specctl -- okf stamp \

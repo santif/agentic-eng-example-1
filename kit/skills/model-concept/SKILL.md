@@ -24,7 +24,7 @@ Author or evolve a `Noun Concept` document under `<kb_root>/concepts/`.
    - Pick `x-spec-concept-kind` from `profile.toml`: `role`, `subject`, `part`, `category`, `composite`, `choice`, `measure`, `temporal`, or `identifier`.
 2. **Author `<kb_root>/concepts/<slug>.md`:**
    - Follow exact canonical frontmatter key order: `type: Noun Concept`, `title`, `description`, `tags` (owner context + kind tag + topic tag), `status: draft`, `generated: { by: "...", at: "<RFC3339>" }`, `x-spec-concept-kind`, `x-spec-owner-context`.
-   - Remove stale `verified:` or let substantive edits refresh `generated.at` (never manually fabricate `verified:` or set `status: stable`).
+   - Whenever editing an existing KB document and refreshing `generated.at`, remove every stale `verified:` entry (`verified.at <= generated.at`, i.e., drop the old `verified:` block) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains; otherwise `okf check` fails and `okf stamp` refuses to re-stamp. Never manually fabricate `verified:` or set `status: stable`.
    - Write pure declarative business language (no implementation types, SQL, HTTP, or framework jargon).
    - Include required sections `# Definition` and `# Classification`.
    - For `composite` or `part`: document fields/components and governing value/structure rules.

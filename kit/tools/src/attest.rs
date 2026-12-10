@@ -520,7 +520,7 @@ pub fn verify_receipts(
 
     if errors.is_empty() && opts.stamp && !verified_paths.is_empty() {
         let targets: Vec<PathBuf> = verified_paths.into_iter().collect();
-        okf::stamp_targets(ws, ATTESTER_ACTOR, None, None, false, &targets)?;
+        okf::stamp_targets_with_options(ws, ATTESTER_ACTOR, None, None, false, true, &targets)?;
     }
 
     Ok(errors)

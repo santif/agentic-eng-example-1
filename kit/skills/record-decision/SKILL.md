@@ -30,9 +30,10 @@ standards in `<kb_root>/design/`.
      - `# Consequences` — positive trade-offs, costs, and verification mechanisms.
 3. **Superseding an earlier ADR (if applicable):**
    - Set `status: deprecated` and `superseded_by: "<relative-path-to-new-adr>"` on the replaced ADR rather than deleting history.
-4. **Update design guides and indexes:**
+4. **Update design guides, stamps, and indexes:**
    - Link the new ADR from `<kb_root>/decisions/index.md` and from the `# Resolved architectural decisions` section of `<kb_root>/design/modeling-guide.md`.
    - Update any affected `Design Guide` under `<kb_root>/design/` (refreshing its `generated.at`).
+   - Whenever editing any existing KB document (ADR or `Design Guide`) and refreshing `generated.at`, remove every stale `verified:` entry (`verified.at <= generated.at`, i.e., drop the old `verified:` block) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains; otherwise `okf check` fails and `okf stamp` refuses to re-stamp. Never manually fabricate `verified:` or set `status: stable`.
    - Prepend a concise entry to `<kb_root>/log.md`.
 
 ## Verification Gate

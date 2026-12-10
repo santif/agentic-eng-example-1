@@ -25,6 +25,7 @@ Register a new bounded context or evolve boundaries between existing contexts.
    - Add any new topic tags needed in `[taxonomy].topic_tags`.
 2. **Author or update `<kb_root>/contexts/<slug>.md`:**
    - Set `type: Bounded Context`, canonical frontmatter, `status: draft`, and fresh `generated`.
+   - Whenever editing an existing KB document (context, overview, or reassigned concept/rule) and refreshing `generated.at`, remove every stale `verified:` entry (`verified.at <= generated.at`, i.e., drop the old `verified:` block) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains; otherwise `okf check` fails and `okf stamp` refuses to re-stamp. Never manually fabricate `verified:` or set `status: stable`.
    - Document `# Purpose`, `# Owned terms` (links to owned `Noun Concept` docs), `# Responsibilities`, `# Collaborations` (consumed/published events only — never shared state), and `# External counterparties` if applicable.
 3. **Update companion KB files:**
    - Update `<kb_root>/contexts/index.md`, `<kb_root>/CONVENTIONS.md`, and `<kb_root>/overview/` architecture/journey summaries.
