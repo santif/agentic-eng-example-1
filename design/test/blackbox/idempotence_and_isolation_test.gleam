@@ -667,72 +667,206 @@ pub fn cross_context_command_idempotence_and_conflict_test() {
   assert pk1.status == 200
   assert pk_replay.status == 200
   assert pk_conflict.status == 409
+
+  // 5. Ordering UC-009 line-refund Idempotency-Key replay & conflict
+  let assert Ok(Nil) = shop.settle(site)
+  shop.set_clock(site, wx.dispatch.handed_over_at)
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Put,
+        "/shipping/shipments/O-1002/dispatch",
+        [#("x-carrier-id", actors.carrier_sub)],
+        "{\"tracking_number\":\"TRACK-IDEM\",\"handed_over_at\":\"2026-03-04T08:30:00Z\"}",
+      ),
+    )
+  let assert Ok(Nil) = shop.settle(site)
+  shop.set_clock(site, wx.delivery.delivered_at)
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Put,
+        "/shipping/shipments/O-1002/delivery-outcome",
+        [#("x-carrier-id", actors.carrier_sub)],
+        "{\"outcome\":\"delivered\",\"delivered_at\":\"2026-03-04T11:20:00Z\"}",
+      ),
+    )
+  let assert Ok(Nil) = shop.settle(site)
+  let assert Ok(t_ref) = timestamp.parse("2026-03-05T09:00:00Z")
+  shop.set_clock(site, t_ref)
+  let ref1 =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/ordering/orders/O-1002/line-refunds",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "REF-KEY-1"),
+        ],
+        "{\"product_code\":\"PEAR-CONF\",\"reason\":\"poor-quality\"}",
+      ),
+    )
+  let ref_replay =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/ordering/orders/O-1002/line-refunds",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "REF-KEY-1"),
+        ],
+        "{\"product_code\":\"PEAR-CONF\",\"reason\":\"poor-quality\"}",
+      ),
+    )
+  let ref_conflict =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/ordering/orders/O-1002/line-refunds",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "REF-KEY-1"),
+        ],
+        "{\"product_code\":\"OIL-OLIV-1L\",\"reason\":\"damaged\"}",
+      ),
+    )
+  assert ref1.status == 201
+  assert ref_replay.status == 201
+  assert ref_replay.body == ref1.body
+  assert ref_conflict.status == 409
+  assert ref_conflict.body == "{\"refusal\":\"request-identifier-conflict\"}"
   shop.stop(site)
 }
 
 pub fn duplicate_event_delivery_is_no_op_across_all_four_contexts_test() {
   let #(site, actors, wx) = setup_site_with_catalogue()
-  advance_to_dispatched(site, actors, wx)
+  // Run a complete order lifecycle (including decline, authorize, pick, dispatch, deliver, line refund)
+  // so every one of the four contexts processes real bus deliveries.
+  simulator.script_method(
+    site.billing.provider,
+    "pm-decline",
+    payment.ProviderDeclined("insufficient funds"),
+  )
+  let r1 = place_wx(site, actors, wx, "REQ-DUP-1")
+  assert r1.status == 201
+  let assert Ok(Nil) = shop.settle(site)
+
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/billing/payments/O-1001/attempts",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "PAY-D1"),
+        ],
+        "{\"payment_method\":\"pm-decline\"}",
+      ),
+    )
+  let assert Ok(Nil) = shop.settle(site)
+
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/billing/payments/O-1001/attempts",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "PAY-D2"),
+        ],
+        "{\"payment_method\":\"pm-ok\"}",
+      ),
+    )
+  let assert Ok(Nil) = shop.settle(site)
+
+  let assert Ok(t_pick) = timestamp.parse("2026-03-04T07:40:00Z")
+  shop.set_clock(site, t_pick)
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Put,
+        "/shipping/shipments/O-1001/picking-result",
+        [#("x-picker-id", actors.picker_sub), #("idempotency-key", "PK-D1")],
+        "{\"lines\":[{\"product_code\":\"PEAR-CONF\",\"picked_quantity\":{\"grams\":540}},{\"product_code\":\"APPL-GALA\",\"picked_quantity\":{\"grams\":0}},{\"product_code\":\"OIL-OLIV-1L\",\"picked_quantity\":{\"pieces\":2}}]}",
+      ),
+    )
+  let assert Ok(Nil) = shop.settle(site)
+
+  shop.set_clock(site, wx.dispatch.handed_over_at)
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Put,
+        "/shipping/shipments/O-1001/dispatch",
+        [#("x-carrier-id", actors.carrier_sub)],
+        "{\"tracking_number\":\"TRACK-DUP\",\"handed_over_at\":\"2026-03-04T08:30:00Z\"}",
+      ),
+    )
+  let assert Ok(Nil) = shop.settle(site)
+
+  shop.set_clock(site, wx.delivery.delivered_at)
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Put,
+        "/shipping/shipments/O-1001/delivery-outcome",
+        [#("x-carrier-id", actors.carrier_sub)],
+        "{\"outcome\":\"delivered\",\"delivered_at\":\"2026-03-04T11:20:00Z\"}",
+      ),
+    )
+  let assert Ok(Nil) = shop.settle(site)
+
+  let assert Ok(t_ref) = timestamp.parse("2026-03-05T09:00:00Z")
+  shop.set_clock(site, t_ref)
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/ordering/orders/O-1001/line-refunds",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "REF-DUP-1"),
+        ],
+        "{\"product_code\":\"PEAR-CONF\",\"reason\":\"poor-quality\"}",
+      ),
+    )
+  let assert Ok(Nil) = shop.settle(site)
+
+  let real_deliveries = bus.delivered(site.bus)
+  // Confirm every bounded context actually received real deliveries from the bus
+  assert list.any(real_deliveries, fn(d) { d.subscription == "ordering" })
+  assert list.any(real_deliveries, fn(d) { d.subscription == "billing" })
+  assert list.any(real_deliveries, fn(d) { d.subscription == "shipping" })
+  assert list.any(real_deliveries, fn(d) { d.subscription == "notifications" })
 
   let ord_before = ord_store.snapshot(site.ordering.store)
   let bil_before = bil_store.snapshot(site.billing.store)
   let shp_before = shp_store.snapshot(site.shipping.store)
+  let ntf_before = ntf_store.snapshot(site.notifications.store)
   let ntf_emails_before =
     list.length(ntf_store.sent_letters(site.notifications.mail_sink))
   let provider_calls_before =
     list.length(simulator.received_instructions(site.billing.provider))
 
-  // Re-publish EVERY previously handled message across all 4 contexts with identical event_id!
-  let duplicates = [
-    // Ordering handled Billing/Shipping events
-    bus.Message(
-      id: "bil-evt-1",
-      topic: "billing.payment-authorized",
-      key: "O-1001",
-      payload: "{\"event_id\":\"bil-evt-1\",\"event_type\":\"payment-authorized\",\"order_number\":\"O-1001\",\"occurred_at\":\"2026-03-02T10:15:00Z\",\"data\":{\"authorized_amount_cents\":2491}}",
-    ),
-    bus.Message(
-      id: "shp-evt-1",
-      topic: "shipping.shipment-picked",
-      key: "O-1001",
-      payload: "{\"event_id\":\"shp-evt-1\",\"event_type\":\"shipment-picked\",\"order_number\":\"O-1001\",\"occurred_at\":\"2026-03-04T07:40:00Z\",\"data\":{\"lines\":[{\"product_code\":\"PEAR-CONF\",\"picked_quantity\":{\"grams\":540}}]}}",
-    ),
-    // Billing & Notifications handled Ordering events
-    bus.Message(
-      id: "ord-evt-1",
-      topic: "ordering.order-placed",
-      key: "O-1001",
-      payload: "{\"event_id\":\"ord-evt-1\",\"event_type\":\"order-placed\",\"order_number\":\"O-1001\",\"occurred_at\":\"2026-03-02T10:15:00Z\",\"data\":{\"customer_id\":\"CUST-1\",\"customer_email\":\"ada@example.com\",\"delivery_date\":\"2026-03-04\",\"order_cut_off\":\"2026-03-03T20:00:00Z\",\"delivery_address\":{\"recipient_name\":\"Ada Lovelace\",\"street_and_number\":\"12 High St\",\"city\":\"London\",\"postcode\":\"SW1A 1AA\"},\"lines\":[],\"delivery_fee_cents\":490,\"estimated_total_cents\":2471,\"maximum_total_cents\":2491}}",
-    ),
-    bus.Message(
-      id: "ord-evt-2",
-      topic: "ordering.order-confirmed",
-      key: "O-1001",
-      payload: "{\"event_id\":\"ord-evt-2\",\"event_type\":\"order-confirmed\",\"order_number\":\"O-1001\",\"occurred_at\":\"2026-03-02T10:15:00Z\",\"data\":{\"delivery_date\":\"2026-03-04\",\"order_cut_off\":\"2026-03-03T20:00:00Z\",\"delivery_address\":{\"recipient_name\":\"Ada Lovelace\",\"street_and_number\":\"12 High St\",\"city\":\"London\",\"postcode\":\"SW1A 1AA\"},\"lines\":[]}}",
-    ),
-    bus.Message(
-      id: "ord-evt-3",
-      topic: "ordering.order-total-finalized",
-      key: "O-1001",
-      payload: "{\"event_id\":\"ord-evt-3\",\"event_type\":\"order-total-finalized\",\"order_number\":\"O-1001\",\"occurred_at\":\"2026-03-04T07:40:00Z\",\"data\":{\"lines\":[],\"delivery_fee_cents\":490,\"final_merchandise_total_cents\":1889,\"final_total_cents\":2379}}",
-    ),
-    // Shipping & Notifications handled Dispatched
-    bus.Message(
-      id: "shp-evt-2",
-      topic: "shipping.shipment-dispatched",
-      key: "O-1001",
-      payload: "{\"event_id\":\"shp-evt-2\",\"event_type\":\"shipment-dispatched\",\"order_number\":\"O-1001\",\"occurred_at\":\"2026-03-04T08:30:00Z\",\"data\":{\"carrier_id\":\"C-1\",\"tracking_number\":\"TRACK-22\",\"handed_over_at\":\"2026-03-04T08:30:00Z\"}}",
-    ),
-  ]
-  list.each(duplicates, fn(m) {
-    let assert Ok(Nil) = bus.publish(site.bus, m)
-    Nil
-  })
+  // Re-deliver every real delivery via bus.enqueue_duplicate (bypasses bus publish dedup!)
+  list.each(real_deliveries, fn(d) { bus.enqueue_duplicate(site.bus, d) })
   let assert Ok(Nil) = shop.settle(site)
 
   assert ord_store.snapshot(site.ordering.store) == ord_before
   assert bil_store.snapshot(site.billing.store) == bil_before
   assert shp_store.snapshot(site.shipping.store) == shp_before
+  assert ntf_store.snapshot(site.notifications.store) == ntf_before
   assert list.length(ntf_store.sent_letters(site.notifications.mail_sink))
     == ntf_emails_before
   assert list.length(simulator.received_instructions(site.billing.provider))

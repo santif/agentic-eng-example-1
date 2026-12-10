@@ -57,6 +57,15 @@ pub fn attempt_window_valid_until_and_404_expiry_test() {
   assert dec_exp.payment.stage == Open
   assert dec_exp.events
     == [PaymentDeclinedEvent("O-1001", "provider unavailable", t_expired)]
+
+  // valid_until is capped by order_cut_off when now + ttl exceeds cut-off (ADR-0007)
+  let assert Ok(t_near_cutoff) = timestamp.parse("2026-03-03T19:59:30Z")
+  let assert Ok(#(near_awaiting, near_instr)) =
+    payment.initiate_attempt(Some(p), "CUST-1", "pm-1", t_near_cutoff, 180)
+  assert near_instr
+    == AuthorizeInstruction("ATT-O-1001-1", "O-1001", "pm-1", 2491, cut_off)
+  let assert [near_attempt] = near_awaiting.attempts
+  assert near_attempt.valid_until == cut_off
 }
 
 pub fn post_cutoff_authorized_counts_unless_cancellation_pending_test() {
@@ -193,6 +202,24 @@ pub fn capture_zero_void_failed_stages_and_refund_rules_test() {
       BillingRefund("REF-2", 100, RefundFailed),
     ])
   assert !payment.is_unsettled(ref2_failed.payment)
+
+  // Pending refunds count toward the BR-BIL-007 captured ceiling BEFORE settlement!
+  let cap_clean =
+    payment.settle_capture_reply(cap_started.payment, ProviderAccepted, t0).payment
+  let pend1 = payment.handle_refund_granted(cap_clean, "REF-P1", 1500, t0)
+  assert pend1.escalations == []
+  assert pend1.instructions
+    == [PayOutInstruction("REF-P1", "O-1001", "REF-P1", 1500)]
+  // 1500 (pending) + 879 = 2379 exact ceiling -> allowed
+  let pend2 = payment.handle_refund_granted(pend1.payment, "REF-P2", 879, t0)
+  assert pend2.escalations == []
+  assert pend2.instructions
+    == [PayOutInstruction("REF-P2", "O-1001", "REF-P2", 879)]
+  // 1500 (pending) + 879 (pending) + 1 = 2380 > 2379 -> refused & escalated!
+  let pend_over = payment.handle_refund_granted(pend2.payment, "REF-P3", 1, t0)
+  assert pend_over.instructions == []
+  let assert [pend_esc] = pend_over.escalations
+  assert pend_esc.kind == RefundAboveCapture
 
   // Open payment lapses at cut-off; cancelled open payment closes without events
   let lapsed = payment.lapse(p, cut_off)

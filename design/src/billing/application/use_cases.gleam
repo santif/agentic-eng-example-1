@@ -17,7 +17,6 @@ import billing/domain/payment.{
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/set.{type Set}
 import timekit/timestamp.{type Timestamp}
 import workflow/command.{type Failure, Refusal, Unavailable}
 import workflow/commit
@@ -137,7 +136,7 @@ pub fn pay_for_order(
     Ok(StartedAttempt(attempt_id:, instruction:)) -> {
       // Execute external provider call outside DB transaction, then persist settlement
       let reply = execute_instruction_with_conflict_check(deps, instruction)
-      let _ = settle_instruction(deps, order_number, instruction, reply)
+      let _ = settle_instruction(deps, order_number, instruction, reply, False)
       case deps.store.read_snapshot() {
         Error(reason) -> Error(Unavailable(reason))
         Ok(snap) ->
@@ -187,7 +186,7 @@ pub fn handle_event(
 
   case tx_res {
     Error(reason) -> Error(reason)
-    Ok(instructions) -> run_instructions(deps, instructions)
+    Ok(instructions) -> run_instructions(deps, instructions, False)
   }
 }
 
@@ -236,178 +235,90 @@ fn apply_incoming(
 }
 
 /// Scheduled task entrypoint (`billing-scheduler`):
-/// 1. Pops and re-issues deferred 404 instructions from the previous pass (ADR-0007).
-/// 2. Reconciles remaining unsettled payments via GET /instructions/{id} (skipping just-reissued IDs).
-/// 3. Sweeps open payments at or after order cut-off (UC-004).
+/// 1. Reconciles every unsettled payment via GET /instructions/{id}; on 404, re-issues PUT
+///    from durable payment state in the same scheduler pass (at most once per pass, ADR-0007).
+/// 2. Sweeps open payments at or after order cut-off (UC-004).
 pub fn run_scheduled_tasks(deps: BillingDeps) -> Result(Nil, String) {
-  let now = deps.clock.now()
-  // Step 1: pop pending 404 re-issues atomically
-  let popped_res =
-    commit.attempt(3, fn() {
-      deps.store.transact_state(fn(cur) {
-        let reissues = dict.values(cur.pending_reissues)
-        Ok(TxOutput(
-          next: BillingSnapshot(..cur, pending_reissues: dict.new()),
-          events: [],
-          value: reissues,
-        ))
-      })
-    })
-  case popped_res {
+  case deps.store.read_snapshot() {
     Error(reason) -> Error(reason)
-    Ok(pending_reissues) ->
-      case deps.store.read_snapshot() {
-        Error(reason) -> Error(reason)
-        Ok(snap_before) -> {
-          let reissued_ids =
-            list.fold(pending_reissues, set.new(), fn(acc, instr) {
-              case is_reissue_eligible(snap_before, instr, now) {
-                False -> acc
-                True -> {
-                  let onum = instruction_order_number(instr)
-                  let reply =
-                    execute_instruction_with_conflict_check(deps, instr)
-                  let _ = settle_instruction(deps, onum, instr, reply)
-                  set.insert(acc, instruction_id(instr))
-                }
-              }
-            })
-          // Step 2: reconcile remaining unsettled instructions (not just re-issued in Step 1)
-          case deps.store.read_snapshot() {
-            Error(reason) -> Error(reason)
-            Ok(snap_after) -> {
-              let _ =
-                list.each(dict.values(snap_after.payments), fn(p) {
-                  case payment.is_unsettled(p) {
-                    False -> Nil
-                    True -> {
-                      let _ = reconcile_payment(deps, p, reissued_ids)
-                      Nil
-                    }
-                  }
-                })
-              // Step 3: lapse open payments at or after cut-off (UC-004)
-              let now_after = deps.clock.now()
-              let _ =
-                commit.attempt(3, fn() {
-                  deps.store.transact_state(fn(cur) {
-                    let #(next_payments, all_events) =
-                      dict.fold(
-                        cur.payments,
-                        #(cur.payments, []),
-                        fn(acc, onum, p) {
-                          let #(pmap, evts) = acc
-                          let dec = payment.lapse(p, now_after)
-                          #(
-                            dict.insert(pmap, onum, dec.payment),
-                            list.append(evts, dec.events),
-                          )
-                        },
-                      )
-                    Ok(
-                      TxOutput(
-                        next: BillingSnapshot(..cur, payments: next_payments),
-                        events: all_events,
-                        value: [],
-                      ),
-                    )
-                  })
-                })
-              Ok(Nil)
+    Ok(snap) -> {
+      let _ =
+        list.each(dict.values(snap.payments), fn(p) {
+          case payment.is_unsettled(p) {
+            False -> Nil
+            True -> {
+              let _ = reconcile_payment(deps, p)
+              Nil
             }
           }
-        }
-      }
-  }
-}
-
-fn is_reissue_eligible(
-  snap: BillingSnapshot,
-  instr: ProviderInstruction,
-  now: Timestamp,
-) -> Bool {
-  let onum = instruction_order_number(instr)
-  case dict.get(snap.payments, onum) {
-    Error(Nil) -> False
-    Ok(p) ->
-      case instr, p.stage {
-        AuthorizeInstruction(id:, valid_until:, ..),
-          AwaitingReply(attempt_id:, cancellation_pending: False)
-        -> id == attempt_id && timestamp.is_before(now, valid_until)
-        CaptureInstruction(id:, ..), Capturing(instruction_id:, ..) ->
-          id == instruction_id
-        VoidInstruction(id:, ..), Capturing(instruction_id:, ..) ->
-          id == instruction_id
-        VoidInstruction(id:, ..), Voiding(instruction_id:) ->
-          id == instruction_id
-        PayOutInstruction(refund_reference:, ..), Captured(refunds:, ..) ->
-          list.any(refunds, fn(r) {
-            r.reference == refund_reference && r.state == RefundPending
+        })
+      let now = deps.clock.now()
+      let _ =
+        commit.attempt(3, fn() {
+          deps.store.transact_state(fn(cur) {
+            let #(next_payments, all_events) =
+              dict.fold(cur.payments, #(cur.payments, []), fn(acc, onum, p) {
+                let #(pmap, evts) = acc
+                let dec = payment.lapse(p, now)
+                #(
+                  dict.insert(pmap, onum, dec.payment),
+                  list.append(evts, dec.events),
+                )
+              })
+            Ok(
+              TxOutput(
+                next: BillingSnapshot(..cur, payments: next_payments),
+                events: all_events,
+                value: [],
+              ),
+            )
           })
-        _, _ -> False
-      }
+        })
+      Ok(Nil)
+    }
   }
 }
 
-fn reconcile_payment(
-  deps: BillingDeps,
-  p: Payment,
-  reissued_ids: Set(String),
-) -> Result(Nil, String) {
+fn reconcile_payment(deps: BillingDeps, p: Payment) -> Result(Nil, String) {
   case p.stage {
-    AwaitingReply(attempt_id:, ..) ->
-      case set.contains(reissued_ids, attempt_id) {
-        True -> Ok(Nil)
-        False -> {
-          let reply = deps.provider.inquire(attempt_id)
-          let instr = case payment.find_attempt(p.attempts, attempt_id) {
-            Some(a) ->
-              AuthorizeInstruction(
-                a.identifier,
-                p.order_number,
-                a.payment_method,
-                a.amount_cents,
-                a.valid_until,
-              )
-            None -> VoidInstruction(attempt_id, p.order_number)
-          }
-          settle_instruction(deps, p.order_number, instr, reply)
-        }
-      }
-    Capturing(final_total_cents:, instruction_id:, ..) ->
-      case set.contains(reissued_ids, instruction_id) {
-        True -> Ok(Nil)
-        False -> {
-          let reply = deps.provider.inquire(instruction_id)
-          let instr = case final_total_cents == 0 {
-            True -> VoidInstruction(instruction_id, p.order_number)
-            False ->
-              CaptureInstruction(
-                instruction_id,
-                p.order_number,
-                final_total_cents,
-              )
-          }
-          settle_instruction(deps, p.order_number, instr, reply)
-        }
-      }
-    Voiding(instruction_id:) ->
-      case set.contains(reissued_ids, instruction_id) {
-        True -> Ok(Nil)
-        False -> {
-          let reply = deps.provider.inquire(instruction_id)
-          settle_instruction(
-            deps,
+    AwaitingReply(attempt_id:, ..) -> {
+      let reply = deps.provider.inquire(attempt_id)
+      let instr = case payment.find_attempt(p.attempts, attempt_id) {
+        Some(a) ->
+          AuthorizeInstruction(
+            a.identifier,
             p.order_number,
-            VoidInstruction(instruction_id, p.order_number),
-            reply,
+            a.payment_method,
+            a.amount_cents,
+            a.valid_until,
           )
-        }
+        None -> VoidInstruction(attempt_id, p.order_number)
       }
+      settle_instruction(deps, p.order_number, instr, reply, True)
+    }
+    Capturing(final_total_cents:, instruction_id:, ..) -> {
+      let reply = deps.provider.inquire(instruction_id)
+      let instr = case final_total_cents == 0 {
+        True -> VoidInstruction(instruction_id, p.order_number)
+        False ->
+          CaptureInstruction(instruction_id, p.order_number, final_total_cents)
+      }
+      settle_instruction(deps, p.order_number, instr, reply, True)
+    }
+    Voiding(instruction_id:) -> {
+      let reply = deps.provider.inquire(instruction_id)
+      settle_instruction(
+        deps,
+        p.order_number,
+        VoidInstruction(instruction_id, p.order_number),
+        reply,
+        True,
+      )
+    }
     Captured(refunds:, ..) -> {
       list.each(refunds, fn(r) {
-        case r.state, set.contains(reissued_ids, r.reference) {
-          RefundPending, False -> {
+        case r.state {
+          RefundPending -> {
             let reply = deps.provider.inquire(r.reference)
             let _ =
               settle_instruction(
@@ -420,10 +331,11 @@ fn reconcile_payment(
                   r.amount_cents,
                 ),
                 reply,
+                True,
               )
             Nil
           }
-          _, _ -> Nil
+          _ -> Nil
         }
       })
       Ok(Nil)
@@ -435,14 +347,15 @@ fn reconcile_payment(
 fn run_instructions(
   deps: BillingDeps,
   instructions: List(ProviderInstruction),
+  allow_reissue: Bool,
 ) -> Result(Nil, String) {
   case instructions {
     [] -> Ok(Nil)
     [instr, ..rest] -> {
       let onum = instruction_order_number(instr)
       let reply = execute_instruction_with_conflict_check(deps, instr)
-      let _ = settle_instruction(deps, onum, instr, reply)
-      run_instructions(deps, rest)
+      let _ = settle_instruction(deps, onum, instr, reply, allow_reissue)
+      run_instructions(deps, rest, allow_reissue)
     }
   }
 }
@@ -494,6 +407,7 @@ fn settle_instruction(
   order_number: String,
   instr: ProviderInstruction,
   reply: ProviderReply,
+  allow_reissue: Bool,
 ) -> Result(Nil, String) {
   let now = deps.clock.now()
   let res =
@@ -519,31 +433,16 @@ fn settle_instruction(
                 payment.settle_refund_reply(p, refund_reference, reply, now)
               _, _ -> payment.Decision(p, [], [], [])
             }
-            // On 404 (ProviderNotFound), defer re-issue instructions to the next scheduler pass
-            // instead of recursing immediately (ADR-0007).
-            let #(next_pending, immediate_follow_ups) = case reply {
-              ProviderNotFound -> #(
-                list.fold(dec.instructions, snap.pending_reissues, fn(acc, i) {
-                  dict.insert(acc, instruction_id(i), i)
-                }),
-                [],
-              )
-              _ -> #(
-                dict.delete(snap.pending_reissues, instruction_id(instr)),
-                dec.instructions,
-              )
-            }
             let next_snap =
               BillingSnapshot(
                 ..snap,
                 payments: dict.insert(snap.payments, order_number, dec.payment),
                 escalations: list.append(snap.escalations, dec.escalations),
-                pending_reissues: next_pending,
               )
             Ok(TxOutput(
               next: next_snap,
               events: dec.events,
-              value: immediate_follow_ups,
+              value: dec.instructions,
             ))
           }
         }
@@ -551,7 +450,13 @@ fn settle_instruction(
     })
   case res {
     Error(reason) -> Error(reason)
-    Ok(follow_ups) -> run_instructions(deps, follow_ups)
+    Ok(follow_ups) ->
+      case reply, allow_reissue {
+        // Re-issue PUT once in the same scheduler pass on GET 404; never recurse if PUT itself gets 404.
+        ProviderNotFound, True -> run_instructions(deps, follow_ups, False)
+        ProviderNotFound, False -> Ok(Nil)
+        _, _ -> run_instructions(deps, follow_ups, False)
+      }
   }
 }
 

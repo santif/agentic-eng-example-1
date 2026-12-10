@@ -73,18 +73,17 @@ fn setup_placed_order(site: Shop, key: String) -> Nil {
 }
 
 // ============================================================================
-// Bug 1: Billing 404 re-issue deferred to next scheduler pass (authorize, capture, void, payout)
+// Bug 1: Billing 404 re-issue in the same scheduler pass (authorize, capture, void, payout)
 // ============================================================================
 
-pub fn bug1_billing_404_reissues_authorize_on_next_scheduler_pass_test() {
+pub fn bug1_billing_404_reissues_authorize_in_same_scheduler_pass_test() {
   let assert Ok(t0) = timestamp.parse("2026-03-02T10:15:00Z")
   let site = shop.start(t0)
   setup_placed_order(site, "O-AUTH-404")
   let assert Ok(Nil) = shop.settle(site)
 
   // Initial PUT fails (503, nothing recorded at provider).
-  // Tick 1 GET naturally gets 404 (queues reissue without immediate recursion; still 1 PUT sent).
-  // Tick 2 re-issues PUT -> provider receives 2nd PUT and returns Accepted!
+  // Single scheduler pass: GET returns 404 -> immediately re-issues PUT from payment state -> Authorized!
   simulator.script_instruction(site.billing.provider, "ATT-O-1001-1", [
     ProviderUnavailable("timeout"),
   ])
@@ -102,27 +101,17 @@ pub fn bug1_billing_404_reissues_authorize_on_next_scheduler_pass_test() {
   assert list.length(simulator.received_instructions(site.billing.provider))
     == 1
 
-  // Scheduler tick 1: GET returns 404 -> queues reissue, must NOT recurse immediately (still 1 PUT)
   let _ = shop.advance_seconds(site, 10)
   let assert Ok(Nil) = shop.run_scheduled(site)
-  let assert Ok(p_after_t1) =
+  let assert Ok(p_after) =
     dict.get(bil_store.snapshot(site.billing.store).payments, "O-1001")
-  assert payment.stage_name(p_after_t1.stage) == "awaiting-reply"
-  assert list.length(simulator.received_instructions(site.billing.provider))
-    == 1
-
-  // Scheduler tick 2: re-issues PUT ATT-O-1001-1 -> 2nd PUT sent -> Authorized!
-  let _ = shop.advance_seconds(site, 10)
-  let assert Ok(Nil) = shop.run_scheduled(site)
-  let assert Ok(p_after_t2) =
-    dict.get(bil_store.snapshot(site.billing.store).payments, "O-1001")
-  assert p_after_t2.stage == Authorized
+  assert p_after.stage == Authorized
   assert list.length(simulator.received_instructions(site.billing.provider))
     == 2
   shop.stop(site)
 }
 
-pub fn bug1_billing_404_reissues_void_on_next_scheduler_pass_test() {
+pub fn bug1_billing_404_reissues_void_in_same_scheduler_pass_test() {
   let assert Ok(t0) = timestamp.parse("2026-03-02T10:15:00Z")
   let site = shop.start(t0)
   setup_placed_order(site, "O-VOID-404")
@@ -154,21 +143,15 @@ pub fn bug1_billing_404_reissues_void_on_next_scheduler_pass_test() {
     )
   let assert Ok(Nil) = shop.settle(site)
 
-  // Tick 1: GET -> 404 (deferred, no immediate recursion)
+  // Single scheduler pass: GET -> 404 -> re-issues PUT VOID-O-1001 -> Voided!
   let assert Ok(Nil) = shop.run_scheduled(site)
-  let assert Ok(p1) =
+  let assert Ok(p) =
     dict.get(bil_store.snapshot(site.billing.store).payments, "O-1001")
-  assert payment.stage_name(p1.stage) == "voiding"
-
-  // Tick 2: re-issues PUT VOID-O-1001 -> Voided!
-  let assert Ok(Nil) = shop.run_scheduled(site)
-  let assert Ok(p2) =
-    dict.get(bil_store.snapshot(site.billing.store).payments, "O-1001")
-  assert p2.stage == Voided(2270)
+  assert p.stage == Voided(2270)
   shop.stop(site)
 }
 
-pub fn bug1_billing_404_reissues_capture_and_payout_on_next_scheduler_pass_test() {
+pub fn bug1_billing_404_reissues_capture_and_payout_in_same_scheduler_pass_test() {
   let assert Ok(t0) = timestamp.parse("2026-03-02T10:15:00Z")
   let site = shop.start(t0)
   setup_placed_order(site, "O-CAP-404")
@@ -203,19 +186,13 @@ pub fn bug1_billing_404_reissues_capture_and_payout_on_next_scheduler_pass_test(
     )
   let assert Ok(Nil) = shop.settle(site)
 
-  // Tick 1: GET CAP -> 404 -> queued (still capturing)
+  // Single scheduler pass: GET CAP -> 404 -> re-issues PUT CAP-O-1001 -> Captured!
   let assert Ok(Nil) = shop.run_scheduled(site)
-  let assert Ok(pc1) =
+  let assert Ok(pc) =
     dict.get(bil_store.snapshot(site.billing.store).payments, "O-1001")
-  assert payment.stage_name(pc1.stage) == "capturing"
+  assert pc.stage == Captured(2270, 0, [])
 
-  // Tick 2: re-issues PUT CAP-O-1001 -> Captured!
-  let assert Ok(Nil) = shop.run_scheduled(site)
-  let assert Ok(pc2) =
-    dict.get(bil_store.snapshot(site.billing.store).payments, "O-1001")
-  assert pc2.stage == Captured(2270, 0, [])
-
-  // Now test REF-1 payout 404 reissue!
+  // Now test REF-1 payout 404 reissue in a single scheduler pass!
   simulator.script_instruction(site.billing.provider, "REF-1", [
     ProviderUnavailable("timeout"),
   ])
@@ -244,17 +221,11 @@ pub fn bug1_billing_404_reissues_capture_and_payout_on_next_scheduler_pass_test(
     )
   let assert Ok(Nil) = shop.settle(site)
 
-  // Tick 1: GET REF-1 -> 404 -> queued (still pending)
+  // Single scheduler pass: GET REF-1 -> 404 -> re-issues PUT REF-1 -> RefundPaid!
   let assert Ok(Nil) = shop.run_scheduled(site)
-  let assert Ok(pr1) =
+  let assert Ok(pr) =
     dict.get(bil_store.snapshot(site.billing.store).payments, "O-1001")
-  assert payment.is_unsettled(pr1)
-
-  // Tick 2: re-issues PUT REF-1 -> RefundPaid!
-  let assert Ok(Nil) = shop.run_scheduled(site)
-  let assert Ok(pr2) =
-    dict.get(bil_store.snapshot(site.billing.store).payments, "O-1001")
-  assert pr2.stage
+  assert pr.stage
     == Captured(2270, 0, [payment.BillingRefund("REF-1", 2270, RefundPaid)])
   shop.stop(site)
 }
@@ -328,6 +299,29 @@ pub fn bug2_shipping_uc007_3d_no_deadlock_and_persists_escalation_test() {
   let assert Ok(disp_resp) = res
   assert disp_resp.status == 409
   assert disp_resp.body == "{\"refusal\":\"shipment-cancelled\"}"
+  // Carrier retries twice more -> still 409 and escalation recorded ONLY ONCE per (kind, order_number)!
+  let retry1 =
+    shop.handle_http(
+      site,
+      json_req(
+        Put,
+        "/shipping/shipments/O-1001/dispatch",
+        [#("x-carrier-id", "C-1")],
+        "{\"tracking_number\":\"TRACK-3D\",\"handed_over_at\":\"2026-03-04T08:30:00Z\"}",
+      ),
+    )
+  let retry2 =
+    shop.handle_http(
+      site,
+      json_req(
+        Put,
+        "/shipping/shipments/O-1001/dispatch",
+        [#("x-carrier-id", "C-1")],
+        "{\"tracking_number\":\"TRACK-3D-ALT\",\"handed_over_at\":\"2026-03-04T08:30:00Z\"}",
+      ),
+    )
+  assert retry1.status == 409
+  assert retry2.status == 409
   let shp_snap = shp_store.snapshot(site.shipping.store)
   assert list.length(shp_snap.escalations) == 1
   shop.stop(site)
@@ -499,7 +493,8 @@ pub fn bug7_notifications_ntf_r005_shop_time_and_per_order_mail_isolation_test()
   assert string.contains(fin_letter.body, "2 pieces")
   assert string.contains(fin_letter.body, "23.79")
 
-  // 3. Per-order transient mail failure must NOT block another order's emails!
+  // 3. Per-order transient mail failure holds back subsequent emails of the SAME order
+  //    while delivering other orders' emails in the same pass!
   shop.set_clock(site, t0)
   let _ =
     shop.handle_http(
@@ -515,6 +510,24 @@ pub fn bug7_notifications_ntf_r005_shop_time_and_per_order_mail_isolation_test()
         "{\"delivery_date\":\"2026-03-04\",\"delivery_address\":{\"recipient_name\":\"Grace\",\"street_and_number\":\"99 Main\",\"city\":\"London\",\"postcode\":\"E1 1AA\"},\"lines\":[{\"product_code\":\"OIL-OLIV-1L\",\"requested_quantity\":{\"pieces\":2}}]}",
       ),
     )
+  let assert Ok(_) = shop.drain_outboxes(site)
+  let assert Ok(_) = bus.drain(site.bus)
+  // Pay O-1002 so O-1002 queues TWO emails: AwaitingPaymentLetter then ConfirmedLetter
+  let _ =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/billing/payments/O-1002/attempts",
+        [#("x-customer-id", "CUST-2"), #("idempotency-key", "PAY-NTF-2")],
+        "{\"payment_method\":\"pm-1\"}",
+      ),
+    )
+  let assert Ok(_) = shop.drain_outboxes(site)
+  let assert Ok(_) = bus.drain(site.bus)
+  let assert Ok(_) = shop.drain_outboxes(site)
+  let assert Ok(_) = bus.drain(site.bus)
+
   let _ =
     shop.handle_http(
       site,
@@ -532,7 +545,9 @@ pub fn bug7_notifications_ntf_r005_shop_time_and_per_order_mail_isolation_test()
   let assert Ok(_) = shop.drain_outboxes(site)
   let assert Ok(_) = bus.drain(site.bus)
 
-  // First queued letter is O-1002; fail it transiently -> O-1003 MUST still be delivered in the same pass!
+  // Fail O-1002's 1st email transiently:
+  // - O-1002's 2nd email (ConfirmedLetter) MUST be held back (stays Queued)!
+  // - O-1003's email MUST still be delivered in the same pass!
   ntf_store.fail_next_send(
     site.notifications.mail_sink,
     ntf_ports.TransientMailError("smtp tempfail"),
@@ -542,8 +557,14 @@ pub fn bug7_notifications_ntf_r005_shop_time_and_per_order_mail_isolation_test()
   let sent = ntf_store.sent_letters(site.notifications.mail_sink)
   assert list.any(sent, fn(l) { l.order_number == "O-1003" })
   assert !list.any(sent, fn(l) { l.order_number == "O-1002" })
-  // Next pass delivers O-1002 cleanly
+  // Next pass delivers BOTH O-1002 emails in strict order (AwaitingPayment then Confirmed)
   let assert Ok(sent_retry) = notifications.mail_delivery(site.notifications)
-  assert sent_retry == 1
+  assert sent_retry == 2
+  let o1002_kinds =
+    ntf_store.sent_letters(site.notifications.mail_sink)
+    |> list.filter(fn(l) { l.order_number == "O-1002" })
+    |> list.map(fn(l) { l.kind })
+  assert o1002_kinds
+    == [recipient.AwaitingPaymentLetter, recipient.ConfirmedLetter]
   shop.stop(site)
 }

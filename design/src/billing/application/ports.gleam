@@ -22,7 +22,6 @@ pub type BillingSnapshot {
     journal: Dict(#(String, String), JournalEntry),
     handled_events: List(String),
     escalations: List(Escalation),
-    pending_reissues: Dict(String, ProviderInstruction),
   )
 }
 

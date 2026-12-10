@@ -134,6 +134,30 @@ pub fn order_placement_accumulates_all_violations_and_checks_minimum_test() {
     )
     == Error(OrderRequestInvalid([PieceCountOutOfBounds("OIL-OLIV-1L")]))
 
+  // Blank / whitespace postcode refused (BR-ORD-022)
+  assert order.place(
+      "O-1001",
+      "CUST-1",
+      "ada@example.com",
+      delivery,
+      DeliveryAddress("Ada Lovelace", "12 High St", "London", ""),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      sample_catalogue(),
+      before_cutoff,
+    )
+    == Error(OrderRequestInvalid([AddressFieldBlank("postcode")]))
+  assert order.place(
+      "O-1001",
+      "CUST-1",
+      "ada@example.com",
+      delivery,
+      DeliveryAddress("Ada Lovelace", "12 High St", "London", "   "),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      sample_catalogue(),
+      before_cutoff,
+    )
+    == Error(OrderRequestInvalid([AddressFieldBlank("postcode")]))
+
   // Below minimum order value (101 < 1500)
   assert order.place(
       "O-1001",
@@ -180,6 +204,16 @@ pub fn order_lifecycle_cancellation_and_refund_rules_test() {
   // Own orders only (BR-GEN-002)
   assert order.cancel(Some(placed), "OTHER", t_place)
     == Error(CancelOrderNotFound)
+
+  // Awaiting payment at/after cut-off refused with order-cut-off-reached (UC-003 / BR-ORD-018)
+  assert order.cancel(Some(placed), "CUST-1", t_cutoff)
+    == Error(CancelCutOffReached(t_cutoff))
+  assert order.cancel(
+      Some(placed),
+      "CUST-1",
+      timestamp.add_seconds(t_cutoff, 60),
+    )
+    == Error(CancelCutOffReached(t_cutoff))
 
   // Confirmed -> at cut-off refused with order-cut-off-reached
   let #(confirmed, _) = order.confirm(placed, 2491, t_confirm)

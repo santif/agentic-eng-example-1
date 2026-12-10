@@ -102,3 +102,47 @@ pub fn waiting_news_cancellation_suppression_and_window_wording_test() {
   let assert [rl] = ref_letters
   assert rl.kind == RefundedLetter
 }
+
+pub fn multiple_waiting_news_flushed_in_arrival_order_test() {
+  let assert Ok(cut_off) = timestamp.parse("2026-03-03T20:00:00Z")
+  let assert Ok(t1) = timestamp.parse("2026-03-02T10:16:00Z")
+  let assert Ok(t2) = timestamp.parse("2026-03-02T10:17:00Z")
+  let assert Ok(t3) = timestamp.parse("2026-03-02T10:18:00Z")
+  let assert Ok(t_placed) = timestamp.parse("2026-03-02T10:15:00Z")
+
+  let #(u1, l1) =
+    recipient.on_payment_declined(None, "O-WAIT", "e-d1", "card expired", t1)
+  assert l1 == []
+  let #(u2, l2) =
+    recipient.on_payment_declined(
+      Some(u1),
+      "O-WAIT",
+      "e-d2",
+      "insufficient funds",
+      t2,
+    )
+  assert l2 == []
+  let #(u3, l3) =
+    recipient.on_payment_refunded(Some(u2), "O-WAIT", "e-r1", 109, t3)
+  assert l3 == []
+
+  let #(_, flushed) =
+    recipient.on_order_placed(
+      Some(u3),
+      "O-WAIT",
+      "e-p",
+      "ada@example.com",
+      2471,
+      2491,
+      cut_off,
+      t_placed,
+    )
+  let assert [a, b, c, d] = flushed
+  assert a.kind == AwaitingPaymentLetter
+  assert b.kind == AttemptDeclinedLetter
+  assert string.contains(b.body, "card expired")
+  assert c.kind == AttemptDeclinedLetter
+  assert string.contains(c.body, "insufficient funds")
+  assert d.kind == RefundedLetter
+  assert string.contains(d.body, "1.09")
+}

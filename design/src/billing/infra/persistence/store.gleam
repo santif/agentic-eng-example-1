@@ -31,7 +31,6 @@ pub fn new() -> MemoryBillingStore {
         journal: dict.new(),
         handled_events: [],
         escalations: [],
-        pending_reissues: dict.new(),
       ),
       outbox: outbox.new(),
       next_event_seq: 1,

@@ -36,9 +36,58 @@ pub fn picking_validation_unfulfillable_and_conflict_test() {
   let assert Ok(before_co) = timestamp.parse("2026-03-03T19:59:59Z")
   let assert Ok(after_co) = timestamp.parse("2026-03-04T07:40:00Z")
 
-  // Picking list excludes before cut-off, includes at/after cut-off
+  // Picking list excludes before cut-off, includes at/after cut-off, ordered by earliest delivery_date
   assert shipment.picking_list([s], before_co) == []
   assert shipment.picking_list([s], after_co) == [s]
+  let assert Ok(d_mar6) = calendar.parse("2026-03-06")
+  let assert Ok(d_mar5) = calendar.parse("2026-03-05")
+  let assert Ok(d_mar3) = calendar.parse("2026-03-03")
+  let assert Ok(co_mar5) = timestamp.parse("2026-03-05T20:00:00Z")
+  let assert Ok(co_mar4) = timestamp.parse("2026-03-04T20:00:00Z")
+  let assert Ok(co_mar2) = timestamp.parse("2026-03-02T20:00:00Z")
+  let s_mar6 =
+    shipment.create_shipment(
+      "O-MAR6",
+      d_mar6,
+      co_mar5,
+      s.delivery_address,
+      s.lines,
+    )
+  let s_mar5 =
+    shipment.create_shipment(
+      "O-MAR5",
+      d_mar5,
+      co_mar4,
+      s.delivery_address,
+      s.lines,
+    )
+  let s_mar3 =
+    shipment.create_shipment(
+      "O-MAR3",
+      d_mar3,
+      co_mar2,
+      s.delivery_address,
+      s.lines,
+    )
+  let assert Ok(t_mar5_morning) = timestamp.parse("2026-03-05T07:00:00Z")
+  // At 2026-03-05 07:00: O-MAR6 cut-off (2026-03-05 20:00) not reached yet; remaining sorted earliest date first!
+  let ordered =
+    shipment.picking_list([s_mar6, s_mar5, s, s_mar3], t_mar5_morning)
+  assert [s_mar3.order_number, s.order_number, s_mar5.order_number]
+    == [
+      case ordered {
+        [a, _, _] -> a.order_number
+        _ -> ""
+      },
+      case ordered {
+        [_, b, _] -> b.order_number
+        _ -> ""
+      },
+      case ordered {
+        [_, _, c] -> c.order_number
+        _ -> ""
+      },
+    ]
 
   // Blank product_code -> 400 picking-result-unreadable
   assert shipment.pick(Some(s), [PickLineInput("   ", Grams(500))], after_co)

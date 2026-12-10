@@ -142,12 +142,12 @@ pub fn dispatch_shipment(
       {
         Error(#(refusal, None)) -> Error(DispatchDomainRefusal(refusal))
         Error(#(refusal, Some(esc))) ->
-          // UC-007 3d: atomically persist collected-after-cancellation escalation in the same
-          // transaction while still returning the 409 shipment-cancelled refusal.
+          // UC-007 3d: atomically persist collected-after-cancellation escalation once per (kind, order_number)
+          // in the same transaction while still returning the 409 shipment-cancelled refusal.
           Ok(TxOutput(
             next: ShippingSnapshot(
               ..snap,
-              escalations: list.append(snap.escalations, [esc]),
+              escalations: record_escalation_once(snap.escalations, esc),
             ),
             events: [],
             value: Error(refusal),
@@ -297,7 +297,7 @@ pub fn handle_event(
                     let #(updated, esc_opt) =
                       shipment.cancel_shipment(ship, now)
                     let escalations = case esc_opt {
-                      Some(e) -> list.append(s.escalations, [e])
+                      Some(e) -> record_escalation_once(s.escalations, e)
                       None -> s.escalations
                     }
                     #(
@@ -321,4 +321,18 @@ pub fn handle_event(
       Ok(TxOutput(next: next_snap, events:, value:))
     })
   })
+}
+
+fn record_escalation_once(
+  existing: List(shipment.ShippingEscalation),
+  esc: shipment.ShippingEscalation,
+) -> List(shipment.ShippingEscalation) {
+  let already =
+    list.any(existing, fn(e) {
+      e.kind == esc.kind && e.order_number == esc.order_number
+    })
+  case already {
+    True -> existing
+    False -> list.append(existing, [esc])
+  }
 }
