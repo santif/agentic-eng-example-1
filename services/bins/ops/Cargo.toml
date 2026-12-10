@@ -1,0 +1,59 @@
+[package]
+name = "ops"
+description = "Development-only control plane for clock control, JWT minting, event inspection/injection, quiescence checks, and full stack reset."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[features]
+default = []
+dev-clock = [
+    "clock/adjustable",
+    "shop-runtime/dev-clock",
+    "dep:async-nats",
+    "dep:axum",
+    "dep:chrono",
+    "dep:clock",
+    "dep:envcfg",
+    "dep:httpkit",
+    "dep:jsonwebtoken",
+    "dep:natskit",
+    "dep:pgkit",
+    "dep:rediskit",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:shop-envelope",
+    "dep:shop-runtime",
+    "dep:sqlx",
+    "dep:tokio",
+    "dep:uuid",
+]
+
+[dependencies]
+async-nats = { version = "0.40", optional = true }
+axum = { version = "0.8", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"], optional = true }
+clock = { path = "../../../kit/rust/clock", optional = true }
+envcfg = { path = "../../../kit/rust/envcfg", optional = true }
+httpkit = { path = "../../../kit/rust/httpkit", optional = true }
+jsonwebtoken = { version = "9", optional = true }
+natskit = { path = "../../../kit/rust/natskit", optional = true }
+pgkit = { path = "../../../kit/rust/pgkit", optional = true }
+rediskit = { path = "../../../kit/rust/rediskit", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+shop-envelope = { path = "../../crates/shop-envelope", optional = true }
+shop-runtime = { path = "../../crates/shop-runtime", optional = true }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"], optional = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"], optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }

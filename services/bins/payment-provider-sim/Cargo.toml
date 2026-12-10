@@ -1,0 +1,30 @@
+[package]
+name = "payment-provider-sim"
+description = "Development-only scriptable HTTP payment provider simulator implementing contracts/external/payment-provider.openapi.yaml."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[features]
+default = []
+dev-clock = ["shop-runtime/dev-clock"]
+
+[dependencies]
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clock = { path = "../../../kit/rust/clock" }
+envcfg = { path = "../../../kit/rust/envcfg" }
+httpkit = { path = "../../../kit/rust/httpkit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shop-runtime = { path = "../../crates/shop-runtime" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+tracing = "0.1"

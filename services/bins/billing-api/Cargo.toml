@@ -1,0 +1,28 @@
+[package]
+name = "billing-api"
+description = "Billing internal HTTP API service (UC-002)."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[features]
+default = []
+dev-clock = ["shop-runtime/dev-clock"]
+
+[dependencies]
+billing-application = { path = "../../crates/billing-application" }
+billing-infra = { path = "../../crates/billing-infra" }
+billing-presentation = { path = "../../crates/billing-presentation" }
+envcfg = { path = "../../../kit/rust/envcfg" }
+httpkit = { path = "../../../kit/rust/httpkit" }
+pgkit = { path = "../../../kit/rust/pgkit" }
+shop-runtime = { path = "../../crates/shop-runtime" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

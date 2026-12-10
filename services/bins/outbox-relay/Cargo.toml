@@ -1,0 +1,27 @@
+[package]
+name = "outbox-relay"
+description = "Generic PostgreSQL transactional outbox relay publishing to NATS JetStream with advisory lock leader election."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+async-nats = "0.40"
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+envcfg = { path = "../../../kit/rust/envcfg" }
+httpkit = { path = "../../../kit/rust/httpkit" }
+natskit = { path = "../../../kit/rust/natskit" }
+pgkit = { path = "../../../kit/rust/pgkit" }
+shop-runtime = { path = "../../crates/shop-runtime" }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "signal"] }
+tracing = "0.1"

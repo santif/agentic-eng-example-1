@@ -1,0 +1,20 @@
+[package]
+name = "shipping-domain"
+description = "Pure Shipping domain model: shipment state machine, picking validation, dispatch, and delivery outcomes."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+clock = { path = "../../../kit/rust/clock" }

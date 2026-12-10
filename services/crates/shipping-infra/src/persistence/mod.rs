@@ -1,0 +1,4 @@
+//! Shipping PostgreSQL normalized persistence.
+//! @implements UC-005, UC-006, UC-007, UC-008, SHP-R001, SHP-R002, ADR-0005
+
+pub mod store;
