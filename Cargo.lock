@@ -274,6 +274,7 @@ dependencies = [
  "billing-domain",
  "chrono",
  "clock",
+ "tokio",
  "workflow",
 ]
 
@@ -290,6 +291,7 @@ name = "billing-infra"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "billing-application",
  "billing-domain",
  "chrono",
@@ -301,6 +303,7 @@ dependencies = [
  "serde_json",
  "shop-envelope",
  "sqlx",
+ "tokio",
  "uuid",
  "workflow",
 ]
@@ -348,7 +351,6 @@ dependencies = [
  "shop-envelope",
  "shop-runtime",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -1801,7 +1803,6 @@ dependencies = [
  "shop-envelope",
  "shop-runtime",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2026,7 +2027,6 @@ dependencies = [
  "shop-envelope",
  "shop-runtime",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2958,7 +2958,6 @@ dependencies = [
  "shop-envelope",
  "shop-runtime",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2983,6 +2982,7 @@ name = "shop-runtime"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "axum",
  "clock",
  "envcfg",
  "httpkit",
@@ -2990,6 +2990,7 @@ dependencies = [
  "pgkit",
  "shop-envelope",
  "sqlx",
+ "tokio",
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",

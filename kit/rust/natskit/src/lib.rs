@@ -106,8 +106,25 @@ pub async fn ensure_ordered_consumer(
         .map_err(|e| BusError::JetStream(e.to_string()))
 }
 
+/// Disposition applied to the original JetStream message after attempting dead-letter publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejectAckDisposition {
+    AckOriginal,
+    NakOriginal,
+}
+
+/// Decides whether to ACK or NAK the original message based on dead-letter publish acknowledgment.
+pub fn decide_reject_disposition(dlq_publish_acked: bool) -> RejectAckDisposition {
+    if dlq_publish_acked {
+        RejectAckDisposition::AckOriginal
+    } else {
+        RejectAckDisposition::NakOriginal
+    }
+}
+
 /// Runs a single-message ordered pull loop until `shutdown` signals, routing malformed messages
 /// to `rejected.<consumer>.<topic>` and redelivering transient failures.
+/// Returns `Err` if the consumer stream terminates unexpectedly while shutdown was NOT requested.
 pub async fn run_pull_worker<F, Fut>(
     js: jetstream::Context,
     consumer: jetstream::consumer::PullConsumer,
@@ -128,12 +145,17 @@ where
         tokio::select! {
             _ = shutdown.changed() => {
                 if *shutdown.borrow() {
-                    break;
+                    return Ok(());
                 }
             }
             maybe_msg = messages.next() => {
                 let Some(msg_res) = maybe_msg else {
-                    break;
+                    if *shutdown.borrow() {
+                        return Ok(());
+                    }
+                    return Err(BusError::JetStream(format!(
+                        "pull consumer '{consumer_name}' message stream ended unexpectedly"
+                    )));
                 };
                 let msg = match msg_res {
                     Ok(m) => m,
@@ -161,18 +183,34 @@ where
                         let mut headers = HeaderMap::new();
                         headers.insert("x-rejection-reason", reason.as_str());
                         headers.insert("x-original-subject", subject.as_str());
-                        if let Ok(ack) = js.publish_with_headers(rej_subj, headers, payload.into()).await {
-                            let _ = ack.await;
-                        }
-                        if let Err(err) = msg.ack().await {
-                            tracing::warn!(consumer = %consumer_name, subject = %subject, error = %err, "failed to ack rejected message");
+                        let dlq_acked = match js.publish_with_headers(rej_subj.clone(), headers, payload.into()).await {
+                            Ok(ack_fut) => match ack_fut.await {
+                                Ok(_) => true,
+                                Err(err) => {
+                                    tracing::error!(consumer = %consumer_name, rejected = %rej_subj, error = %err, "dead-letter publish ack failed; will NAK original");
+                                    false
+                                }
+                            },
+                            Err(err) => {
+                                tracing::error!(consumer = %consumer_name, rejected = %rej_subj, error = %err, "dead-letter publish failed; will NAK original");
+                                false
+                            }
+                        };
+                        match decide_reject_disposition(dlq_acked) {
+                            RejectAckDisposition::AckOriginal => {
+                                if let Err(err) = msg.ack().await {
+                                    tracing::warn!(consumer = %consumer_name, subject = %subject, error = %err, "failed to ack rejected message");
+                                }
+                            }
+                            RejectAckDisposition::NakOriginal => {
+                                let _ = msg.ack_with(jetstream::AckKind::Nak(Some(Duration::from_millis(250)))).await;
+                            }
                         }
                     }
                 }
             }
         }
     }
-    Ok(())
 }
 
 /// Returns `(num_pending + num_ack_pending)` for a durable consumer (0 means fully caught up).
@@ -205,6 +243,18 @@ mod tests {
         assert_eq!(
             rejected_subject("worker-alpha", "alpha.item-created"),
             "rejected.worker-alpha.alpha.item-created"
+        );
+    }
+
+    #[test]
+    fn reject_acks_original_only_when_dlq_publish_acknowledged() {
+        assert_eq!(
+            decide_reject_disposition(true),
+            RejectAckDisposition::AckOriginal
+        );
+        assert_eq!(
+            decide_reject_disposition(false),
+            RejectAckDisposition::NakOriginal
         );
     }
 }

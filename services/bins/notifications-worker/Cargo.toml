@@ -28,5 +28,4 @@ notifications-infra = { path = "../../crates/notifications-infra" }
 pgkit = { path = "../../../kit/rust/pgkit" }
 shop-envelope = { path = "../../crates/shop-envelope" }
 shop-runtime = { path = "../../crates/shop-runtime" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
-tracing = "0.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

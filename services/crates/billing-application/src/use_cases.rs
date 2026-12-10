@@ -438,16 +438,20 @@ where
             };
             let prev_version = p.version;
             let dec = match (instr, &p.stage) {
-                (ProviderInstruction::Authorize { .. }, PaymentStage::AwaitingReply { .. }) => {
+                (
+                    ProviderInstruction::Authorize { id, .. },
+                    PaymentStage::AwaitingReply { attempt_id, .. },
+                ) if id == attempt_id => {
                     payment::settle_attempt_reply(&p, reply, now, self.clock_skew_margin_seconds)
                 }
-                (ProviderInstruction::Void { .. }, PaymentStage::Voiding { .. }) => {
-                    payment::settle_void_reply(&p, reply, now)
-                }
                 (
-                    ProviderInstruction::Capture { .. } | ProviderInstruction::Void { .. },
-                    PaymentStage::Capturing { .. },
-                ) => payment::settle_capture_reply(&p, reply, now),
+                    ProviderInstruction::Void { id, .. },
+                    PaymentStage::Voiding { instruction_id },
+                ) if id == instruction_id => payment::settle_void_reply(&p, reply, now),
+                (
+                    ProviderInstruction::Capture { id, .. } | ProviderInstruction::Void { id, .. },
+                    PaymentStage::Capturing { instruction_id, .. },
+                ) if id == instruction_id => payment::settle_capture_reply(&p, reply, now),
                 (
                     ProviderInstruction::PayOut {
                         refund_reference, ..
@@ -516,5 +520,292 @@ fn status_for_summary(summary: &AttemptSummary) -> u16 {
         202
     } else {
         201
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use billing_domain::payment::{BillingEvent, Escalation};
+    use chrono::{DateTime, Utc};
+    use clock::ManualClock;
+    use tokio::sync::Notify;
+
+    use super::*;
+    use crate::ports::RequestRecord;
+
+    #[derive(Default)]
+    struct MemBillingState {
+        payments: BTreeMap<String, Payment>,
+        requests: BTreeMap<(String, String), RequestRecord>,
+        handled_events: BTreeSet<String>,
+        escalations: Vec<Escalation>,
+        events: Vec<BillingEvent>,
+    }
+
+    #[derive(Clone, Default)]
+    struct MemBillingStore(Arc<Mutex<MemBillingState>>);
+
+    struct MemBillingTx {
+        store: MemBillingStore,
+        staged: MemBillingState,
+    }
+
+    #[async_trait]
+    impl BillingStore for MemBillingStore {
+        type Tx = MemBillingTx;
+
+        async fn begin(&self) -> Result<Self::Tx, CommitError> {
+            let g = self.0.lock().unwrap();
+            let staged = MemBillingState {
+                payments: g.payments.clone(),
+                requests: g.requests.clone(),
+                handled_events: g.handled_events.clone(),
+                escalations: g.escalations.clone(),
+                events: g.events.clone(),
+            };
+            Ok(MemBillingTx {
+                store: self.clone(),
+                staged,
+            })
+        }
+
+        async fn read_payment(&self, order_number: &str) -> Result<Option<Payment>, CommitError> {
+            Ok(self.0.lock().unwrap().payments.get(order_number).cloned())
+        }
+
+        async fn list_unsettled_order_numbers(&self) -> Result<Vec<String>, CommitError> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .payments
+                .values()
+                .filter(|p| p.is_unsettled())
+                .map(|p| p.order_number.clone())
+                .collect())
+        }
+
+        async fn list_open_due_for_lapse(
+            &self,
+            now: DateTime<Utc>,
+        ) -> Result<Vec<String>, CommitError> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .payments
+                .values()
+                .filter(|p| matches!(p.stage, PaymentStage::Open) && p.order_cut_off <= now)
+                .map(|p| p.order_number.clone())
+                .collect())
+        }
+    }
+
+    #[async_trait]
+    impl BillingTx for MemBillingTx {
+        async fn lookup_request(
+            &mut self,
+            requester: &str,
+            request_id: &str,
+        ) -> Result<Option<RequestRecord>, CommitError> {
+            Ok(self
+                .staged
+                .requests
+                .get(&(requester.to_owned(), request_id.to_owned()))
+                .cloned())
+        }
+
+        async fn record_request(
+            &mut self,
+            requester: &str,
+            request_id: &str,
+            kind: &str,
+            fingerprint: &str,
+            subject: &str,
+            outcome: &str,
+            reference: Option<&str>,
+            _recorded_at: DateTime<Utc>,
+        ) -> Result<(), CommitError> {
+            self.staged.requests.insert(
+                (requester.to_owned(), request_id.to_owned()),
+                RequestRecord {
+                    kind: kind.to_owned(),
+                    fingerprint: fingerprint.to_owned(),
+                    subject: subject.to_owned(),
+                    outcome: outcome.to_owned(),
+                    reference: reference.map(str::to_owned),
+                },
+            );
+            Ok(())
+        }
+
+        async fn is_event_handled(&mut self, event_id: &str) -> Result<bool, CommitError> {
+            Ok(self.staged.handled_events.contains(event_id))
+        }
+
+        async fn mark_event_handled(
+            &mut self,
+            event_id: &str,
+            _handled_at: DateTime<Utc>,
+        ) -> Result<(), CommitError> {
+            self.staged.handled_events.insert(event_id.to_owned());
+            Ok(())
+        }
+
+        async fn load_payment(
+            &mut self,
+            order_number: &str,
+        ) -> Result<Option<Payment>, CommitError> {
+            Ok(self.staged.payments.get(order_number).cloned())
+        }
+
+        async fn insert_payment(&mut self, payment: &Payment) -> Result<(), CommitError> {
+            self.staged
+                .payments
+                .insert(payment.order_number.clone(), payment.clone());
+            Ok(())
+        }
+
+        async fn update_payment(
+            &mut self,
+            payment: &Payment,
+            expected_version: i32,
+        ) -> Result<(), CommitError> {
+            let cur = self.staged.payments.get(&payment.order_number);
+            if cur.map(|p| p.version) != Some(expected_version) {
+                return Err(CommitError::Conflict);
+            }
+            self.staged
+                .payments
+                .insert(payment.order_number.clone(), payment.clone());
+            Ok(())
+        }
+
+        async fn record_escalations(
+            &mut self,
+            escalations: &[Escalation],
+        ) -> Result<(), CommitError> {
+            self.staged.escalations.extend(escalations.iter().cloned());
+            Ok(())
+        }
+
+        async fn append_events(
+            &mut self,
+            events: &[BillingEvent],
+            _recorded_at: DateTime<Utc>,
+        ) -> Result<(), CommitError> {
+            self.staged.events.extend(events.iter().cloned());
+            Ok(())
+        }
+
+        async fn commit(self) -> Result<(), CommitError> {
+            let mut g = self.store.0.lock().unwrap();
+            *g = self.staged;
+            Ok(())
+        }
+    }
+
+    struct DelayedAtt1Provider {
+        att1_entered: Arc<Notify>,
+        att1_release: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl PaymentProviderPort for DelayedAtt1Provider {
+        async fn instruct(&self, instruction: &ProviderInstruction) -> ProviderReply {
+            match instruction.id() {
+                "ATT-O-1001-1" => {
+                    self.att1_entered.notify_one();
+                    self.att1_release.notified().await;
+                    ProviderReply::Declined("delayed network decline".to_owned())
+                }
+                "ATT-O-1001-2" => ProviderReply::Pending,
+                _ => ProviderReply::Accepted,
+            }
+        }
+
+        async fn inquire(&self, instruction_id: &str) -> ProviderReply {
+            match instruction_id {
+                "ATT-O-1001-1" => ProviderReply::NotFound,
+                _ => ProviderReply::Pending,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn late_decline_for_att1_does_not_overwrite_pending_att2() {
+        let t0 = clock::parse_rfc3339_utc("2026-03-02T10:15:00Z").unwrap();
+        let cut_off = clock::parse_rfc3339_utc("2026-03-03T20:00:00Z").unwrap();
+        let clk = ManualClock::new(t0);
+        let store = MemBillingStore::default();
+        let att1_entered = Arc::new(Notify::new());
+        let att1_release = Arc::new(Notify::new());
+        let provider = DelayedAtt1Provider {
+            att1_entered: Arc::clone(&att1_entered),
+            att1_release: Arc::clone(&att1_release),
+        };
+        let svc = Arc::new(BillingService::new(
+            store.clone(),
+            provider,
+            clk.clone(),
+            60,
+            10,
+        ));
+
+        // Open payment via OrderPlaced
+        svc.handle_event(IncomingEvent::OrderPlaced {
+            event_id: "evt-1".to_owned(),
+            order_number: "O-1001".to_owned(),
+            customer_id: "CUST-1".to_owned(),
+            maximum_total_cents: 2491,
+            order_cut_off: cut_off,
+        })
+        .await
+        .unwrap();
+
+        // Start ATT-1 in background; its PUT pauses after committing AwaitingReply(ATT-O-1001-1)
+        let svc_att1 = Arc::clone(&svc);
+        let att1_handle = tokio::spawn(async move {
+            svc_att1
+                .pay_for_order("CUST-1", "PAY-1", "O-1001", "pm-1")
+                .await
+        });
+        att1_entered.notified().await;
+
+        // Advance past valid_until (60s) + clock_skew (10s) = 70s; scheduler closes ATT-1 as declined on 404
+        clk.advance_seconds(75);
+        svc.run_scheduled_tasks().await.unwrap();
+        let p_after_sched = store.read_payment("O-1001").await.unwrap().unwrap();
+        assert_eq!(p_after_sched.stage, PaymentStage::Open);
+
+        // Customer starts ATT-2 -> provider returns 202 Pending -> stage is AwaitingReply(ATT-O-1001-2)
+        let (status2, summary2) = svc
+            .pay_for_order("CUST-1", "PAY-2", "O-1001", "pm-2")
+            .await
+            .unwrap();
+        assert_eq!(status2, 202);
+        assert_eq!(summary2.attempt_status, "processing");
+
+        // Now release the delayed Declined reply from ATT-1's PUT!
+        att1_release.notify_one();
+        let _ = att1_handle.await.unwrap();
+
+        // ATT-2 MUST STILL be AwaitingReply (pending / processing)!
+        let p_final = store.read_payment("O-1001").await.unwrap().unwrap();
+        assert_eq!(
+            p_final.stage,
+            PaymentStage::AwaitingReply {
+                attempt_id: "ATT-O-1001-2".to_owned(),
+                cancellation_pending: false,
+            }
+        );
+        assert_eq!(
+            p_final.summary_for_attempt("ATT-O-1001-2").attempt_status,
+            "processing"
+        );
     }
 }

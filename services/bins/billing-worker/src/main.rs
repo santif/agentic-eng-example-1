@@ -58,33 +58,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         skew_secs,
     ));
 
-    let shutdown_rx = httpkit::install_shutdown_channel();
-    let worker_service = Arc::clone(&service);
-    let worker_js = js.clone();
-    let worker_shutdown = shutdown_rx.clone();
-    let worker_task = tokio::spawn(async move {
-        if let Err(err) = natskit::run_pull_worker(
-            worker_js,
-            consumer,
-            CONSUMER_NAME.to_owned(),
-            worker_shutdown,
-            move |topic, payload| {
-                let svc = Arc::clone(&worker_service);
-                async move { handle_raw_message(&svc, &topic, &payload).await }
-            },
-        )
-        .await
-        {
-            tracing::error!(error = %err, "billing-worker loop terminated with error");
-        }
-    });
-
     let app = httpkit::with_health_routes(
         Router::new(),
         shop_runtime::pg_and_nats_readiness(pool, nats_client),
     );
-    httpkit::serve_with_shutdown(bind_addr, app, Some(shutdown_rx)).await?;
-
-    let _ = worker_task.await;
-    Ok(())
+    shop_runtime::run_worker_with_health(bind_addr, app, CONSUMER_NAME, move |shutdown_rx| {
+        natskit::run_pull_worker(
+            js,
+            consumer,
+            CONSUMER_NAME.to_owned(),
+            shutdown_rx,
+            move |topic, payload| {
+                let svc = Arc::clone(&service);
+                async move { handle_raw_message(&svc, &topic, &payload).await }
+            },
+        )
+    })
+    .await
 }

@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use edgekit::{EdgePolicy, GatewayState, JwtVerifierConfig};
+use edgekit::{EdgePolicy, GatewayState, JwksCache, JwtKeySource, JwtVerifierConfig};
 use rediskit::{FailMode, RateLimitConfig, RateLimiter};
 
 const EMBEDDED_EDGE_POLICY: &str = include_str!("../../../../contracts/edge.yaml");
@@ -28,15 +28,31 @@ pub async fn run_gateway(context: &'static str) -> Result<(), Box<dyn std::error
 
     let alg_raw = envcfg::string_or("JWT_ALG", "HS256");
     let algorithm = JwtVerifierConfig::parse_algorithm(&alg_raw)?;
-    let key_material = envcfg::required_secret("JWT_KEY")?;
-    let decoding_key = JwtVerifierConfig::build_key(algorithm, key_material.expose())?;
+    let key_source = match envcfg::optional("JWKS_URL") {
+        Some(jwks_url) => {
+            let ttl_secs: u64 = envcfg::parsed_or("JWKS_CACHE_TTL_SECONDS", 300)?;
+            let timeout_ms: u64 = envcfg::parsed_or("JWKS_TIMEOUT_MS", 5_000)?;
+            JwtKeySource::Jwks(JwksCache::new(
+                jwks_url,
+                Duration::from_secs(ttl_secs),
+                Duration::from_millis(timeout_ms),
+            )?)
+        }
+        None => {
+            let key_material = envcfg::required_secret("JWT_KEY")?;
+            JwtKeySource::Static(JwtVerifierConfig::build_key(
+                algorithm,
+                key_material.expose(),
+            )?)
+        }
+    };
     let issuer = envcfg::optional("JWT_ISSUER");
     let audience = envcfg::optional("JWT_AUDIENCE");
     let role_claim = envcfg::string_or("JWT_ROLE_CLAIM", &policy.jwt.default_role_claim);
 
     let jwt = JwtVerifierConfig {
         algorithm,
-        decoding_key,
+        key_source,
         issuer,
         audience,
         role_claim,

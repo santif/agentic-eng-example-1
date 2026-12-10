@@ -19,3 +19,6 @@ billing-domain = { path = "../billing-domain" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 clock = { path = "../../../kit/rust/clock" }
 workflow = { path = "../../../kit/rust/workflow" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

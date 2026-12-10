@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use specctl::config::WorkspacePaths;
-use specctl::{contracts, extract, okf, profile};
+use specctl::{contracts, extract, invariants, okf, profile, trace};
 
 struct TempWorkspace(PathBuf);
 
@@ -1106,5 +1106,233 @@ tables: {}
         errs.iter()
             .any(|e| e.contains("bad-refusal.json") && e.contains("undeclared-code")),
         "expected extra_field_schemas violation error, got: {errs:?}"
+    );
+}
+
+#[test]
+fn trace_catches_missing_implements_unknown_ids_and_domain_test_parity_shortfall() {
+    let tmp = TempWorkspace::new("trace-check");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic multi-context workspace testing specctl trace."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+design_root = "design"
+services_root = "services"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+"#,
+    );
+
+    // Gleam design modules: one valid covering BR-ALP-001/UC-001/BET-R001, one missing @implements
+    tmp.write(
+        "design/src/alpha/domain/ticket.gleam",
+        "//// Ticket rules.\n//// @implements BR-ALP-001, UC-001, BET-R001\npub fn ok() { Nil }\n",
+    );
+    tmp.write(
+        "design/src/beta/domain/audit.gleam",
+        "//// Missing tag.\npub fn audit() { Nil }\n",
+    );
+
+    // Gleam domain tests: 2 tests for alpha
+    tmp.write(
+        "design/test/alpha/domain/ticket_test.gleam",
+        "pub fn positive_count_test() { Nil }\npub fn zero_refused_test() { Nil }\n",
+    );
+
+    // Rust service modules: references unknown ID BR-ALP-999 and only 1 domain test for alpha (< 2)
+    tmp.write(
+        "services/crates/alpha-domain/src/lib.rs",
+        "//! Alpha domain.\n//! @implements BR-ALP-001, UC-001, BET-R001, BR-ALP-999\n#[test]\nfn only_one() {}\n",
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let report = trace::check_traceability(&ws).expect("trace check");
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("missing @implements") && e.contains("audit.gleam")),
+        "expected missing @implements error, got: {:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("unknown spec ID 'BR-ALP-999'")),
+        "expected unknown spec ID error, got: {:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("domain test parity shortfall") && e.contains("alpha")),
+        "expected domain test parity error, got: {:?}",
+        report.errors
+    );
+}
+
+#[test]
+fn invariants_catches_boundary_leaks_jsonb_sql_dev_prod_dockerfile_and_compose_hygiene() {
+    let tmp = TempWorkspace::new("invariants-check");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic workspace testing specctl invariants."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+services_root = "services"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+schema = "alpha"
+
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+schema = "beta"
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+
+[invariants]
+dockerfile = "Dockerfile"
+compose_file = "compose.yaml"
+prod_stage_name = "build-prod"
+dev_only_features = ["dev-clock"]
+dev_only_binaries = ["dev-ops"]
+one_shot_services = ["migrator"]
+require_localhost_ports = true
+require_restart_policy = true
+"#,
+    );
+
+    // Violate domain purity (serde + foreign context beta-domain)
+    tmp.write(
+        "services/crates/alpha-domain/Cargo.toml",
+        "[package]\nname = \"alpha-domain\"\n[dependencies]\nserde = \"1\"\nbeta-domain = { path = \"../beta-domain\" }\n",
+    );
+    tmp.write(
+        "services/crates/alpha-application/Cargo.toml",
+        "[package]\nname = \"alpha-application\"\n[dependencies]\nalpha-infra = { path = \"../alpha-infra\" }\n",
+    );
+    tmp.write(
+        "services/crates/alpha-infra/Cargo.toml",
+        "[package]\nname = \"alpha-infra\"\n[dependencies]\n",
+    );
+    tmp.write(
+        "services/crates/alpha-presentation/Cargo.toml",
+        "[package]\nname = \"alpha-presentation\"\n[dependencies]\n",
+    );
+    tmp.write(
+        "services/crates/beta-domain/Cargo.toml",
+        "[package]\nname = \"beta-domain\"\n[dependencies]\n",
+    );
+    tmp.write(
+        "services/crates/beta-application/Cargo.toml",
+        "[package]\nname = \"beta-application\"\n[dependencies]\n",
+    );
+    tmp.write(
+        "services/crates/beta-infra/Cargo.toml",
+        "[package]\nname = \"beta-infra\"\n[dependencies]\n",
+    );
+
+    // Violate SQL migration purity with jsonb
+    tmp.write(
+        "services/migrations/alpha/0001_init.sql",
+        "CREATE TABLE alpha.tickets (id TEXT PRIMARY KEY, payload JSONB NOT NULL);\n",
+    );
+
+    // Violate prod Dockerfile with dev-clock and --bin dev-ops
+    tmp.write(
+        "Dockerfile",
+        "FROM rust:1 AS build-prod\nRUN cargo build --release --features dev-clock --bin dev-ops\nFROM scratch AS runtime\n",
+    );
+
+    // Violate compose: non-localhost port and missing restart policy on long-running service
+    tmp.write(
+        "compose.yaml",
+        r#"services:
+  migrator:
+    restart: "no"
+  alpha-gateway:
+    ports:
+      - "8081:8080"
+"#,
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let errs = invariants::check_invariants(&ws).expect("invariants check");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("alpha-domain") && e.contains("serde")),
+        "expected domain serde leak, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("alpha-domain") && e.contains("beta-domain")),
+        "expected cross-context leak, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("alpha-application") && e.contains("alpha-infra")),
+        "expected app->infra leak, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("forbidden column type 'jsonb'")),
+        "expected SQL jsonb error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("dev-only feature 'dev-clock'")),
+        "expected Dockerfile dev-clock error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("dev-only binary 'dev-ops'")),
+        "expected Dockerfile dev-ops error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("alpha-gateway") && e.contains("non-localhost port")),
+        "expected non-localhost port error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("alpha-gateway") && e.contains("restart: unless-stopped")),
+        "expected missing restart policy error, got: {errs:?}"
     );
 }

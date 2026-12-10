@@ -417,17 +417,25 @@ fn settle_instruction(
           Error(Nil) -> Ok(TxOutput(next: snap, events: [], value: []))
           Ok(p) -> {
             let dec = case instr, p.stage {
-              AuthorizeInstruction(..), AwaitingReply(..) ->
+              AuthorizeInstruction(id: instr_id, ..),
+                AwaitingReply(attempt_id:, ..)
+                if instr_id == attempt_id
+              ->
                 payment.settle_attempt_reply(
                   p,
                   reply,
                   now,
                   deps.clock_skew_margin_seconds,
                 )
-              VoidInstruction(..), Voiding(..) ->
-                payment.settle_void_reply(p, reply, now)
-              CaptureInstruction(..), Capturing(..)
-              | VoidInstruction(..), Capturing(..)
+              VoidInstruction(id: instr_id, ..), Voiding(instruction_id:)
+                if instr_id == instruction_id
+              -> payment.settle_void_reply(p, reply, now)
+              CaptureInstruction(id: instr_id, ..),
+                Capturing(instruction_id:, ..)
+                if instr_id == instruction_id
+              -> payment.settle_capture_reply(p, reply, now)
+              VoidInstruction(id: instr_id, ..), Capturing(instruction_id:, ..)
+                if instr_id == instruction_id
               -> payment.settle_capture_reply(p, reply, now)
               PayOutInstruction(refund_reference:, ..), Captured(..) ->
                 payment.settle_refund_reply(p, refund_reference, reply, now)

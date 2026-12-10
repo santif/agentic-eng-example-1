@@ -102,3 +102,94 @@ pub fn pg_and_nats_readiness(pool: PgPool, nats: async_nats::Client) -> Readines
         })
     })
 }
+
+/// Runs a JetStream pull worker concurrently with the health HTTP server.
+/// If the worker exits without OS shutdown having been requested, stops the HTTP server
+/// and returns `Err` so the container exits non-zero and can be restarted by the supervisor.
+pub async fn run_worker_with_health<F, Fut>(
+    bind_addr: std::net::SocketAddr,
+    app: axum::Router,
+    worker_name: &'static str,
+    worker_fn: F,
+) -> Result<(), Box<dyn std::error::Error>>
+where
+    F: FnOnce(tokio::sync::watch::Receiver<bool>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<(), natskit::BusError>> + Send + 'static,
+{
+    let mut os_shutdown = httpkit::install_shutdown_channel();
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+
+    let os_stop_tx = stop_tx.clone();
+    let os_flag = os_shutdown.clone();
+    tokio::spawn(async move {
+        while !*os_shutdown.borrow() {
+            if os_shutdown.changed().await.is_err() {
+                break;
+            }
+        }
+        let _ = os_stop_tx.send(true);
+    });
+
+    let worker_stop_rx = stop_rx.clone();
+    let worker_stop_tx = stop_tx.clone();
+    let worker_os_flag = os_flag.clone();
+    let worker_task = tokio::spawn(async move {
+        let res = worker_fn(worker_stop_rx).await;
+        let requested_shutdown = *worker_os_flag.borrow();
+        let outcome = match (res, requested_shutdown) {
+            (Ok(()), true) => Ok(()),
+            (Ok(()), false) => Err(format!(
+                "{worker_name} exited without shutdown being requested"
+            )),
+            (Err(err), true) => {
+                tracing::warn!(worker = worker_name, error = %err, "worker stopped during shutdown");
+                Ok(())
+            }
+            (Err(err), false) => Err(format!("{worker_name} failed unexpectedly: {err}")),
+        };
+        if let Err(ref msg) = outcome {
+            tracing::error!(worker = worker_name, error = %msg, "terminating process");
+            let _ = worker_stop_tx.send(true);
+        }
+        outcome
+    });
+
+    let http_res = httpkit::serve_with_shutdown(bind_addr, app, Some(stop_rx)).await;
+    let _ = stop_tx.send(true);
+    let worker_res = worker_task
+        .await
+        .map_err(|e| format!("{worker_name} panicked: {e}"))?;
+
+    worker_res?;
+    http_res?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn worker_unexpected_exit_terminates_process_with_error() {
+        let addr: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let res = run_worker_with_health(addr, axum::Router::new(), "test-worker", |_| async {
+            Err(natskit::BusError::JetStream("stream closed".to_owned()))
+        })
+        .await;
+        assert!(res.is_err());
+        assert!(res.unwrap_err().to_string().contains("failed unexpectedly"));
+
+        let res_ok_early =
+            run_worker_with_health(addr, axum::Router::new(), "test-worker", |_| async {
+                Ok(())
+            })
+            .await;
+        assert!(res_ok_early.is_err());
+        assert!(
+            res_ok_early
+                .unwrap_err()
+                .to_string()
+                .contains("exited without shutdown")
+        );
+    }
+}

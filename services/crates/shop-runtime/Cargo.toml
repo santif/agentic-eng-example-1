@@ -19,6 +19,7 @@ dev-clock = ["clock/adjustable", "dep:envcfg"]
 
 [dependencies]
 async-nats = "0.40"
+axum = "0.8"
 clock = { path = "../../../kit/rust/clock" }
 envcfg = { path = "../../../kit/rust/envcfg", optional = true }
 httpkit = { path = "../../../kit/rust/httpkit" }
@@ -26,8 +27,10 @@ natskit = { path = "../../../kit/rust/natskit" }
 pgkit = { path = "../../../kit/rust/pgkit" }
 shop-envelope = { path = "../shop-envelope" }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1", features = ["rt", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 toml = "0.8"

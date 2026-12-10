@@ -110,3 +110,13 @@ forbidden_id_prefixes = [
   "FR-SHP-",
   "FR-NTF-",
 ]
+
+[invariants]
+dockerfile = "Dockerfile"
+compose_file = "compose.yaml"
+prod_stage_name = "build-prod"
+dev_only_features = ["dev-clock"]
+dev_only_binaries = ["ops", "payment-provider-sim"]
+one_shot_services = ["migrator"]
+require_localhost_ports = true
+require_restart_policy = true

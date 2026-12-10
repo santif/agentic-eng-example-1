@@ -548,15 +548,24 @@ pub fn dispatch(
         ShipmentStage::Cancelled {
             prior_picked_at, ..
         } => {
-            let escalation = prior_picked_at.map(|_| {
-                Box::new(ShippingEscalation {
-                    kind: EscalationKind::CollectedAfterCancellation,
-                    order_number: ship.order_number.clone(),
-                    carrier_id: carrier_id.to_owned(),
-                    tracking_number: tracking_number.to_owned(),
-                    handed_over_at,
-                    recorded_at: now,
-                })
+            // UC-007 3d: escalate only if previously picked, handover timestamp is within [picked_at, now],
+            // and the tracking number is not already taken by another shipment (matching Gleam reference).
+            let escalation = prior_picked_at.and_then(|picked_at| {
+                if handed_over_at >= picked_at
+                    && handed_over_at <= now
+                    && !tracking_number_taken_by_other
+                {
+                    Some(Box::new(ShippingEscalation {
+                        kind: EscalationKind::CollectedAfterCancellation,
+                        order_number: ship.order_number.clone(),
+                        carrier_id: carrier_id.to_owned(),
+                        tracking_number: tracking_number.to_owned(),
+                        handed_over_at,
+                        recorded_at: now,
+                    }))
+                } else {
+                    None
+                }
             });
             Err(DispatchError {
                 refusal: DispatchRefusal::ShipmentCancelled,

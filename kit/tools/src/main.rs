@@ -5,7 +5,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use specctl::config::WorkspacePaths;
-use specctl::{contracts, extract, okf, profile};
+use specctl::{contracts, extract, invariants, okf, profile, trace};
 
 #[derive(Parser)]
 #[command(
@@ -38,6 +38,10 @@ enum Commands {
         #[command(subcommand)]
         action: ContractsAction,
     },
+    /// Verify @implements traceability and Gleam/Rust domain test parity.
+    Trace,
+    /// Verify crate layer boundaries, SQL migration purity, Dockerfile, and compose invariants.
+    Invariants,
     /// Verify kit/ purity, self-contained manifests, and standalone compilation.
     ExtractCheck,
     /// Run all active verification gates (Definition of Done).
@@ -138,6 +142,14 @@ fn run() -> Result<bool> {
                 report_gate("contracts check", &errors)
             }
         },
+        Commands::Trace => {
+            let report = trace::check_traceability(&ws)?;
+            report_gate("trace", &report.errors)
+        }
+        Commands::Invariants => {
+            let errors = invariants::check_invariants(&ws)?;
+            report_gate("invariants", &errors)
+        }
         Commands::ExtractCheck => {
             let errors = extract::check_extraction(&ws)?;
             report_gate("extract-check", &errors)
@@ -152,6 +164,12 @@ fn run() -> Result<bool> {
 
             let contracts_errors = contracts::check_contracts(&ws)?;
             all_ok &= report_gate("contracts check", &contracts_errors)?;
+
+            let trace_report = trace::check_traceability(&ws)?;
+            all_ok &= report_gate("trace", &trace_report.errors)?;
+
+            let invariant_errors = invariants::check_invariants(&ws)?;
+            all_ok &= report_gate("invariants", &invariant_errors)?;
 
             let extract_errors = extract::check_extraction(&ws)?;
             all_ok &= report_gate("extract-check", &extract_errors)?;

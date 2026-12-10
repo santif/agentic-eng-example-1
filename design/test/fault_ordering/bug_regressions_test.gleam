@@ -1,7 +1,11 @@
 //// Regression tests written RED-first for Bugs 1, 2, 3, and 7 on phase/3-design.
 
+import billing/application/ports as bil_ports
+import billing/application/use_cases as bil_uc
 import billing/domain/payment.{
-  Authorized, Captured, ProviderUnavailable, RefundPaid, Voided,
+  AuthorizeInstruction, Authorized, AwaitingReply, Captured, Open,
+  ProviderDeclined, ProviderNotFound, ProviderPending, ProviderUnavailable,
+  RefundPaid, Voided,
 }
 import billing/infra/persistence/store as bil_store
 import billing/infra/provider/simulator
@@ -25,6 +29,7 @@ import ordering/presentation/http/dto as ord_dto
 import shipping/infra/persistence/store as shp_store
 import shop.{type Shop}
 import timekit/calendar
+import timekit/clock as tk_clock
 import timekit/timestamp
 
 @external(erlang, "timeout_test_ffi", "run_with_timeout")
@@ -567,4 +572,94 @@ pub fn bug7_notifications_ntf_r005_shop_time_and_per_order_mail_isolation_test()
   assert o1002_kinds
     == [recipient.AwaitingPaymentLetter, recipient.ConfirmedLetter]
   shop.stop(site)
+}
+
+// ============================================================================
+// Billing late reply guard: delayed ATT-1 decline must not overwrite pending ATT-2
+// ============================================================================
+
+pub fn billing_late_decline_for_att1_leaves_att2_pending_test() {
+  let assert Ok(t0) = timestamp.parse("2026-03-02T10:15:00Z")
+  let assert Ok(cut_off) = timestamp.parse("2026-03-03T20:00:00Z")
+  let clk = tk_clock.adjustable(t0)
+  let st = bil_store.new()
+
+  let inner_provider =
+    bil_ports.PaymentProviderPort(
+      instruct: fn(instr) {
+        case instr {
+          AuthorizeInstruction(id: "ATT-O-1001-2", ..) -> ProviderPending
+          _ -> ProviderDeclined("unexpected")
+        }
+      },
+      inquire: fn(id) {
+        case id {
+          "ATT-O-1001-1" -> ProviderNotFound
+          _ -> ProviderPending
+        }
+      },
+    )
+  let inner_deps =
+    bil_ports.BillingDeps(
+      store: bil_store.as_port(st),
+      provider: inner_provider,
+      clock: tk_clock.as_clock(clk),
+      provider_request_ttl_seconds: 60,
+      clock_skew_margin_seconds: 10,
+    )
+
+  let assert Ok(Nil) =
+    bil_uc.handle_event(
+      inner_deps,
+      bil_ports.OrderPlacedIn(
+        event_id: "evt-1",
+        order_number: "O-1001",
+        customer_id: "CUST-1",
+        maximum_total_cents: 2491,
+        order_cut_off: cut_off,
+      ),
+    )
+
+  // Interleave: while ATT-1's PUT is in flight, advance past valid_until + skew,
+  // run scheduler (closes ATT-1 on 404 -> Open), start ATT-2 (202 Pending),
+  // THEN return late Declined for ATT-1!
+  let delayed_provider =
+    bil_ports.PaymentProviderPort(
+      instruct: fn(instr) {
+        case instr {
+          AuthorizeInstruction(id: "ATT-O-1001-1", ..) -> {
+            let _ = tk_clock.advance_seconds(clk, 75)
+            let assert Ok(Nil) = bil_uc.run_scheduled_tasks(inner_deps)
+            let assert Ok(p_open) =
+              dict.get(bil_store.snapshot(st).payments, "O-1001")
+            assert p_open.stage == Open
+            let assert Ok(#(202, summary2)) =
+              bil_uc.pay_for_order(
+                inner_deps,
+                "CUST-1",
+                "PAY-2",
+                "O-1001",
+                "pm-2",
+              )
+            assert summary2.attempt_status == "processing"
+            ProviderDeclined("delayed network decline")
+          }
+          _ -> ProviderPending
+        }
+      },
+      inquire: inner_provider.inquire,
+    )
+  let delayed_deps =
+    bil_ports.BillingDeps(..inner_deps, provider: delayed_provider)
+
+  let _ =
+    bil_uc.pay_for_order(delayed_deps, "CUST-1", "PAY-1", "O-1001", "pm-1")
+
+  let assert Ok(p_final) = dict.get(bil_store.snapshot(st).payments, "O-1001")
+  assert p_final.stage
+    == AwaitingReply(attempt_id: "ATT-O-1001-2", cancellation_pending: False)
+  assert payment.summary_for_attempt(p_final, "ATT-O-1001-2").attempt_status
+    == "processing"
+
+  bil_store.stop(st)
 }

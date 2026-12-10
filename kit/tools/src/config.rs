@@ -14,6 +14,8 @@ pub struct ProjectConfig {
     pub taxonomy: ProjectTaxonomy,
     #[serde(default)]
     pub purity: PurityConfig,
+    #[serde(default)]
+    pub invariants: InvariantsConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -70,6 +72,49 @@ pub struct PurityConfig {
     pub forbidden_terms: Vec<String>,
     #[serde(default)]
     pub forbidden_id_prefixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct InvariantsConfig {
+    #[serde(default)]
+    pub dockerfile: Option<PathBuf>,
+    #[serde(default)]
+    pub compose_file: Option<PathBuf>,
+    #[serde(default = "default_prod_stage_name")]
+    pub prod_stage_name: String,
+    #[serde(default)]
+    pub dev_only_features: Vec<String>,
+    #[serde(default)]
+    pub dev_only_binaries: Vec<String>,
+    #[serde(default)]
+    pub one_shot_services: Vec<String>,
+    #[serde(default = "default_true")]
+    pub require_localhost_ports: bool,
+    #[serde(default = "default_true")]
+    pub require_restart_policy: bool,
+}
+
+impl Default for InvariantsConfig {
+    fn default() -> Self {
+        Self {
+            dockerfile: None,
+            compose_file: None,
+            prod_stage_name: default_prod_stage_name(),
+            dev_only_features: Vec::new(),
+            dev_only_binaries: Vec::new(),
+            one_shot_services: Vec::new(),
+            require_localhost_ports: true,
+            require_restart_policy: true,
+        }
+    }
+}
+
+fn default_prod_stage_name() -> String {
+    "build-prod".to_owned()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -178,6 +223,22 @@ impl WorkspacePaths {
 
     pub fn kit_dir(&self) -> PathBuf {
         self.root.join(&self.project.project.kit_root)
+    }
+
+    pub fn design_dir(&self) -> Option<PathBuf> {
+        self.project
+            .project
+            .design_root
+            .as_ref()
+            .map(|p| self.root.join(p))
+    }
+
+    pub fn services_dir(&self) -> Option<PathBuf> {
+        self.project
+            .project
+            .services_root
+            .as_ref()
+            .map(|p| self.root.join(p))
     }
 
     pub fn context_codes(&self) -> BTreeSet<String> {

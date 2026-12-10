@@ -28,3 +28,7 @@ shop-envelope = { path = "../shop-envelope" }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "chrono", "macros"] }
 uuid = { version = "1", features = ["v4"] }
 workflow = { path = "../../../kit/rust/workflow" }
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }

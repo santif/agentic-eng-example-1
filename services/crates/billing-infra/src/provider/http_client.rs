@@ -154,9 +154,24 @@ async fn map_http_response(resp: reqwest::Response, is_put: bool) -> ProviderRep
         Err(err) => return ProviderReply::Unavailable(err.to_string()),
     };
 
+    if !is_put {
+        // Reconciliation inquiry (GET /instructions/{id}): only 200 and 404 carry definitive semantics;
+        // any other status (including 400/401/409/422/5xx) is treated as Unavailable so transient
+        // read/auth/proxy errors never permanently abort or decline an instruction (ADR-0007).
+        return match status {
+            StatusCode::OK => decode_reply_body(&text),
+            StatusCode::NOT_FOUND => ProviderReply::NotFound,
+            other => ProviderReply::Unavailable(format!(
+                "GET HTTP {}: {}",
+                other.as_u16(),
+                extract_error_msg(&text)
+            )),
+        };
+    }
+
     match status {
         StatusCode::OK => decode_reply_body(&text),
-        StatusCode::ACCEPTED if is_put => ProviderReply::Pending,
+        StatusCode::ACCEPTED => ProviderReply::Pending,
         StatusCode::NOT_FOUND => ProviderReply::NotFound,
         StatusCode::CONFLICT => ProviderReply::Conflict(extract_error_msg(&text)),
         StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::UNPROCESSABLE_ENTITY => {
@@ -236,5 +251,87 @@ mod tests {
         let decoded: WireInstructionReply = serde_json::from_str(&reply_text).unwrap();
         let reencoded = serde_json::to_value(&decoded).unwrap();
         assert_eq!(reencoded, expected);
+    }
+
+    #[tokio::test]
+    async fn inquire_maps_non_200_non_404_to_unavailable_while_put_maps_permanent_and_conflict() {
+        use axum::Router;
+        use axum::extract::Path;
+        use axum::routing::any;
+        use tokio::net::TcpListener;
+
+        let app = Router::new().route(
+            "/instructions/{id}",
+            any(|Path(id): Path<String>| async move {
+                match id.as_str() {
+                    "s200" => (
+                        StatusCode::OK,
+                        r#"{"identifier":"s200","status":"accepted"}"#,
+                    ),
+                    "s404" => (StatusCode::NOT_FOUND, r#"{"error":"instruction-unknown"}"#),
+                    "s400" => (StatusCode::BAD_REQUEST, r#"{"error":"bad request"}"#),
+                    "s401" => (StatusCode::UNAUTHORIZED, r#"{"error":"unauthorized"}"#),
+                    "s409" => (StatusCode::CONFLICT, r#"{"error":"instruction-conflict"}"#),
+                    "s422" => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        r#"{"error":"unprocessable"}"#,
+                    ),
+                    "s503" => (StatusCode::SERVICE_UNAVAILABLE, r#"{"error":"down"}"#),
+                    _ => (StatusCode::INTERNAL_SERVER_ERROR, r#"{"error":"boom"}"#),
+                }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client =
+            HttpPaymentProvider::new(format!("http://{addr}"), None, Duration::from_secs(5))
+                .unwrap();
+
+        // GET (inquire): only 200 and 404 are definitive; ALL others must be Unavailable
+        assert_eq!(client.inquire("s200").await, ProviderReply::Accepted);
+        assert_eq!(client.inquire("s404").await, ProviderReply::NotFound);
+        for id in ["s400", "s401", "s409", "s422", "s503", "s500"] {
+            assert!(
+                matches!(client.inquire(id).await, ProviderReply::Unavailable(_)),
+                "expected GET {id} to map to Unavailable"
+            );
+        }
+
+        // PUT (instruct): 400/401/422 -> PermanentError, 409 -> Conflict, 503 -> Unavailable
+        for (id, code) in [("s400", 400), ("s401", 401), ("s422", 422)] {
+            let reply = client
+                .instruct(&ProviderInstruction::Void {
+                    id: id.to_owned(),
+                    order_number: "O-1".to_owned(),
+                })
+                .await;
+            assert!(
+                matches!(reply, ProviderReply::PermanentError { status, .. } if status == code),
+                "expected PUT {id} to map to PermanentError({code}), got {reply:?}"
+            );
+        }
+        assert!(matches!(
+            client
+                .instruct(&ProviderInstruction::Void {
+                    id: "s409".to_owned(),
+                    order_number: "O-1".to_owned(),
+                })
+                .await,
+            ProviderReply::Conflict(_)
+        ));
+        assert!(matches!(
+            client
+                .instruct(&ProviderInstruction::Void {
+                    id: "s503".to_owned(),
+                    order_number: "O-1".to_owned(),
+                })
+                .await,
+            ProviderReply::Unavailable(_)
+        ));
     }
 }

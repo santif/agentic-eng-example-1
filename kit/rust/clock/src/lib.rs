@@ -11,13 +11,19 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> DateTime<Utc>;
 }
 
-/// Real wall-clock UTC time source (used in production and always for JWT expiry).
+/// Truncates a UTC timestamp down to whole seconds (subsecond nanoseconds = 0),
+/// matching wire RFC 3339 whole-second timestamps (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn truncate_to_seconds(dt: DateTime<Utc>) -> DateTime<Utc> {
+    DateTime::from_timestamp(dt.timestamp(), 0).unwrap_or(dt)
+}
+
+/// Real wall-clock UTC time source truncated to whole seconds (used in production).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+        truncate_to_seconds(Utc::now())
     }
 }
 
@@ -74,13 +80,14 @@ pub enum ClockState {
 
 impl ClockState {
     pub fn resolve(&self, real_now: DateTime<Utc>) -> DateTime<Utc> {
-        match self {
+        let resolved = match self {
             Self::Live => real_now,
             Self::Frozen { at } => *at,
             Self::Offset { offset_seconds } => {
                 real_now + chrono::Duration::seconds(*offset_seconds)
             }
-        }
+        };
+        truncate_to_seconds(resolved)
     }
 }
 
@@ -297,5 +304,24 @@ mod tests {
         assert_eq!(clk.now(), t0);
         let t1 = clk.advance_seconds(90);
         assert_eq!(format_rfc3339_utc(t1), "2026-03-02T10:01:30Z");
+    }
+
+    #[test]
+    fn system_clock_and_clock_state_truncate_to_whole_seconds() {
+        let sys_now = SystemClock.now();
+        assert_eq!(sys_now.timestamp_subsec_nanos(), 0);
+
+        let subsec = DateTime::from_timestamp(1_772_609_999, 987_654_321).unwrap();
+        let live = ClockState::Live.resolve(subsec);
+        assert_eq!(live.timestamp_subsec_nanos(), 0);
+        assert_eq!(live.timestamp(), 1_772_609_999);
+
+        let frozen = ClockState::Frozen { at: subsec }.resolve(Utc::now());
+        assert_eq!(frozen.timestamp_subsec_nanos(), 0);
+        assert_eq!(frozen.timestamp(), 1_772_609_999);
+
+        let offset = ClockState::Offset { offset_seconds: 60 }.resolve(subsec);
+        assert_eq!(offset.timestamp_subsec_nanos(), 0);
+        assert_eq!(offset.timestamp(), 1_772_610_059);
     }
 }

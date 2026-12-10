@@ -2,18 +2,20 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+use jsonwebtoken::jwk::JwkSet;
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use rediskit::{RateDecision, RateLimitError, RateLimiter};
 use serde::Deserialize;
 use serde_json::Value;
 use thiserror::Error;
+use tokio::sync::RwLock;
 
 /// Declarative edge security policy parsed from YAML.
 #[derive(Debug, Clone, Deserialize)]
@@ -52,11 +54,128 @@ pub struct RouteRule {
     pub required_claims: Vec<String>,
 }
 
+#[derive(Debug, Error)]
+#[error("JWKS endpoint unavailable")]
+pub struct JwksUnavailable;
+
+/// Cached JWKS resolver supporting TTL caching, `kid` lookup, and key-rotation refetch.
+#[derive(Clone)]
+pub struct JwksCache {
+    url: String,
+    ttl: Duration,
+    client: reqwest::Client,
+    state: Arc<RwLock<Option<CachedJwks>>>,
+}
+
+struct CachedJwks {
+    fetched_at: Instant,
+    keys: JwkSet,
+}
+
+impl JwksCache {
+    pub fn new(
+        url: impl Into<String>,
+        ttl: Duration,
+        fetch_timeout: Duration,
+    ) -> Result<Self, EdgeConfigError> {
+        let url = url.into();
+        if url.trim().is_empty() {
+            return Err(EdgeConfigError::InvalidKey(
+                "JWKS URL must not be blank".to_owned(),
+            ));
+        }
+        let client = reqwest::Client::builder()
+            .timeout(fetch_timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| EdgeConfigError::InvalidKey(e.to_string()))?;
+        Ok(Self {
+            url,
+            ttl,
+            client,
+            state: Arc::new(RwLock::new(None)),
+        })
+    }
+
+    fn select_key(jwks: &JwkSet, kid: Option<&str>) -> Option<DecodingKey> {
+        match kid {
+            Some(k) => jwks.find(k).and_then(|jwk| DecodingKey::from_jwk(jwk).ok()),
+            None if jwks.keys.len() == 1 => DecodingKey::from_jwk(&jwks.keys[0]).ok(),
+            None => None,
+        }
+    }
+
+    async fn fetch(&self) -> Result<JwkSet, JwksUnavailable> {
+        let resp = self
+            .client
+            .get(&self.url)
+            .send()
+            .await
+            .map_err(|_| JwksUnavailable)?;
+        if !resp.status().is_success() {
+            return Err(JwksUnavailable);
+        }
+        let bytes = resp.bytes().await.map_err(|_| JwksUnavailable)?;
+        serde_json::from_slice::<JwkSet>(&bytes).map_err(|_| JwksUnavailable)
+    }
+
+    /// Resolves a verification key for `kid`:
+    /// - `Ok(Some(key))` when matched in cache or refreshed JWKS,
+    /// - `Ok(None)` when JWKS is reachable (or fresh cache has no `kid`) and key is unknown (`401`),
+    /// - `Err(JwksUnavailable)` when JWKS cannot be fetched and no cached key exists (`503`).
+    pub async fn resolve_key(
+        &self,
+        kid: Option<&str>,
+    ) -> Result<Option<DecodingKey>, JwksUnavailable> {
+        {
+            let guard = self.state.read().await;
+            if let Some(cached) = guard.as_ref()
+                && cached.fetched_at.elapsed() < self.ttl
+            {
+                if let Some(key) = Self::select_key(&cached.keys, kid) {
+                    return Ok(Some(key));
+                }
+                if kid.is_none() {
+                    return Ok(None);
+                }
+            }
+        }
+
+        match self.fetch().await {
+            Ok(fresh) => {
+                let matched = Self::select_key(&fresh, kid);
+                let mut guard = self.state.write().await;
+                *guard = Some(CachedJwks {
+                    fetched_at: Instant::now(),
+                    keys: fresh,
+                });
+                Ok(matched)
+            }
+            Err(JwksUnavailable) => {
+                let guard = self.state.read().await;
+                if let Some(stale) = guard.as_ref()
+                    && let Some(key) = Self::select_key(&stale.keys, kid)
+                {
+                    return Ok(Some(key));
+                }
+                Err(JwksUnavailable)
+            }
+        }
+    }
+}
+
+/// Verification key source: static configured key or remote JWKS endpoint.
+#[derive(Clone)]
+pub enum JwtKeySource {
+    Static(DecodingKey),
+    Jwks(JwksCache),
+}
+
 /// JWT verifier configuration (single configured algorithm, real system time expiry).
 #[derive(Clone)]
 pub struct JwtVerifierConfig {
     pub algorithm: Algorithm,
-    pub decoding_key: DecodingKey,
+    pub key_source: JwtKeySource,
     pub issuer: Option<String>,
     pub audience: Option<String>,
     pub role_claim: String,
@@ -203,7 +322,7 @@ async fn handle_gateway_request(State(state): State<Arc<GatewayState>>, req: Req
     };
 
     // 2. Verify JWT bearer token against real system time
-    let claims = match verify_bearer_jwt(req.headers(), &state.jwt) {
+    let claims = match verify_bearer_jwt(req.headers(), &state.jwt).await {
         Ok(claims) => claims,
         Err(resp) => return resp,
     };
@@ -344,7 +463,7 @@ async fn handle_gateway_request(State(state): State<Arc<GatewayState>>, req: Req
 }
 
 #[allow(clippy::result_large_err)]
-fn verify_bearer_jwt(
+async fn verify_bearer_jwt(
     headers: &HeaderMap,
     cfg: &JwtVerifierConfig,
 ) -> Result<serde_json::Map<String, Value>, Response> {
@@ -361,6 +480,25 @@ fn verify_bearer_jwt(
         return Err(unauthenticated());
     }
 
+    let header = decode_header(token).map_err(|_| unauthenticated())?;
+    if header.alg != cfg.algorithm {
+        return Err(unauthenticated());
+    }
+
+    let decoding_key = match &cfg.key_source {
+        JwtKeySource::Static(key) => key.clone(),
+        JwtKeySource::Jwks(cache) => match cache.resolve_key(header.kid.as_deref()).await {
+            Ok(Some(key)) => key,
+            Ok(None) => return Err(unauthenticated()),
+            Err(JwksUnavailable) => {
+                return Err(httpkit::refusal(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "authentication-unavailable",
+                ));
+            }
+        },
+    };
+
     let mut validation = Validation::new(cfg.algorithm);
     validation.validate_exp = true;
     validation.validate_nbf = true;
@@ -376,7 +514,7 @@ fn verify_bearer_jwt(
         validation.validate_aud = false;
     }
 
-    let data = decode::<serde_json::Map<String, Value>>(token, &cfg.decoding_key, &validation)
+    let data = decode::<serde_json::Map<String, Value>>(token, &decoding_key, &validation)
         .map_err(|_| unauthenticated())?;
 
     // Explicitly verify `exp` against real system time (never adjustable dev clock).
@@ -495,7 +633,7 @@ routes:
             &policy,
             JwtVerifierConfig {
                 algorithm: Algorithm::HS256,
-                decoding_key: DecodingKey::from_secret(secret.as_bytes()),
+                key_source: JwtKeySource::Static(DecodingKey::from_secret(secret.as_bytes())),
                 issuer: None,
                 audience: None,
                 role_claim: "role".to_owned(),
@@ -577,5 +715,217 @@ routes:
         let bytes = to_bytes(r201.into_body(), 1024).await.unwrap();
         let parsed: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(parsed, json!({"id": "U-1", "email": "u1@example.test"}));
+    }
+
+    const EC_K1_PEM: &str = "\
+-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgH/MnYmtGWnc3Q5cK
+7RMQgxAck0x64WjOcLPtX0WJIuWhRANCAARdnHVGUG/13nmF06mli+2/qkvAtM3G
+1/8z7LfebGWs9zJjoeB+TBbZtJMP5UKzwmKXLvwuGqw6wlMvTnbOV+KY
+-----END PRIVATE KEY-----";
+    const EC_K1_X: &str = "XZx1RlBv9d55hdOppYvtv6pLwLTNxtf_M-y33mxlrPc";
+    const EC_K1_Y: &str = "MmOh4H5MFtm0kw_lQrPCYpcu_C4arDrCUy9Ods5X4pg";
+
+    const EC_K2_PEM: &str = "\
+-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg04NOiYXDq9CLlyH1
+nBpOWXNlXjVVKg7gVjyWMsKt45ehRANCAARzPv3oIAjkxGJmb6/IgBRY+2xePGQK
+uLUfs4hr+2fg6Gc1XFRsX9aFg1imfe3WcHITuvw+T0kPR4rmuLmuFytG
+-----END PRIVATE KEY-----";
+    const EC_K2_X: &str = "cz796CAI5MRiZm-vyIAUWPtsXjxkCri1H7OIa_tn4Og";
+    const EC_K2_Y: &str = "ZzVcVGxf1oWDWKZ97dZwchO6_D5PSQ9Hiua4ua4XK0Y";
+
+    fn sign_es256(pem: &str, kid: &str, claims: Value) -> String {
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = Some(kid.to_owned());
+        encode(
+            &header,
+            &claims,
+            &EncodingKey::from_ec_pem(pem.as_bytes()).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn gateway_jwks_verifies_caches_rotates_and_returns_503_when_unavailable() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use axum::routing::get;
+
+        // Echo upstream
+        let up_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_addr = up_listener.local_addr().unwrap();
+        let upstream = Router::new().route(
+            "/alpha/items",
+            post(|| async { httpkit::json_value(StatusCode::CREATED, &json!({"ok": true})) }),
+        );
+        tokio::spawn(async move {
+            let _ = axum::serve(up_listener, upstream).await;
+        });
+
+        // Controllable JWKS endpoint: starts serving only k1, later rotates to k1+k2
+        let jwks_body = Arc::new(RwLock::new(json!({
+            "keys": [{
+                "kty": "EC", "crv": "P-256", "kid": "k1", "alg": "ES256", "use": "sig",
+                "x": EC_K1_X, "y": EC_K1_Y
+            }]
+        })));
+        let fetch_count = Arc::new(AtomicUsize::new(0));
+        let jwks_body_srv = jwks_body.clone();
+        let fetch_count_srv = fetch_count.clone();
+        let jwks_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let jwks_addr = jwks_listener.local_addr().unwrap();
+        let jwks_app = Router::new().route(
+            "/jwks.json",
+            get(move || {
+                let body = jwks_body_srv.clone();
+                let count = fetch_count_srv.clone();
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let v = body.read().await.clone();
+                    httpkit::json_value(StatusCode::OK, &v)
+                }
+            }),
+        );
+        tokio::spawn(async move {
+            let _ = axum::serve(jwks_listener, jwks_app).await;
+        });
+
+        let policy = EdgePolicy::from_yaml(SAMPLE_POLICY).unwrap();
+        let jwks_cache = JwksCache::new(
+            format!("http://{jwks_addr}/jwks.json"),
+            Duration::from_secs(300),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let state = GatewayState::new(
+            "alpha",
+            format!("http://{up_addr}"),
+            Duration::from_secs(2),
+            &policy,
+            JwtVerifierConfig {
+                algorithm: Algorithm::ES256,
+                key_source: JwtKeySource::Jwks(jwks_cache),
+                issuer: None,
+                audience: None,
+                role_claim: "role".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let app = router(state, httpkit::always_ready());
+
+        let exp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let claims = json!({"sub": "U-1", "role": "buyer", "email": "u1@example.test", "exp": exp});
+
+        // 1. First request with k1 fetches JWKS once and succeeds
+        let tok_k1 = sign_es256(EC_K1_PEM, "k1", claims.clone());
+        let r1 = app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok_k1}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::CREATED);
+        assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
+
+        // 2. Second request with k1 hits the cache (no second fetch!)
+        let r2 = app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok_k1}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::CREATED);
+        assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
+
+        // 3. Unknown kid while JWKS is up triggers refetch and returns 401 not-authenticated
+        let tok_unknown = sign_es256(EC_K2_PEM, "k-bogus", claims.clone());
+        let r_unk = app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok_unknown}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_unk.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(fetch_count.load(Ordering::SeqCst), 2);
+
+        // 4. Key rotation: JWKS now publishes k2 -> request with k2 refetches and succeeds!
+        *jwks_body.write().await = json!({
+            "keys": [{
+                "kty": "EC", "crv": "P-256", "kid": "k2", "alg": "ES256", "use": "sig",
+                "x": EC_K2_X, "y": EC_K2_Y
+            }]
+        });
+        let tok_k2 = sign_es256(EC_K2_PEM, "k2", claims.clone());
+        let r_rot = app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok_k2}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_rot.status(), StatusCode::CREATED);
+        assert_eq!(fetch_count.load(Ordering::SeqCst), 3);
+
+        // 5. Unreachable JWKS with empty cache returns 503 authentication-unavailable
+        let dead_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_addr = dead_listener.local_addr().unwrap();
+        drop(dead_listener);
+
+        let down_cache = JwksCache::new(
+            format!("http://{dead_addr}/jwks.json"),
+            Duration::from_secs(300),
+            Duration::from_millis(500),
+        )
+        .unwrap();
+        let down_state = GatewayState::new(
+            "alpha",
+            format!("http://{up_addr}"),
+            Duration::from_secs(2),
+            &policy,
+            JwtVerifierConfig {
+                algorithm: Algorithm::ES256,
+                key_source: JwtKeySource::Jwks(down_cache),
+                issuer: None,
+                audience: None,
+                role_claim: "role".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let down_app = router(down_state, httpkit::always_ready());
+        let r503 = down_app
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok_k1}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r503.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = to_bytes(r503.into_body(), 1024).await.unwrap();
+        let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed, json!({"refusal": "authentication-unavailable"}));
     }
 }
