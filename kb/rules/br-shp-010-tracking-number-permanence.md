@@ -5,7 +5,9 @@ description: "A dispatched shipment must keep its assigned tracking number perma
 tags: [shipping, dispatch]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
-verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
+verified:
+  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
+  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
 x-spec-id: BR-SHP-010
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: context-wide

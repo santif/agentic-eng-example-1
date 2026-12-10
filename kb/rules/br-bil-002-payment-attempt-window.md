@@ -5,7 +5,9 @@ description: "A payment attempt is permitted while the payment is open, all prio
 tags: [billing, payment, time]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
-verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
+verified:
+  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
+  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
 x-spec-id: BR-BIL-002
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: transition

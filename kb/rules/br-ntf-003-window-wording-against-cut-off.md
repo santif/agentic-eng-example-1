@@ -5,7 +5,9 @@ description: "A payment-declined or order-confirmed letter classifies its action
 tags: [notifications, definitional, classification, notification, time]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
-verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
+verified:
+  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
+  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
 x-spec-id: BR-NTF-003
 x-spec-rule-kind: definitional
 x-spec-rule-scope: classification

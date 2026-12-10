@@ -5,7 +5,9 @@ description: "Deterministic container-control race verifying zero lost events an
 tags: [ordering, shipping, computation, attestation, architecture]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
-verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
+verified:
+  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
+  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
 x-spec-id: AC-RACE-WORKER-CRASH-REDELIVERY
 x-spec-computation-kind: race
 ---
