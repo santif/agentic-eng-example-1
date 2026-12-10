@@ -4,7 +4,7 @@ title: "Shipping"
 description: "Shipping manages picking readiness, picking validation, dispatch tracking, and delivery outcome reporting."
 tags: [shipping, context]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:55:30Z" }
 ---
 
 # Purpose
@@ -26,7 +26,7 @@ Shipping owns physical fulfillment from confirmation through delivery outcome: p
 
 # Borrowed terms
 
-- From Ordering: [order](../concepts/order.md) (referenced strictly by [order number](../concepts/order-number.md)), [order cut-off](../concepts/order-cut-off.md), [delivery date](../concepts/delivery-date.md), [delivery address](../concepts/delivery-address.md), and per-line [product code](../concepts/product-code.md), product name, [selling method](../concepts/product.md#selling-method) ([weighed product](../concepts/weighed-product.md) or [unit product](../concepts/unit-product.md)), and [requested quantity](../concepts/order-line.md#requested-quantity).
+- From Ordering: [order](../concepts/order.md) (referenced strictly by [order number](../concepts/order-number.md)), [order cut-off](../concepts/order-cut-off.md), [delivery date](../concepts/delivery-date.md), [delivery address](../concepts/delivery-address.md), optional `delivery note`, and per-line [product code](../concepts/product-code.md), product name, [selling method](../concepts/product.md#selling-method) ([weighed product](../concepts/weighed-product.md) or [unit product](../concepts/unit-product.md)), and [requested quantity](../concepts/order-line.md#requested-quantity).
 
 Shipping makes all decisions strictly from physical fulfillment data ([FR-SHP-008](../requirements/shipping.md)).
 
