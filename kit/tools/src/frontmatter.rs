@@ -508,12 +508,12 @@ mod tests {
         let doc = "\
 ---
 type: Business Rule
-title: \"BR-DEMO-01 Sample rule\"
+title: \"BR-DEMO-001 Sample rule\"
 description: \"Every sample item must carry a positive value.\"
 tags: [alpha, behavioral, value]
 status: draft
 generated: { by: \"agent/test\", at: \"2026-12-10T10:00:00Z\" }
-x-spec-id: BR-DEMO-01
+x-spec-id: BR-DEMO-001
 ---
 
 # Statement
@@ -536,7 +536,7 @@ Every sample item must carry a positive value.
         assert_eq!(reparsed.get_scalar("status").unwrap().value, "draft");
         assert_eq!(
             reparsed.get_scalar("x-spec-id").unwrap().value,
-            "BR-DEMO-01"
+            "BR-DEMO-001"
         );
 
         let human = apply_stamp(

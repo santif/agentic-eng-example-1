@@ -50,8 +50,8 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
     .map(|suffix| format!("{ext_prefix}{suffix}"))
     .collect();
 
-    let br_re = Regex::new(r"^BR-([A-Z]{2,5})-[0-9]{2,}$").expect("valid regex");
-    let uc_re = Regex::new(r"^UC-[0-9]{2,}$").expect("valid regex");
+    let br_re = Regex::new(r"^BR-([A-Z]{2,5})-[0-9]{3,}$").expect("valid regex");
+    let uc_re = Regex::new(r"^UC-[0-9]{3,}$").expect("valid regex");
     let adr_re = Regex::new(r"^ADR-[0-9]{4}$").expect("valid regex");
     let ac_re = Regex::new(r"^AC-(RULE|SCENARIO|RACE)-[A-Z0-9-]+$").expect("valid regex");
 
@@ -209,7 +209,7 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
                         }
                     } else {
                         errors.push(format!(
-                            "{rel}: invalid Business Rule id '{id}' (expected BR-<CTX>-<NN>)"
+                            "{rel}: invalid Business Rule id '{id}' (expected BR-<CTX>-<NNN>)"
                         ));
                     }
                     defined_rules.insert(id.to_owned());
@@ -217,7 +217,7 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
                 "Use Case" => {
                     if !uc_re.is_match(id) {
                         errors.push(format!(
-                            "{rel}: invalid Use Case id '{id}' (expected UC-<NN>)"
+                            "{rel}: invalid Use Case id '{id}' (expected UC-<NNN>)"
                         ));
                     }
                     defined_ops.insert(id.to_owned());
@@ -413,10 +413,10 @@ fn collect_traceability(
     op_requirements: &mut BTreeMap<String, BTreeSet<String>>,
     req_to_ops: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
-    let br_find = Regex::new(r"\bBR-[A-Z]{2,5}-[0-9]{2,}\b").expect("valid regex");
-    let uc_find = Regex::new(r"\bUC-[0-9]{2,}\b").expect("valid regex");
-    let reaction_find = Regex::new(r"\b([A-Z]{2,5})-R[0-9]+\b").expect("valid regex");
-    let fr_find = Regex::new(r"\bFR-[A-Z]{2,5}-[0-9]{2,}\b").expect("valid regex");
+    let br_find = Regex::new(r"\bBR-[A-Z]{2,5}-[0-9]{3,}\b").expect("valid regex");
+    let uc_find = Regex::new(r"\bUC-[0-9]{3,}\b").expect("valid regex");
+    let reaction_find = Regex::new(r"\b([A-Z]{2,5})-R[0-9]{3,}\b").expect("valid regex");
+    let fr_find = Regex::new(r"\bFR-[A-Z]{2,5}-[0-9]{3,}\b").expect("valid regex");
 
     let extract_ops = |text: &str| -> BTreeSet<String> {
         let mut set = BTreeSet::new();

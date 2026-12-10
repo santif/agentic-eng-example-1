@@ -174,20 +174,20 @@ A ticket represents an incoming intake record.
         "kb/rules/index.md",
         r#"# Business Rules
 
-- [BR-ALP-01 Positive count](br-alp-01-positive-count.md) - Every ticket count must be at least one.
+- [BR-ALP-001 Positive count](br-alp-001-positive-count.md) - Every ticket count must be at least one.
 "#,
     );
 
     ws.write(
-        "kb/rules/br-alp-01-positive-count.md",
+        "kb/rules/br-alp-001-positive-count.md",
         r#"---
 type: Business Rule
-title: "BR-ALP-01 Positive count"
+title: "BR-ALP-001 Positive count"
 description: "Every ticket count must be at least one."
 tags: [alpha, behavioral, value, intake]
 status: draft
 generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
-x-spec-id: BR-ALP-01
+x-spec-id: BR-ALP-001
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: value
 ---
@@ -205,8 +205,8 @@ Every [ticket](../concepts/ticket.md) count must be at least one.
 
 # Applies in
 
-- [UC-01](../use-cases/uc-01-submit-ticket.md)
-- [BET-R1](../reactions/beta.md#bet-r1-record-ticket)
+- [UC-001](../use-cases/uc-001-submit-ticket.md)
+- [BET-R001](../reactions/beta.md#bet-r001-record-ticket)
 "#,
     );
 
@@ -214,20 +214,20 @@ Every [ticket](../concepts/ticket.md) count must be at least one.
         "kb/use-cases/index.md",
         r#"# Use Cases
 
-- [UC-01 Submit ticket](uc-01-submit-ticket.md) - Submits a new ticket into Alpha.
+- [UC-001 Submit ticket](uc-001-submit-ticket.md) - Submits a new ticket into Alpha.
 "#,
     );
 
     ws.write(
-        "kb/use-cases/uc-01-submit-ticket.md",
+        "kb/use-cases/uc-001-submit-ticket.md",
         r#"---
 type: Use Case
-title: "UC-01 Submit ticket"
+title: "UC-001 Submit ticket"
 description: "Submits a new ticket into Alpha."
 tags: [alpha, command, intake]
 status: draft
 generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
-x-spec-id: UC-01
+x-spec-id: UC-001
 x-spec-operation-kind: command
 x-spec-trigger: actor
 x-spec-validation-mode: accumulate
@@ -252,11 +252,11 @@ Actor invokes submission.
 
 # Rules applied
 
-- [BR-ALP-01](../rules/br-alp-01-positive-count.md)
+- [BR-ALP-001](../rules/br-alp-001-positive-count.md)
 
 # Requirements
 
-- [FR-ALP-01](../requirements/alpha.md)
+- [FR-ALP-001](../requirements/alpha.md)
 "#,
     );
 
@@ -285,10 +285,10 @@ Reactions owned by Beta.
 
 # Reactions
 
-## BET-R1 Record ticket
+## BET-R001 Record ticket
 
-- Rules applied: [BR-ALP-01](../rules/br-alp-01-positive-count.md)
-- Requirements: [FR-ALP-01](../requirements/alpha.md)
+- Rules applied: [BR-ALP-001](../rules/br-alp-001-positive-count.md)
+- Requirements: [FR-ALP-001](../requirements/alpha.md)
 "#,
     );
 
@@ -315,7 +315,7 @@ generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
 
 | ID | Statement | Operations |
 | :---- | :---- | :---- |
-| FR-ALP-01 | Submitters can record tickets with positive counts. | UC-01, BET-R1 |
+| FR-ALP-001 | Submitters can record tickets with positive counts. | UC-001, BET-R001 |
 "#,
     );
 }
@@ -332,7 +332,7 @@ fn valid_bundle_passes_okf_profile_and_stamping_workflow() {
     let prof_errors = profile::check_profile(&ws).expect("profile check");
     assert!(prof_errors.is_empty(), "profile errors: {prof_errors:?}");
 
-    let rule_path = PathBuf::from("kb/rules/br-alp-01-positive-count.md");
+    let rule_path = PathBuf::from("kb/rules/br-alp-001-positive-count.md");
 
     // Machine actor cannot promote to stable
     let err = okf::stamp_targets(
@@ -382,7 +382,59 @@ fn detects_broken_bidirectional_traceability_and_stale_verified_timestamp() {
 
     // Break backlink in rule AND set verified.at <= generated.at
     tmp.write(
-        "kb/rules/br-alp-01-positive-count.md",
+        "kb/rules/br-alp-001-positive-count.md",
+        r#"---
+type: Business Rule
+title: "BR-ALP-001 Positive count"
+description: "Every ticket count must be at least one."
+tags: [alpha, behavioral, value, intake]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+verified: { by: "process:attester", at: "2026-12-10T09:59:00Z" }
+x-spec-id: BR-ALP-001
+x-spec-rule-kind: behavioral
+x-spec-rule-scope: value
+---
+
+# Statement
+
+Every ticket count must be at least one.
+
+# Examples
+
+| Count | Outcome |
+| :---- | :---- |
+| `1` | accepted |
+
+# Applies in
+
+- [UC-001](../use-cases/uc-001-submit-ticket.md)
+"#,
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let scan = okf::check_bundle(&ws, &[]).expect("okf check");
+    assert!(
+        scan.errors
+            .iter()
+            .any(|e| e.contains("strictly later than generated.at")),
+        "expected stale timestamp error, got: {:?}",
+        scan.errors
+    );
+
+    let prof = profile::check_profile(&ws).expect("profile check");
+    assert!(
+        prof.iter().any(|e| e.contains("BET-R001")),
+        "expected missing backlink for BET-R001, got: {prof:?}"
+    );
+}
+
+#[test]
+fn rejects_two_digit_rule_and_use_case_ids() {
+    let tmp = TempWorkspace::new("two-digit");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "kb/rules/br-alp-001-positive-count.md",
         r#"---
 type: Business Rule
 title: "BR-ALP-01 Positive count"
@@ -390,7 +442,6 @@ description: "Every ticket count must be at least one."
 tags: [alpha, behavioral, value, intake]
 status: draft
 generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
-verified: { by: "process:attester", at: "2026-12-10T09:59:00Z" }
 x-spec-id: BR-ALP-01
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: value
@@ -408,24 +459,15 @@ Every ticket count must be at least one.
 
 # Applies in
 
-- [UC-01](../use-cases/uc-01-submit-ticket.md)
+- [UC-001](../use-cases/uc-001-submit-ticket.md)
 "#,
     );
 
     let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
-    let scan = okf::check_bundle(&ws, &[]).expect("okf check");
-    assert!(
-        scan.errors
-            .iter()
-            .any(|e| e.contains("strictly later than generated.at")),
-        "expected stale timestamp error, got: {:?}",
-        scan.errors
-    );
-
     let prof = profile::check_profile(&ws).expect("profile check");
     assert!(
-        prof.iter().any(|e| e.contains("BET-R1")),
-        "expected missing backlink for BET-R1, got: {prof:?}"
+        prof.iter().any(|e| e.contains("BR-<CTX>-<NNN>")),
+        "expected 3-digit ID error, got: {prof:?}"
     );
 }
 

@@ -15,10 +15,10 @@ Cross-cutting identifiers use code `GEN`, and shared concepts declare `x-spec-ow
 
 ## Identifiers
 
-- Business rules: `BR-<CTX>-<NN>` or `BR-GEN-<NN>`
-- Use cases: `UC-<NN>`
-- Reactions: `<CTX>-R<N>`
-- Functional requirements: `FR-<CTX>-<NN>` or `FR-GEN-<NN>`
+- Business rules: `BR-<CTX>-<NNN>` or `BR-GEN-<NNN>`
+- Use cases: `UC-<NNN>`
+- Reactions: `<CTX>-R<NNN>`
+- Functional requirements: `FR-<CTX>-<NNN>` or `FR-GEN-<NNN>`
 - Architecture decisions: `ADR-<NNNN>`
 - Attested computations: `AC-<KIND>-<ID>`
 
