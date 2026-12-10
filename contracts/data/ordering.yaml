@@ -15,8 +15,9 @@ request_fingerprints:
   commands:
     - kind: "place-order"
       fields: ["delivery_date", "delivery_address", "lines"]
+      optional_omitted_when_absent_fields: ["delivery_note"]
       preserve_order_fields: ["lines"]
-      note: "Line order is semantically significant because BR-ORD-012 breaks equal largest-remainder cent ties by ordinal position (ADR-0003)."
+      note: "Line order is semantically significant because BR-ORD-012 breaks equal largest-remainder cent ties by ordinal position (ADR-0003). Optional delivery_note is included only when present as a string; omitted and explicit null values omit the key completely so retries of earlier orders without a note produce the identical SHA-256 fingerprint."
     - kind: "cancel-order"
       fields: ["order_number"]
     - kind: "request-line-refund"
@@ -56,6 +57,7 @@ tables:
       street_and_number: { type: "text", nullable: false }
       city: { type: "text", nullable: false }
       postcode: { type: "text", nullable: false }
+      delivery_note: { type: "text", nullable: true }
       order_cut_off: { type: "timestamptz", nullable: false }
       delivery_fee_cents: { type: "bigint", nullable: false, min: 0 }
       estimated_merchandise_total_cents: { type: "bigint", nullable: false, min: 0 }
@@ -84,6 +86,7 @@ tables:
       - "failure_reason present iff stage = undelivered"
       - "cancellation_reason and cancelled_at present iff stage = cancelled"
       - "captured_cents present iff settlement = captured; released_cents present iff settlement is not null"
+      - "delivery_note, when non-null, has 1..=200 Unicode code points, neither begins nor ends with U+0020, and contains no Unicode control characters (BR-ORD-027)"
 
   order_lines:
     parent: "orders"

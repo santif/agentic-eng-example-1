@@ -1,0 +1,35 @@
+{
+  "shipments": [
+    {
+      "order_number": "O-1001",
+      "delivery_date": "2026-03-04",
+      "delivery_note": "Leave by the back gate",
+      "lines": [
+        {
+          "product_code": "PEAR-CONF",
+          "product_name": "Conference pears",
+          "requested_quantity": {
+            "grams": 500
+          },
+          "upper_weight_limit_grams": 550
+        },
+        {
+          "product_code": "APPL-GALA",
+          "product_name": "Gala apples",
+          "requested_quantity": {
+            "grams": 500
+          },
+          "upper_weight_limit_grams": 550
+        },
+        {
+          "product_code": "OIL-OLIV-1L",
+          "product_name": "Olive oil, 1 litre",
+          "requested_quantity": {
+            "pieces": 2
+          },
+          "upper_weight_limit_grams": null
+        }
+      ]
+    }
+  ]
+}

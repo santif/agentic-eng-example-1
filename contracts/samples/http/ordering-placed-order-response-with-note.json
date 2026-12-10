@@ -1,0 +1,37 @@
+{
+  "order_number": "O-1001",
+  "delivery_note": "Leave by the back gate",
+  "lines": [
+    {
+      "product_code": "PEAR-CONF",
+      "product_name": "Conference pears",
+      "requested_quantity": {
+        "grams": 500
+      },
+      "agreed_price_cents": 201,
+      "estimated_amount_cents": 101
+    },
+    {
+      "product_code": "APPL-GALA",
+      "product_name": "Gala apples",
+      "requested_quantity": {
+        "grams": 500
+      },
+      "agreed_price_cents": 201,
+      "estimated_amount_cents": 100
+    },
+    {
+      "product_code": "OIL-OLIV-1L",
+      "product_name": "Olive oil, 1 litre",
+      "requested_quantity": {
+        "pieces": 2
+      },
+      "agreed_price_cents": 890,
+      "estimated_amount_cents": 1780
+    }
+  ],
+  "delivery_fee_cents": 490,
+  "estimated_total_cents": 2471,
+  "maximum_total_cents": 2491,
+  "order_cut_off": "2026-03-03T20:00:00Z"
+}

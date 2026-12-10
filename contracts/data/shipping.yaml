@@ -29,6 +29,7 @@ tables:
       street_and_number: { type: "text", nullable: false }
       city: { type: "text", nullable: false }
       postcode: { type: "text", nullable: false }
+      delivery_note: { type: "text", nullable: true }
       picked_at: { type: "timestamptz", nullable: true }
       carrier_id: { type: "text", nullable: true }
       tracking_number: { type: "text", nullable: true }
@@ -43,6 +44,7 @@ tables:
       - "delivered_at present iff stage = delivered"
       - "failure_reason present iff stage = delivery-failed"
       - "cancelled_at present iff stage = cancelled"
+      - "delivery_note, when non-null, has 1..=200 Unicode code points, neither begins nor ends with U+0020, and contains no Unicode control characters (BR-ORD-027)"
 
   shipment_lines:
     parent: "shipments"

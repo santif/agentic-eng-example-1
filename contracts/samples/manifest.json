@@ -12,6 +12,11 @@
       "schema": "events/ordering.order-confirmed.schema.json"
     },
     {
+      "file": "events/ordering.order-confirmed-with-note.json",
+      "kind": "event",
+      "schema": "events/ordering.order-confirmed.schema.json"
+    },
+    {
       "file": "events/ordering.order-cancelled.json",
       "kind": "event",
       "schema": "events/ordering.order-cancelled.schema.json"
@@ -93,13 +98,37 @@
       "schema": "PlaceOrderRequest"
     },
     {
+      "file": "http/ordering-place-order-request-with-note.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "PlaceOrderRequest"
+    },
+    {
+      "file": "http/ordering-place-order-request-null-note.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "PlaceOrderRequest"
+    },
+    {
       "file": "http/ordering-placed-order-response.json",
       "kind": "openapi",
       "spec": "http/ordering.openapi.yaml",
       "schema": "PlacedOrderResponse"
     },
     {
+      "file": "http/ordering-placed-order-response-with-note.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "PlacedOrderResponse"
+    },
+    {
       "file": "http/ordering-order-view-delivered.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "OrderViewResponse"
+    },
+    {
+      "file": "http/ordering-order-view-with-note.json",
       "kind": "openapi",
       "spec": "http/ordering.openapi.yaml",
       "schema": "OrderViewResponse"
@@ -112,6 +141,12 @@
     },
     {
       "file": "http/shipping-picking-list.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingListResponse"
+    },
+    {
+      "file": "http/shipping-picking-list-with-note.json",
       "kind": "openapi",
       "spec": "http/shipping.openapi.yaml",
       "schema": "PickingListResponse"
@@ -162,6 +197,10 @@
     },
     {
       "file": "http/refusal-order-request-invalid.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-order-request-invalid-delivery-note.json",
       "kind": "refusal"
     },
     {
