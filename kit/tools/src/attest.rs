@@ -19,10 +19,17 @@ pub const DEFAULT_RECEIPTS_DIR: &str = "target/receipts";
 pub const ATTESTER_ACTOR: &str = "process:specctl-attester";
 
 #[derive(Debug, Clone)]
+pub struct ExpectedRuleCase {
+    pub case_id: String,
+    pub canonical_row: String,
+    pub row_sha256: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct ExpectedRuleCases {
     pub rule_id: String,
     pub rel_path: String,
-    pub expected_case_ids: Vec<String>,
+    pub expected_cases: Vec<ExpectedRuleCase>,
 }
 
 #[derive(Debug, Clone)]
@@ -100,8 +107,9 @@ struct RuleExecutionOutcome {
 #[derive(Debug, Deserialize)]
 struct RuleCaseOutcome {
     id: String,
+    example_row: Option<String>,
+    example_row_sha256: Option<String>,
     status: String,
-    #[allow(dead_code)]
     error: Option<String>,
 }
 
@@ -222,11 +230,37 @@ pub fn run_computations(
         };
 
         if exit_code != 0 {
-            pred_errors.push(format!(
-                "computation '{}' exited with status {exit_code}: {}",
-                spec.id,
-                stderr.trim()
-            ));
+            let mut detail_errors = Vec::new();
+            if spec.kind == "rule" && serde_json::from_str::<RuleExecutionReport>(&stdout).is_ok() {
+                let _ = evaluate_rule_example_cases(spec, &stdout, &mut detail_errors);
+            }
+            let err_text = stderr.trim();
+            if !err_text.is_empty() {
+                pred_errors.push(format!(
+                    "computation '{}' exited with status {exit_code}: {err_text}",
+                    spec.id
+                ));
+            } else if !detail_errors.is_empty() {
+                pred_errors.push(format!(
+                    "computation '{}' exited with status {exit_code}",
+                    spec.id
+                ));
+            } else {
+                let out_preview = stdout.trim();
+                if out_preview.is_empty() {
+                    pred_errors.push(format!(
+                        "computation '{}' exited with status {exit_code} (no stderr/stdout output)",
+                        spec.id
+                    ));
+                } else {
+                    let truncated: String = out_preview.chars().take(400).collect();
+                    pred_errors.push(format!(
+                        "computation '{}' exited with status {exit_code}: {truncated}",
+                        spec.id
+                    ));
+                }
+            }
+            pred_errors.extend(detail_errors);
         } else {
             evaluate_verification_predicates(spec, &stdout, &mut pred_errors);
             if spec.kind == "rule" {
@@ -607,7 +641,7 @@ fn evaluate_rule_example_cases(
 
     let mut fully_verified_paths = Vec::new();
     for expected in &spec.expected_rules {
-        if expected.expected_case_ids.is_empty() {
+        if expected.expected_cases.is_empty() {
             errors.push(format!(
                 "attest: '{}' Business Rule '{}' ({}) has zero '# Examples' rows in KB",
                 spec.id, expected.rule_id, expected.rel_path
@@ -653,9 +687,9 @@ fn evaluate_rule_example_cases(
             rule_ok = false;
         }
 
-        let mut actual_ids = BTreeSet::new();
+        let mut actual_by_case_id: BTreeMap<String, &RuleCaseOutcome> = BTreeMap::new();
         for c in &actual.cases {
-            if !actual_ids.insert(c.id.clone()) {
+            if actual_by_case_id.insert(c.id.clone(), c).is_some() {
                 errors.push(format!(
                     "attest: '{}' rule '{}' duplicate case ID '{}'",
                     spec.id, expected.rule_id, c.id
@@ -663,15 +697,26 @@ fn evaluate_rule_example_cases(
                 rule_ok = false;
             }
             if c.status != "passed" {
+                let reason = c
+                    .error
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("no failure reason reported");
                 errors.push(format!(
-                    "attest: '{}' case '{}' failed (status={})",
-                    spec.id, c.id, c.status
+                    "attest: '{}' case '{}' failed (status={}): {}",
+                    spec.id, c.id, c.status, reason
                 ));
                 rule_ok = false;
             }
         }
 
-        let expected_ids: BTreeSet<String> = expected.expected_case_ids.iter().cloned().collect();
+        let actual_ids: BTreeSet<String> = actual_by_case_id.keys().cloned().collect();
+        let expected_ids: BTreeSet<String> = expected
+            .expected_cases
+            .iter()
+            .map(|ec| ec.case_id.clone())
+            .collect();
         let missing: Vec<&String> = expected_ids.difference(&actual_ids).collect();
         let extra: Vec<&String> = actual_ids.difference(&expected_ids).collect();
         if !missing.is_empty() {
@@ -689,6 +734,52 @@ fn evaluate_rule_example_cases(
             rule_ok = false;
         }
 
+        // Verify each case binds to the exact canonical KB # Examples row (and/or its SHA-256).
+        for exp_case in &expected.expected_cases {
+            let Some(act_case) = actual_by_case_id.get(&exp_case.case_id) else {
+                continue;
+            };
+            if act_case.example_row.is_none() && act_case.example_row_sha256.is_none() {
+                errors.push(format!(
+                    "attest: '{}' case '{}' missing example_row / example_row_sha256 binding",
+                    spec.id, exp_case.case_id
+                ));
+                rule_ok = false;
+                continue;
+            }
+            let mut canonical_actual: Option<String> = None;
+            if let Some(ref raw_row) = act_case.example_row {
+                let canon = canonicalize_example_row(raw_row);
+                if canon != exp_case.canonical_row {
+                    errors.push(format!(
+                        "attest: '{}' case '{}' example row mismatch (kb='{}', executor='{}')",
+                        spec.id, exp_case.case_id, exp_case.canonical_row, canon
+                    ));
+                    rule_ok = false;
+                }
+                canonical_actual = Some(canon);
+            }
+            if let Some(ref reported_hash) = act_case.example_row_sha256 {
+                if let Some(ref canon) = canonical_actual {
+                    let computed = sha256_bytes(canon.as_bytes());
+                    if &computed != reported_hash {
+                        errors.push(format!(
+                            "attest: '{}' case '{}' example_row_sha256 does not match its own example_row (computed={}, reported={})",
+                            spec.id, exp_case.case_id, computed, reported_hash
+                        ));
+                        rule_ok = false;
+                    }
+                }
+                if reported_hash != &exp_case.row_sha256 {
+                    errors.push(format!(
+                        "attest: '{}' case '{}' example_row_sha256 mismatch (kb={}, executor={})",
+                        spec.id, exp_case.case_id, exp_case.row_sha256, reported_hash
+                    ));
+                    rule_ok = false;
+                }
+            }
+        }
+
         if rule_ok {
             fully_verified_paths.push(expected.rel_path.clone());
         }
@@ -697,14 +788,27 @@ fn evaluate_rule_example_cases(
     fully_verified_paths
 }
 
-/// Counts Markdown table data rows in the `# Examples` section of a Business Rule document.
-pub fn count_example_table_rows(body: &str, body_start_line: usize) -> usize {
+/// Canonicalizes a Markdown `# Examples` table data row by trimming cell padding around `|`
+/// while preserving inner cell contents verbatim.
+pub fn canonicalize_example_row(row: &str) -> String {
+    let trimmed = row.trim();
+    let inner = trimmed
+        .strip_prefix('|')
+        .unwrap_or(trimmed)
+        .strip_suffix('|')
+        .unwrap_or(trimmed);
+    let cells: Vec<&str> = inner.split('|').map(str::trim).collect();
+    format!("| {} |", cells.join(" | "))
+}
+
+/// Extracts canonicalized Markdown table data rows in the `# Examples` section of a Business Rule document.
+pub fn extract_example_table_rows(body: &str, body_start_line: usize) -> Vec<String> {
     let sections = markdown::extract_sections(body, body_start_line);
     let Some(ex_sec) = sections
         .iter()
         .find(|s| s.level == 1 && s.title == "Examples")
     else {
-        return 0;
+        return Vec::new();
     };
 
     let table_lines: Vec<&str> = ex_sec
@@ -714,7 +818,7 @@ pub fn count_example_table_rows(body: &str, body_start_line: usize) -> usize {
         .filter(|l| l.starts_with('|') && l.ends_with('|'))
         .collect();
 
-    let mut rows = 0usize;
+    let mut rows = Vec::new();
     let mut i = 0usize;
     while i < table_lines.len() {
         if i + 1 < table_lines.len() && is_markdown_table_separator(table_lines[i + 1]) {
@@ -723,7 +827,7 @@ pub fn count_example_table_rows(body: &str, body_start_line: usize) -> usize {
                 if i + 1 < table_lines.len() && is_markdown_table_separator(table_lines[i + 1]) {
                     break;
                 }
-                rows += 1;
+                rows.push(canonicalize_example_row(table_lines[i]));
                 i += 1;
             }
         } else {
@@ -731,6 +835,11 @@ pub fn count_example_table_rows(body: &str, body_start_line: usize) -> usize {
         }
     }
     rows
+}
+
+/// Counts Markdown table data rows in the `# Examples` section of a Business Rule document.
+pub fn count_example_table_rows(body: &str, body_start_line: usize) -> usize {
+    extract_example_table_rows(body, body_start_line).len()
 }
 
 fn is_markdown_table_separator(line: &str) -> bool {
@@ -831,15 +940,24 @@ fn parse_computation_doc(
                     None
                 })
             {
-                let row_count =
-                    count_example_table_rows(&subj_kd.doc.body, subj_kd.doc.body_start_line);
-                let expected_case_ids = (1..=row_count)
-                    .map(|idx| format!("{rule_id}#{idx}"))
+                let rows =
+                    extract_example_table_rows(&subj_kd.doc.body, subj_kd.doc.body_start_line);
+                let expected_cases = rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, canonical_row)| {
+                        let row_sha256 = sha256_bytes(canonical_row.as_bytes());
+                        ExpectedRuleCase {
+                            case_id: format!("{rule_id}#{}", idx + 1),
+                            canonical_row,
+                            row_sha256,
+                        }
+                    })
                     .collect();
                 expected_rules.push(ExpectedRuleCases {
                     rule_id,
                     rel_path: subj_rel.clone(),
-                    expected_case_ids,
+                    expected_cases,
                 });
             }
         }

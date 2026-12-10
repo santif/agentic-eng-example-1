@@ -1480,7 +1480,7 @@ description: "Synthetic OKF v0.3 bundle for integration tests."
     );
     tmp.write(
         "scripts/run-rules.sh",
-        "#!/bin/sh\nprintf '{\"context\":\"alpha\",\"passed\":1,\"failed\":0,\"cases_executed\":2,\"cases_passed\":2,\"cases_failed\":0,\"status\":\"passed\",\"rules\":[{\"id\":\"BR-ALP-001\",\"cases_executed\":2,\"cases_passed\":2,\"cases_failed\":0,\"status\":\"passed\",\"cases\":[{\"id\":\"BR-ALP-001#1\",\"status\":\"passed\"},{\"id\":\"BR-ALP-001#2\",\"status\":\"passed\"}]}]}\\n'\n",
+        "#!/bin/sh\nprintf '{\"context\":\"alpha\",\"passed\":1,\"failed\":0,\"cases_executed\":2,\"cases_passed\":2,\"cases_failed\":0,\"status\":\"passed\",\"rules\":[{\"id\":\"BR-ALP-001\",\"cases_executed\":2,\"cases_passed\":2,\"cases_failed\":0,\"status\":\"passed\",\"cases\":[{\"id\":\"BR-ALP-001#1\",\"example_row\":\"| `1` | accepted |\",\"status\":\"passed\"},{\"id\":\"BR-ALP-001#2\",\"example_row\":\"| `0` | refused |\",\"status\":\"passed\"}]}]}\\n'\n",
     );
     tmp.write(
         "scripts/run-scenario.sh",
@@ -1687,7 +1687,7 @@ sh scripts/run-scenario.sh
     // 6. Missing a KB # Examples row in executor output MUST fail both run and verify!
     tmp.write(
         "scripts/run-rules.sh",
-        "#!/bin/sh\nprintf '{\"context\":\"alpha\",\"passed\":1,\"failed\":0,\"cases_executed\":1,\"cases_passed\":1,\"cases_failed\":0,\"status\":\"passed\",\"rules\":[{\"id\":\"BR-ALP-001\",\"cases_executed\":1,\"cases_passed\":1,\"cases_failed\":0,\"status\":\"passed\",\"cases\":[{\"id\":\"BR-ALP-001#1\",\"status\":\"passed\"}]}]}\\n'\n",
+        "#!/bin/sh\nprintf '{\"context\":\"alpha\",\"passed\":1,\"failed\":0,\"cases_executed\":1,\"cases_passed\":1,\"cases_failed\":0,\"status\":\"passed\",\"rules\":[{\"id\":\"BR-ALP-001\",\"cases_executed\":1,\"cases_passed\":1,\"cases_failed\":0,\"status\":\"passed\",\"cases\":[{\"id\":\"BR-ALP-001#1\",\"example_row\":\"| `1` | accepted |\",\"status\":\"passed\"}]}]}\\n'\n",
     );
     let missing_row_errs = attest::run_computations(
         &ws,
@@ -1703,5 +1703,221 @@ sh scripts/run-scenario.sh
             .iter()
             .any(|e| e.contains("missing KB # Examples case(s)") && e.contains("BR-ALP-001#2")),
         "expected missing example row failure, got: {missing_row_errs:?}"
+    );
+}
+
+#[test]
+fn attest_rejects_edited_kb_example_row_and_reports_failing_case_and_reason() {
+    let tmp = TempWorkspace::new("attest-row-binding");
+    seed_valid_workspace(&tmp);
+
+    tmp.write(
+        "kb/rules/br-alp-001-positive-count.md",
+        r#"---
+type: Business Rule
+title: "BR-ALP-001 Positive count"
+description: "Total calculation matches worked figures."
+tags: [alpha, behavioral, value, intake]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+x-spec-id: BR-ALP-001
+x-spec-rule-kind: behavioral
+x-spec-rule-scope: value
+---
+
+# Statement
+
+Every sample total equals subtotal plus surcharge.
+
+# Examples
+
+| Inputs | Subtotal | Final total |
+| :---- | :---- | :---- |
+| `540 g` + `2` units; surcharge `4.90` | `18.89` | `23.79` |
+| `1 g` + `0` units; surcharge `0.00` | `0.00` | `0.00` |
+
+# Applies in
+
+- [UC-001](../use-cases/uc-001-submit-ticket.md)
+- [BET-R001](../reactions/beta.md)
+"#,
+    );
+    tmp.write(
+        "kb/index.md",
+        r#"---
+okf_version: "0.3"
+title: "Sample Domain Bundle"
+description: "Synthetic OKF v0.3 bundle for integration tests."
+---
+
+# Sample Domain Bundle
+
+- [Contexts](contexts/index.md)
+- [Concepts](concepts/index.md)
+- [Rules](rules/index.md)
+- [Use Cases](use-cases/index.md)
+- [Reactions](reactions/index.md)
+- [Requirements](requirements/index.md)
+- [Computations](computations/index.md)
+- [Log](log.md)
+"#,
+    );
+    tmp.write(
+        "kb/computations/index.md",
+        "# Attested Computations\n\n- [AC-RULE-ALPHA](ac-rule-alpha.md) - Deterministic verification of Alpha rules.\n",
+    );
+    tmp.write(
+        "kb/computations/ac-rule-alpha.md",
+        r#"---
+type: Attested Computation
+title: "AC-RULE-ALPHA Rule verification"
+description: "Deterministic verification of Alpha rules."
+tags: [alpha, computation, attestation]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+x-spec-id: AC-RULE-ALPHA
+x-spec-computation-kind: rule
+---
+
+# Specification
+
+Attests [BR-ALP-001](../rules/br-alp-001-positive-count.md).
+
+# Parameters
+
+- Scope: `alpha`
+
+# Runtime
+
+- Runtime artifact: `scripts/run-rules.sh`
+
+```sh
+sh scripts/run-rules.sh
+```
+
+# Verification
+
+- Exit code: `0`
+- Expect json field: `status=passed`
+- Expect json field: `failed=0`
+"#,
+    );
+    // Executor hardcodes the original 23.79 row it implemented (never reads kb/ at runtime).
+    tmp.write(
+        "scripts/run-rules.sh",
+        r#"#!/bin/sh
+cat <<'EOF'
+{"context":"alpha","passed":1,"failed":0,"cases_executed":2,"cases_passed":2,"cases_failed":0,"status":"passed","rules":[{"id":"BR-ALP-001","cases_executed":2,"cases_passed":2,"cases_failed":0,"status":"passed","cases":[{"id":"BR-ALP-001#1","example_row":"| `540 g` + `2` units; surcharge `4.90` | `18.89` | `23.79` |","status":"passed"},{"id":"BR-ALP-001#2","example_row":"| `1 g` + `0` units; surcharge `0.00` | `0.00` | `0.00` |","status":"passed"}]}]}
+EOF
+"#,
+    );
+    tmp.write(".gitignore", "/target\n");
+
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(tmp.path())
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "baseline with 23.79"]);
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let receipts_dir = tmp.path().join("target/receipts");
+
+    // 1. Baseline passes cleanly
+    let base_run =
+        attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir).expect("base run");
+    assert!(base_run.is_empty(), "baseline run failed: {base_run:?}");
+    let base_verify = attest::verify_receipts(
+        &ws,
+        &AttestFilter::default(),
+        &receipts_dir,
+        VerifyOptions {
+            strict_commit: true,
+            stamp: false,
+            allow_dirty: false,
+        },
+    )
+    .expect("base verify");
+    assert!(
+        base_verify.is_empty(),
+        "baseline verify failed: {base_verify:?}"
+    );
+
+    // 2. Edit 23.79 -> 99.99 in KB # Examples and commit it cleanly; BOTH attest run and attest verify MUST fail!
+    let rule_path = tmp.path().join("kb/rules/br-alp-001-positive-count.md");
+    let edited = fs::read_to_string(&rule_path)
+        .expect("read rule")
+        .replace("23.79", "99.99");
+    fs::write(&rule_path, edited).expect("write mutated rule");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "edit 23.79 to 99.99"]);
+
+    let mutated_run = attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir)
+        .expect("mutated run");
+    assert!(
+        mutated_run.iter().any(|e| {
+            e.contains("BR-ALP-001#1")
+                && e.contains("example row mismatch")
+                && e.contains("99.99")
+                && e.contains("23.79")
+        }),
+        "expected attest run to catch 23.79 -> 99.99 row drift, got: {mutated_run:?}"
+    );
+
+    let mutated_verify = attest::verify_receipts(
+        &ws,
+        &AttestFilter::default(),
+        &receipts_dir,
+        VerifyOptions {
+            strict_commit: true,
+            stamp: false,
+            allow_dirty: false,
+        },
+    )
+    .expect("mutated verify");
+    assert!(
+        mutated_verify.iter().any(|e| {
+            e.contains("BR-ALP-001#1")
+                && e.contains("example row mismatch")
+                && e.contains("99.99")
+                && e.contains("23.79")
+        }),
+        "expected attest verify to catch 23.79 -> 99.99 row drift, got: {mutated_verify:?}"
+    );
+
+    // 3. When a rule fails with non-zero exit and EMPTY stderr, attest run MUST report case ID and reason (never blank)!
+    tmp.write(
+        "scripts/run-rules.sh",
+        r#"#!/bin/sh
+cat <<'EOF'
+{"context":"alpha","passed":0,"failed":1,"cases_executed":2,"cases_passed":1,"cases_failed":1,"status":"failed","rules":[{"id":"BR-ALP-001","cases_executed":2,"cases_passed":1,"cases_failed":1,"status":"failed","cases":[{"id":"BR-ALP-001#1","example_row":"| `540 g` + `2` units; surcharge `4.90` | `18.89` | `99.99` |","status":"failed","error":"computed total 2379 did not match expected 9999"},{"id":"BR-ALP-001#2","example_row":"| `1 g` + `0` units; surcharge `0.00` | `0.00` | `0.00` |","status":"passed"}]}]}
+EOF
+exit 1
+"#,
+    );
+    let failing_run = attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir)
+        .expect("failing run");
+    assert!(
+        failing_run.iter().any(|e| {
+            e.contains("BR-ALP-001#1")
+                && e.contains("computed total 2379 did not match expected 9999")
+        }),
+        "expected failing case ID and reason in attest run output, got: {failing_run:?}"
+    );
+    assert!(
+        !failing_run.iter().any(|e| e.trim_end().ends_with(':')),
+        "attest run must never emit an empty trailing message after ':', got: {failing_run:?}"
     );
 }

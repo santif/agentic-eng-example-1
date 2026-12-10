@@ -24,9 +24,22 @@ Attests Notifications business rules against `notifications-domain`:
 
 # Runtime
 
-- Runtime artifact: `target/debug/rule-executor`
+- Runtime artifact: `Cargo.toml`
+- Runtime artifact: `Cargo.lock`
+- Runtime artifact: `services/bins/rule-executor/Cargo.toml`
 - Runtime artifact: `services/bins/rule-executor/src`
+- Runtime artifact: `services/crates/ordering-domain/Cargo.toml`
+- Runtime artifact: `services/crates/ordering-domain/src`
+- Runtime artifact: `services/crates/billing-domain/Cargo.toml`
+- Runtime artifact: `services/crates/billing-domain/src`
+- Runtime artifact: `services/crates/shipping-domain/Cargo.toml`
+- Runtime artifact: `services/crates/shipping-domain/src`
+- Runtime artifact: `services/crates/notifications-domain/Cargo.toml`
 - Runtime artifact: `services/crates/notifications-domain/src`
+- Runtime artifact: `kit/rust/clock/Cargo.toml`
+- Runtime artifact: `kit/rust/clock/src`
+- Runtime artifact: `kit/rust/workflow/Cargo.toml`
+- Runtime artifact: `kit/rust/workflow/src`
 
 ```sh
 cargo run --quiet --package rule-executor -- --context notifications

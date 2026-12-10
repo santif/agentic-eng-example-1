@@ -188,7 +188,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 ("product_code", CanonicalValue::str_val("PEAR-CONF")),
                 ("grams", CanonicalValue::Int(600)),
             ])));
-            r.row(1, || {
+            r.row(1, "| `REQ-100`: `500 g` pears | `REQ-100`: `500 g` pears | original order returned; state preserved |", || {
                 ensure!(
                     command::check_journal(
                         Some((fp_500.clone(), "O-1001")),
@@ -199,7 +199,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `REQ-100`: `500 g` pears | `REQ-100`: `600 g` pears | refused (request identifier conflict) |", || {
                 ensure!(
                     command::check_journal(
                         Some((fp_500.clone(), "O-1001")),
@@ -210,7 +210,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| `UC-002` `REQ-200` (attempt `awaiting reply` → `authorized`) | `REQ-200` identical request details | current attempt status returned (`processing`, then `authorized`); single provider instruction |", || {
                 let opened = payment::open_payment(
                     "O-1001".to_owned(),
                     "CUST-1".to_owned(),
@@ -243,7 +243,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(4, || {
+            r.row(4, "| `UC-002` `REQ-201` (retryable refusal in extension 2a) | `REQ-201` after `BIL-R001` opens payment | processed normally as a fresh attempt |", || {
                 ensure!(
                     payment::initiate_attempt(
                         None,
@@ -277,7 +277,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(5, || {
+            r.row(5, "| Dispatch `O-1001`, `C-1`, `TRACK-22`, handover `08:30` | Dispatch `O-1001`, `C-1`, `TRACK-22`, handover `08:30` | original acceptance returned; state preserved |", || {
                 let disp = dispatched_sample_shipment();
                 let (same, evt) = shipment::dispatch(
                     Some(&disp),
@@ -294,7 +294,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(6, || {
+            r.row(6, "| Dispatch `O-1001`, `C-1`, `TRACK-22`, handover `08:30` | Dispatch `O-1001`, `C-1`, `TRACK-23`, handover `08:30` | refused (dispatch conflict: tracking number) |", || {
                 let disp = dispatched_sample_shipment();
                 ensure!(
                     matches!(
@@ -315,7 +315,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(7, || {
+            r.row(7, "| Dispatch `O-1001`, `C-1`, `TRACK-22`, handover `08:30` | Dispatch `O-1001`, `C-1`, `TRACK-22`, handover `08:45` | refused (dispatch conflict: handover timestamp) |", || {
                 let disp = dispatched_sample_shipment();
                 ensure!(
                     matches!(
@@ -339,15 +339,19 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-GEN-002: 2 rows
         rule("BR-GEN-002", |r| {
-            r.row(1, || {
-                let ord = place_worked_order();
-                ensure!(
-                    order::cancel(Some(&ord), "CUST-1", ts("2026-03-02T10:20:00Z")).is_ok(),
-                    "owner CUST-1 allowed"
-                );
-                Ok(())
-            });
-            r.row(2, || {
+            r.row(
+                1,
+                "| Customer `CUST-1` | Customer `CUST-1` | allowed |",
+                || {
+                    let ord = place_worked_order();
+                    ensure!(
+                        order::cancel(Some(&ord), "CUST-1", ts("2026-03-02T10:20:00Z")).is_ok(),
+                        "owner CUST-1 allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(2, "| Customer `CUST-1` | Customer `CUST-2` | refused (uniform order-ownership refusal) |", || {
                 let ord = place_worked_order();
                 ensure!(
                     order::cancel(Some(&ord), "CUST-2", ts("2026-03-02T10:20:00Z"))
@@ -359,21 +363,21 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-001: 4 rows
         rule("BR-ORD-001", |r| {
-            r.row(1, || {
+            r.row(1, "| `0.01` (1 cent) | allowed |", || {
                 ensure!(
                     catalogue::add_product(None, "P-1", "Penny", "unit", 1).is_ok(),
                     "1c allowed"
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `2.01` (201 cents) | allowed |", || {
                 ensure!(
                     catalogue::add_product(None, "PEAR", "Pears", "weighed", 201).is_ok(),
                     "201c allowed"
                 );
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| `0.00` (0 cents) | refused |", || {
                 ensure!(
                     catalogue::add_product(None, "P-0", "Zero", "unit", 0)
                         == Err(CatalogueRefusal::ProductPriceBelowOneCent),
@@ -381,7 +385,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(4, || {
+            r.row(4, "| `-1.00` (-100 cents) | refused |", || {
                 ensure!(
                     catalogue::add_product(None, "P-N", "Neg", "unit", -100)
                         == Err(CatalogueRefusal::ProductPriceBelowOneCent),
@@ -392,7 +396,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-002: 3 rows
         rule("BR-ORD-002", |r| {
-            r.row(1, || {
+            r.row(1, "| `1` line | allowed |", || {
                 ensure!(
                     order::place(
                         "O-1".to_owned(),
@@ -409,7 +413,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `3` lines | allowed |", || {
                 ensure!(
                     order::place(
                         "O-1".to_owned(),
@@ -430,7 +434,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| `0` lines (empty list) | refused |", || {
                 ensure!(
                     order::place(
                         "O-1".to_owned(),
@@ -451,52 +455,60 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-003: 2 rows
         rule("BR-ORD-003", |r| {
-            r.row(1, || {
-                ensure!(
-                    order::place(
-                        "O-1".to_owned(),
-                        "CUST-1".to_owned(),
-                        "ada@example.com".to_owned(),
-                        d("2026-03-04"),
-                        addr(),
-                        &[
-                            line("PEAR-CONF", RequestedQuantity::Grams(500)),
-                            line("APPL-GALA", RequestedQuantity::Grams(500)),
-                            line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
-                        ],
-                        &cat(),
-                        ts("2026-03-02T10:15:00Z"),
-                    )
-                    .is_ok(),
-                    "distinct codes allowed"
-                );
-                Ok(())
-            });
-            r.row(2, || {
-                ensure!(
-                    order::place(
-                        "O-1".to_owned(),
-                        "CUST-1".to_owned(),
-                        "ada@example.com".to_owned(),
-                        d("2026-03-04"),
-                        addr(),
-                        &[
-                            line("PEAR-CONF", RequestedQuantity::Grams(500)),
-                            line("PEAR-CONF", RequestedQuantity::Grams(500)),
-                        ],
-                        &cat(),
-                        ts("2026-03-02T10:15:00Z"),
-                    ) == Err(PlacementRefusal::OrderRequestInvalid(vec![
-                        PlacementViolation::ProductRepeated("PEAR-CONF".to_owned())
-                    ])),
-                    "duplicate code refused"
-                );
-                Ok(())
-            });
+            r.row(
+                1,
+                "| `PEAR-CONF`, `APPL-GALA`, `OIL-OLIV-1L` | allowed |",
+                || {
+                    ensure!(
+                        order::place(
+                            "O-1".to_owned(),
+                            "CUST-1".to_owned(),
+                            "ada@example.com".to_owned(),
+                            d("2026-03-04"),
+                            addr(),
+                            &[
+                                line("PEAR-CONF", RequestedQuantity::Grams(500)),
+                                line("APPL-GALA", RequestedQuantity::Grams(500)),
+                                line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
+                            ],
+                            &cat(),
+                            ts("2026-03-02T10:15:00Z"),
+                        )
+                        .is_ok(),
+                        "distinct codes allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `PEAR-CONF`, `PEAR-CONF` | refused (duplicate product code) |",
+                || {
+                    ensure!(
+                        order::place(
+                            "O-1".to_owned(),
+                            "CUST-1".to_owned(),
+                            "ada@example.com".to_owned(),
+                            d("2026-03-04"),
+                            addr(),
+                            &[
+                                line("PEAR-CONF", RequestedQuantity::Grams(500)),
+                                line("PEAR-CONF", RequestedQuantity::Grams(500)),
+                            ],
+                            &cat(),
+                            ts("2026-03-02T10:15:00Z"),
+                        ) == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                            PlacementViolation::ProductRepeated("PEAR-CONF".to_owned())
+                        ])),
+                        "duplicate code refused"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-004: 3 rows
         rule("BR-ORD-004", |r| {
-            r.row(1, || {
+            r.row(1, "| `PEAR-CONF` in status `on offer` | allowed |", || {
                 ensure!(
                     order::place(
                         "O-1".to_owned(),
@@ -516,7 +528,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `PEAR-CONF` in status `withdrawn` | refused |", || {
                 let mut c = cat();
                 c.get_mut("PEAR-CONF").unwrap().offer_status = OfferStatus::Withdrawn;
                 ensure!(
@@ -539,31 +551,35 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
-                ensure!(
-                    order::place(
-                        "O-1".to_owned(),
-                        "CUST-1".to_owned(),
-                        "ada@example.com".to_owned(),
-                        d("2026-03-04"),
-                        addr(),
-                        &[
-                            line("FIG-FRESH", RequestedQuantity::Pieces(1)),
-                            line("ITEM-1500", RequestedQuantity::Pieces(1)),
-                        ],
-                        &cat(),
-                        ts("2026-03-02T10:15:00Z"),
-                    ) == Err(PlacementRefusal::OrderRequestInvalid(vec![
-                        PlacementViolation::ProductNotOnOffer("FIG-FRESH".to_owned())
-                    ])),
-                    "unknown FIG-FRESH refused"
-                );
-                Ok(())
-            });
+            r.row(
+                3,
+                "| `FIG-FRESH` (code distinct from every registered catalogue product) | refused |",
+                || {
+                    ensure!(
+                        order::place(
+                            "O-1".to_owned(),
+                            "CUST-1".to_owned(),
+                            "ada@example.com".to_owned(),
+                            d("2026-03-04"),
+                            addr(),
+                            &[
+                                line("FIG-FRESH", RequestedQuantity::Pieces(1)),
+                                line("ITEM-1500", RequestedQuantity::Pieces(1)),
+                            ],
+                            &cat(),
+                            ts("2026-03-02T10:15:00Z"),
+                        ) == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                            PlacementViolation::ProductNotOnOffer("FIG-FRESH".to_owned())
+                        ])),
+                        "unknown FIG-FRESH refused"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-005: 4 rows
         rule("BR-ORD-005", |r| {
-            r.row(1, || {
+            r.row(1, "| `50 g`, `500 g`, `10,000 g` | allowed |", || {
                 for g in [50, 500, 10_000] {
                     ensure!(
                         types::is_valid_requested_weight(g),
@@ -572,88 +588,124 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 }
                 Ok(())
             });
-            r.row(2, || {
-                for g in [0, 25] {
+            r.row(
+                2,
+                "| `0 g`, `25 g` | refused (below `50 g` minimum) |",
+                || {
+                    for g in [0, 25] {
+                        ensure!(
+                            !types::is_valid_requested_weight(g),
+                            format!("{g}g below 50g refused")
+                        );
+                    }
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| `520 g` | refused (increment requires a multiple of `50 g`) |",
+                || {
                     ensure!(
-                        !types::is_valid_requested_weight(g),
-                        format!("{g}g below 50g refused")
+                        !types::is_valid_requested_weight(520),
+                        "520g non-multiple of 50g refused"
                     );
-                }
-                Ok(())
-            });
-            r.row(3, || {
-                ensure!(
-                    !types::is_valid_requested_weight(520),
-                    "520g non-multiple of 50g refused"
-                );
-                Ok(())
-            });
-            r.row(4, || {
-                ensure!(
-                    !types::is_valid_requested_weight(10_050),
-                    "10050g above 10000g refused"
-                );
-                Ok(())
-            });
+                    Ok(())
+                },
+            );
+            r.row(
+                4,
+                "| `10,050 g` | refused (above `10,000 g` maximum) |",
+                || {
+                    ensure!(
+                        !types::is_valid_requested_weight(10_050),
+                        "10050g above 10000g refused"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-006: 3 rows
         rule("BR-ORD-006", |r| {
-            r.row(1, || {
-                for p in [1, 2, 50] {
-                    ensure!(
-                        types::is_valid_requested_pieces(p),
-                        format!("{p} pieces allowed")
-                    );
-                }
-                Ok(())
-            });
-            r.row(2, || {
-                ensure!(!types::is_valid_requested_pieces(0), "0 pieces refused");
-                Ok(())
-            });
-            r.row(3, || {
-                ensure!(!types::is_valid_requested_pieces(51), "51 pieces refused");
-                Ok(())
-            });
+            r.row(
+                1,
+                "| `1 piece`, `2 pieces`, `50 pieces` | allowed |",
+                || {
+                    for p in [1, 2, 50] {
+                        ensure!(
+                            types::is_valid_requested_pieces(p),
+                            format!("{p} pieces allowed")
+                        );
+                    }
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `0 pieces` | refused (below `1`-piece minimum) |",
+                || {
+                    ensure!(!types::is_valid_requested_pieces(0), "0 pieces refused");
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| `51 pieces` | refused (above `50`-piece maximum) |",
+                || {
+                    ensure!(!types::is_valid_requested_pieces(51), "51 pieces refused");
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-007: 2 rows
         rule("BR-ORD-007", |r| {
-            r.row(1, || {
-                ensure!(
-                    pricing::order_cut_off(d("2026-03-04")) == ts("2026-03-03T20:00:00Z"),
-                    "Wed 4 Mar -> Tue 3 Mar 20:00"
-                );
-                Ok(())
-            });
-            r.row(2, || {
-                ensure!(
-                    pricing::order_cut_off(d("2026-03-09")) == ts("2026-03-08T20:00:00Z"),
-                    "Mon 9 Mar -> Sun 8 Mar 20:00"
-                );
-                Ok(())
-            });
+            r.row(
+                1,
+                "| Wednesday 4 March 2026 | Tuesday 3 March 2026, `20:00` |",
+                || {
+                    ensure!(
+                        pricing::order_cut_off(d("2026-03-04")) == ts("2026-03-03T20:00:00Z"),
+                        "Wed 4 Mar -> Tue 3 Mar 20:00"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| Monday 9 March 2026 | Sunday 8 March 2026, `20:00` |",
+                || {
+                    ensure!(
+                        pricing::order_cut_off(d("2026-03-09")) == ts("2026-03-08T20:00:00Z"),
+                        "Mon 9 Mar -> Sun 8 Mar 20:00"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-008: 4 rows
         rule("BR-ORD-008", |r| {
             let one_line = || vec![line("ITEM-1500", RequestedQuantity::Pieces(1))];
-            r.row(1, || {
-                ensure!(
-                    order::place(
-                        "O-1".to_owned(),
-                        "CUST-1".to_owned(),
-                        "ada@example.com".to_owned(),
-                        d("2026-03-04"),
-                        addr(),
-                        &one_line(),
-                        &cat(),
-                        ts("2026-03-03T19:59:00Z"),
-                    )
-                    .is_ok(),
-                    "Tue 19:59 for Wed 4 Mar allowed"
-                );
-                Ok(())
-            });
-            r.row(2, || {
+            r.row(
+                1,
+                "| Tuesday 3 March 2026, `19:59` | Wednesday 4 March 2026 | allowed |",
+                || {
+                    ensure!(
+                        order::place(
+                            "O-1".to_owned(),
+                            "CUST-1".to_owned(),
+                            "ada@example.com".to_owned(),
+                            d("2026-03-04"),
+                            addr(),
+                            &one_line(),
+                            &cat(),
+                            ts("2026-03-03T19:59:00Z"),
+                        )
+                        .is_ok(),
+                        "Tue 19:59 for Wed 4 Mar allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(2, "| Tuesday 3 March 2026, `20:00` | Wednesday 4 March 2026 | refused (cut-off reached) |", || {
                 ensure!(
                     matches!(
                         order::place(
@@ -673,7 +725,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| Tuesday 3 March 2026, `10:00` | Tuesday 3 March 2026 | refused (cut-off passed) |", || {
                 ensure!(
                     matches!(
                         order::place(
@@ -693,195 +745,242 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(4, || {
-                ensure!(
-                    order::place(
-                        "O-1".to_owned(),
-                        "CUST-1".to_owned(),
-                        "ada@example.com".to_owned(),
-                        d("2026-03-05"),
-                        addr(),
-                        &one_line(),
-                        &cat(),
-                        ts("2026-03-03T20:30:00Z"),
-                    )
-                    .is_ok(),
-                    "Tue 20:30 for Thu 5 Mar allowed"
-                );
-                Ok(())
-            });
+            r.row(
+                4,
+                "| Tuesday 3 March 2026, `20:30` | Thursday 5 March 2026 | allowed |",
+                || {
+                    ensure!(
+                        order::place(
+                            "O-1".to_owned(),
+                            "CUST-1".to_owned(),
+                            "ada@example.com".to_owned(),
+                            d("2026-03-05"),
+                            addr(),
+                            &one_line(),
+                            &cat(),
+                            ts("2026-03-03T20:30:00Z"),
+                        )
+                        .is_ok(),
+                        "Tue 20:30 for Thu 5 Mar allowed"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-009: 2 rows
         rule("BR-ORD-009", |r| {
-            r.row(1, || {
-                let mut c = cat();
-                let (ord, _) = order::place(
-                    "O-1".to_owned(),
-                    "CUST-1".to_owned(),
-                    "ada@example.com".to_owned(),
-                    d("2026-03-04"),
-                    addr(),
-                    &[
-                        line("PEAR-CONF", RequestedQuantity::Grams(500)),
-                        line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
-                    ],
-                    &c,
-                    ts("2026-03-02T10:15:00Z"),
-                )
-                .map_err(|e| format!("{e:?}"))?;
-                let updated = catalogue::set_price(Some(&c["PEAR-CONF"]), 249)
+            r.row(
+                1,
+                "| `2.01` per kg | `2.49` per kg | `2.01` per kg |",
+                || {
+                    let mut c = cat();
+                    let (ord, _) = order::place(
+                        "O-1".to_owned(),
+                        "CUST-1".to_owned(),
+                        "ada@example.com".to_owned(),
+                        d("2026-03-04"),
+                        addr(),
+                        &[
+                            line("PEAR-CONF", RequestedQuantity::Grams(500)),
+                            line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
+                        ],
+                        &c,
+                        ts("2026-03-02T10:15:00Z"),
+                    )
                     .map_err(|e| format!("{e:?}"))?;
-                c.insert("PEAR-CONF".to_owned(), updated);
-                let (conf, _) =
-                    order::confirm(&ord, ord.maximum_total_cents, ts("2026-03-02T10:17:00Z"));
-                let (fin, _) = order::finalize_total(
-                    &conf,
-                    &picked_map(&[
-                        ("PEAR-CONF", PickedQuantity::Grams(500)),
-                        ("OIL-OLIV-1L", PickedQuantity::Pieces(2)),
-                    ]),
-                    ts("2026-03-04T07:40:00Z"),
-                );
-                ensure!(
-                    fin.lines[0].agreed_price_cents == 201
-                        && fin.lines[0].final_amount_cents == Some(101),
-                    "price increase to 249c leaves agreed price 201c"
-                );
-                Ok(())
-            });
-            r.row(2, || {
-                let mut c = cat();
-                let (ord, _) = order::place(
-                    "O-1".to_owned(),
-                    "CUST-1".to_owned(),
-                    "ada@example.com".to_owned(),
-                    d("2026-03-04"),
-                    addr(),
-                    &[
-                        line("PEAR-CONF", RequestedQuantity::Grams(500)),
-                        line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
-                    ],
-                    &c,
-                    ts("2026-03-02T10:15:00Z"),
-                )
-                .map_err(|e| format!("{e:?}"))?;
-                let updated = catalogue::set_price(Some(&c["PEAR-CONF"]), 150)
+                    let updated = catalogue::set_price(Some(&c["PEAR-CONF"]), 249)
+                        .map_err(|e| format!("{e:?}"))?;
+                    c.insert("PEAR-CONF".to_owned(), updated);
+                    let (conf, _) =
+                        order::confirm(&ord, ord.maximum_total_cents, ts("2026-03-02T10:17:00Z"));
+                    let (fin, _) = order::finalize_total(
+                        &conf,
+                        &picked_map(&[
+                            ("PEAR-CONF", PickedQuantity::Grams(500)),
+                            ("OIL-OLIV-1L", PickedQuantity::Pieces(2)),
+                        ]),
+                        ts("2026-03-04T07:40:00Z"),
+                    );
+                    ensure!(
+                        fin.lines[0].agreed_price_cents == 201
+                            && fin.lines[0].final_amount_cents == Some(101),
+                        "price increase to 249c leaves agreed price 201c"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `2.01` per kg | `1.50` per kg | `2.01` per kg |",
+                || {
+                    let mut c = cat();
+                    let (ord, _) = order::place(
+                        "O-1".to_owned(),
+                        "CUST-1".to_owned(),
+                        "ada@example.com".to_owned(),
+                        d("2026-03-04"),
+                        addr(),
+                        &[
+                            line("PEAR-CONF", RequestedQuantity::Grams(500)),
+                            line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
+                        ],
+                        &c,
+                        ts("2026-03-02T10:15:00Z"),
+                    )
                     .map_err(|e| format!("{e:?}"))?;
-                c.insert("PEAR-CONF".to_owned(), updated);
-                let (conf, _) =
-                    order::confirm(&ord, ord.maximum_total_cents, ts("2026-03-02T10:17:00Z"));
-                let (fin, _) = order::finalize_total(
-                    &conf,
-                    &picked_map(&[
-                        ("PEAR-CONF", PickedQuantity::Grams(500)),
-                        ("OIL-OLIV-1L", PickedQuantity::Pieces(2)),
-                    ]),
-                    ts("2026-03-04T07:40:00Z"),
-                );
-                ensure!(
-                    fin.lines[0].agreed_price_cents == 201
-                        && fin.lines[0].final_amount_cents == Some(101),
-                    "price drop to 150c leaves agreed price 201c"
-                );
-                Ok(())
-            });
+                    let updated = catalogue::set_price(Some(&c["PEAR-CONF"]), 150)
+                        .map_err(|e| format!("{e:?}"))?;
+                    c.insert("PEAR-CONF".to_owned(), updated);
+                    let (conf, _) =
+                        order::confirm(&ord, ord.maximum_total_cents, ts("2026-03-02T10:17:00Z"));
+                    let (fin, _) = order::finalize_total(
+                        &conf,
+                        &picked_map(&[
+                            ("PEAR-CONF", PickedQuantity::Grams(500)),
+                            ("OIL-OLIV-1L", PickedQuantity::Pieces(2)),
+                        ]),
+                        ts("2026-03-04T07:40:00Z"),
+                    );
+                    ensure!(
+                        fin.lines[0].agreed_price_cents == 201
+                            && fin.lines[0].final_amount_cents == Some(101),
+                        "price drop to 150c leaves agreed price 201c"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-010: 4 rows
         rule("BR-ORD-010", |r| {
-            r.row(1, || {
-                ensure!(
-                    pricing::exact_picked_millicents(201, PickedQuantity::Grams(500)) == 100_500,
-                    "201 * 500g = 100.5c (100500 millicents)"
-                );
-                Ok(())
-            });
-            r.row(2, || {
-                ensure!(
-                    pricing::exact_picked_millicents(201, PickedQuantity::Grams(540)) == 108_540,
-                    "201 * 540g = 108.54c (108540 millicents)"
-                );
-                Ok(())
-            });
-            r.row(3, || {
-                ensure!(
-                    pricing::exact_picked_millicents(201, PickedQuantity::Grams(0)) == 0,
-                    "201 * 0g = 0c"
-                );
-                Ok(())
-            });
-            r.row(4, || {
-                ensure!(
-                    pricing::exact_picked_millicents(890, PickedQuantity::Pieces(2)) == 1_780_000,
-                    "890 * 2pcs = 1780c (1780000 millicents)"
-                );
-                Ok(())
-            });
+            r.row(
+                1,
+                "| `2.01` per kg (201 cents) | `500 g` | `100.5` cents |",
+                || {
+                    ensure!(
+                        pricing::exact_picked_millicents(201, PickedQuantity::Grams(500))
+                            == 100_500,
+                        "201 * 500g = 100.5c (100500 millicents)"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `2.01` per kg (201 cents) | `540 g` | `108.54` cents |",
+                || {
+                    ensure!(
+                        pricing::exact_picked_millicents(201, PickedQuantity::Grams(540))
+                            == 108_540,
+                        "201 * 540g = 108.54c (108540 millicents)"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| `2.01` per kg (201 cents) | `0 g` | `0` cents |",
+                || {
+                    ensure!(
+                        pricing::exact_picked_millicents(201, PickedQuantity::Grams(0)) == 0,
+                        "201 * 0g = 0c"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                4,
+                "| `8.90` per piece (890 cents) | `2 pieces` | `1,780` cents |",
+                || {
+                    ensure!(
+                        pricing::exact_picked_millicents(890, PickedQuantity::Pieces(2))
+                            == 1_780_000,
+                        "890 * 2pcs = 1780c (1780000 millicents)"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-011: 5 rows
         rule("BR-ORD-011", |r| {
-            r.row(1, || {
+            r.row(1, "| `100.5, 100.5, 1,780` | `1,981` | `19.81` |", || {
                 ensure!(
                     pricing::allocate_line_amounts(&[100_500, 100_500, 1_780_000]).0 == 1981,
                     "1981 exact -> 1981c"
                 );
                 Ok(())
             });
-            r.row(2, || {
-                ensure!(
-                    pricing::allocate_line_amounts(&[110_550, 110_550, 1_780_000]).0 == 2001,
-                    "2001.1 -> 2001c"
-                );
-                Ok(())
-            });
-            r.row(3, || {
+            r.row(
+                2,
+                "| `110.55, 110.55, 1,780` | `2,001.1` | `20.01` |",
+                || {
+                    ensure!(
+                        pricing::allocate_line_amounts(&[110_550, 110_550, 1_780_000]).0 == 2001,
+                        "2001.1 -> 2001c"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(3, "| `108.54, 0, 1,780` | `1,888.54` | `18.89` |", || {
                 ensure!(
                     pricing::allocate_line_amounts(&[108_540, 0, 1_780_000]).0 == 1889,
                     "1888.54 -> 1889c"
                 );
                 Ok(())
             });
-            r.row(4, || {
+            r.row(4, "| `100.5` | `100.5` | `1.01` |", || {
                 ensure!(
                     pricing::round_half_up_cents(100_500) == 101,
                     "100.5 -> 101c half-up"
                 );
                 Ok(())
             });
-            r.row(5, || {
+            r.row(5, "| `0.001` | `0.001` | `0.00` |", || {
                 ensure!(pricing::round_half_up_cents(1) == 0, "0.001 -> 0c");
                 Ok(())
             });
         }),
         // BR-ORD-012: 3 rows
         rule("BR-ORD-012", |r| {
-            r.row(1, || {
-                ensure!(
-                    pricing::allocate_line_amounts(&[100_500, 100_500, 1_780_000])
-                        == (1981, vec![101, 100, 1780]),
-                    "tie break -> (1981, [101, 100, 1780])"
-                );
-                Ok(())
-            });
-            r.row(2, || {
-                ensure!(
-                    pricing::allocate_line_amounts(&[108_540, 0, 1_780_000])
-                        == (1889, vec![109, 0, 1780]),
-                    "picked allocation -> (1889, [109, 0, 1780])"
-                );
-                Ok(())
-            });
-            r.row(3, || {
-                ensure!(
-                    pricing::allocate_line_amounts(&[33_400, 33_400, 33_400])
-                        == (100, vec![34, 33, 33]),
-                    "3x33.4 -> (100, [34, 33, 33])"
-                );
-                Ok(())
-            });
+            r.row(
+                1,
+                "| `100.5, 100.5, 1,780` | `19.81` | `1.01, 1.00, 17.80` |",
+                || {
+                    ensure!(
+                        pricing::allocate_line_amounts(&[100_500, 100_500, 1_780_000])
+                            == (1981, vec![101, 100, 1780]),
+                        "tie break -> (1981, [101, 100, 1780])"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `108.54, 0, 1,780` | `18.89` | `1.09, 0.00, 17.80` |",
+                || {
+                    ensure!(
+                        pricing::allocate_line_amounts(&[108_540, 0, 1_780_000])
+                            == (1889, vec![109, 0, 1780]),
+                        "picked allocation -> (1889, [109, 0, 1780])"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| `33.4, 33.4, 33.4` | `1.00` | `0.34, 0.33, 0.33` |",
+                || {
+                    ensure!(
+                        pricing::allocate_line_amounts(&[33_400, 33_400, 33_400])
+                            == (100, vec![34, 33, 33]),
+                        "3x33.4 -> (100, [34, 33, 33])"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-013: 2 rows
         rule("BR-ORD-013", |r| {
-            r.row(1, || {
+            r.row(1, "| `15.00` | allowed |", || {
                 ensure!(
                     order::place(
                         "O-1".to_owned(),
@@ -898,7 +997,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `14.99` | refused |", || {
                 ensure!(
                     order::place(
                         "O-1".to_owned(),
@@ -920,22 +1019,22 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-014: 3 rows
         rule("BR-ORD-014", |r| {
-            r.row(1, || {
+            r.row(1, "| `19.81` | `4.90` |", || {
                 ensure!(pricing::delivery_fee_cents(1981) == 490, "1981 -> 490");
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `39.99` | `4.90` |", || {
                 ensure!(pricing::delivery_fee_cents(3999) == 490, "3999 -> 490");
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| `40.00` | `0.00` |", || {
                 ensure!(pricing::delivery_fee_cents(4000) == 0, "4000 -> 0");
                 Ok(())
             });
         }),
         // BR-ORD-015: 3 rows
         rule("BR-ORD-015", |r| {
-            r.row(1, || {
+            r.row(1, "| Two `500 g` lines at `2.01`/kg (upper weight limit `550 g` each = `110.55` cents each) + `2` pieces at `8.90` (`1,780` cents); delivery fee `4.90` | `20.01` (`2,001.1` cents rounded) | `24.91` |", || {
                 let ord = place_worked_order();
                 ensure!(
                     ord.maximum_merchandise_total_cents == 2001 && ord.maximum_total_cents == 2491,
@@ -943,7 +1042,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| One `10,000 g` line at `2.00`/kg (upper weight limit `11,000 g` = `2,200` cents); delivery fee `4.90` (estimated `20.00 < 40.00`) | `22.00` | `26.90` |", || {
                 let (ord, _) = order::place(
                     "O-2".to_owned(),
                     "CUST-1".to_owned(),
@@ -963,7 +1062,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| One `50 g` line at `0.01`/kg (upper weight limit `55 g` = `0.055` cents) + `1` piece at `40.00` (`4,000` cents); delivery fee `0.00` (estimated `40.00 >= 40.00`) | `40.00` (`4,000.055` cents rounded) | `40.00` |", || {
                 let (ord, _) = order::place(
                     "O-3".to_owned(),
                     "CUST-1".to_owned(),
@@ -989,7 +1088,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-016: 2 rows
         rule("BR-ORD-016", |r| {
-            r.row(1, || {
+            r.row(1, "| `540 g` and `0 g` at `2.01`/kg + `2` pieces at `8.90`; delivery fee `4.90` | `18.89` (`1,888.54` cents rounded) | `23.79` |", || {
                 let ord = place_worked_order();
                 let (conf, _) = order::confirm(&ord, 2491, ts("2026-03-02T10:17:00Z"));
                 let (fin, _) = order::finalize_total(
@@ -1014,7 +1113,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `1 g` at `0.01`/kg + `0` pieces at `40.00`; delivery fee `0.00` | `0.00` (`0.001` cents rounded) | `0.00` |", || {
                 let (ord, _) = order::place(
                     "O-Z".to_owned(),
                     "CUST-1".to_owned(),
@@ -1054,17 +1153,21 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-017: 2 rows
         rule("BR-ORD-017", |r| {
-            r.row(1, || {
-                let ord = place_worked_order();
-                let (conf, evts) = order::confirm(&ord, 2491, ts("2026-03-02T10:17:00Z"));
-                ensure!(
-                    matches!(conf.stage, OrderStage::Confirmed { .. })
-                        && matches!(evts.as_slice(), [OrderingEvent::OrderConfirmed { .. }]),
-                    "awaiting payment -> Confirmed + OrderConfirmed"
-                );
-                Ok(())
-            });
-            r.row(2, || {
+            r.row(
+                1,
+                "| `awaiting payment` | `confirmed` | `Order Confirmed` |",
+                || {
+                    let ord = place_worked_order();
+                    let (conf, evts) = order::confirm(&ord, 2491, ts("2026-03-02T10:17:00Z"));
+                    ensure!(
+                        matches!(conf.stage, OrderStage::Confirmed { .. })
+                            && matches!(evts.as_slice(), [OrderingEvent::OrderConfirmed { .. }]),
+                        "awaiting payment -> Confirmed + OrderConfirmed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(2, "| `cancelled` | `cancelled` | — |", || {
                 let ord = place_worked_order();
                 let (can, _, _) = order::cancel(Some(&ord), "CUST-1", ts("2026-03-02T10:16:00Z"))
                     .map_err(|e| format!("{e:?}"))?;
@@ -1078,7 +1181,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-018: 3 rows
         rule("BR-ORD-018", |r| {
-            r.row(1, || {
+            r.row(1, "| `confirmed`, cut-off Tuesday `20:00` | Tuesday `19:59` | cancelled (`customer request`) |", || {
                 let ord = place_worked_order();
                 let (conf, _) = order::confirm(&ord, 2491, ts("2026-03-02T10:17:00Z"));
                 let (can, _, evt) =
@@ -1096,19 +1199,23 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
-                let ord = place_worked_order();
-                let (conf, _) = order::confirm(&ord, 2491, ts("2026-03-02T10:17:00Z"));
-                ensure!(
-                    matches!(
-                        order::cancel(Some(&conf), "CUST-1", ts("2026-03-03T20:00:00Z")),
-                        Err(CancelRefusal::OrderCutOffReached(_))
-                    ),
-                    "confirmed at Tue 20:00 refused"
-                );
-                Ok(())
-            });
-            r.row(3, || {
+            r.row(
+                2,
+                "| `confirmed`, cut-off Tuesday `20:00` | Tuesday `20:00` | refused |",
+                || {
+                    let ord = place_worked_order();
+                    let (conf, _) = order::confirm(&ord, 2491, ts("2026-03-02T10:17:00Z"));
+                    ensure!(
+                        matches!(
+                            order::cancel(Some(&conf), "CUST-1", ts("2026-03-03T20:00:00Z")),
+                            Err(CancelRefusal::OrderCutOffReached(_))
+                        ),
+                        "confirmed at Tue 20:00 refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(3, "| `awaiting payment`, cut-off Tuesday `20:00` | Monday `09:00` | cancelled (`customer request`) |", || {
                 let ord = place_worked_order();
                 let (can, _, _) = order::cancel(Some(&ord), "CUST-1", ts("2026-03-02T09:00:00Z"))
                     .map_err(|e| format!("{e:?}"))?;
@@ -1127,22 +1234,26 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-019: 3 rows
         rule("BR-ORD-019", |r| {
-            r.row(1, || {
-                let ord = place_worked_order();
-                let (lapsed, evts) = order::cancel_lapsed(&ord, ts("2026-03-03T20:00:00Z"));
-                ensure!(
-                    matches!(
-                        lapsed.stage,
-                        OrderStage::Cancelled {
-                            reason: CancellationReason::PaymentLapsed,
-                            ..
-                        }
-                    ) && !evts.is_empty(),
-                    "awaiting payment + PaymentLapsed -> cancelled(payment-lapsed)"
-                );
-                Ok(())
-            });
-            r.row(2, || {
+            r.row(
+                1,
+                "| `awaiting payment` | `Payment Lapsed` | `cancelled` (`payment lapsed`) |",
+                || {
+                    let ord = place_worked_order();
+                    let (lapsed, evts) = order::cancel_lapsed(&ord, ts("2026-03-03T20:00:00Z"));
+                    ensure!(
+                        matches!(
+                            lapsed.stage,
+                            OrderStage::Cancelled {
+                                reason: CancellationReason::PaymentLapsed,
+                                ..
+                            }
+                        ) && !evts.is_empty(),
+                        "awaiting payment + PaymentLapsed -> cancelled(payment-lapsed)"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(2, "| `confirmed` | `Shipment Unfulfillable` | `cancelled` (`shipment unfulfillable`) |", || {
                 let ord = place_worked_order();
                 let (conf, _) = order::confirm(&ord, 2491, ts("2026-03-02T10:17:00Z"));
                 let (unf, evts) = order::cancel_unfulfillable(&conf, ts("2026-03-04T07:40:00Z"));
@@ -1158,7 +1269,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| `cancelled` (`customer request`) | `Payment Lapsed` | `cancelled` (`customer request`, preserved) |", || {
                 let ord = place_worked_order();
                 let (can, _, _) = order::cancel(Some(&ord), "CUST-1", ts("2026-03-03T19:00:00Z"))
                     .map_err(|e| format!("{e:?}"))?;
@@ -1198,7 +1309,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                     ts("2026-03-04T08:30:00Z"),
                 )
             };
-            r.row(1, || {
+            r.row(1, "| `parcel lost` | `23.79` | Delivery refund `23.79` (`Order Undelivered`, `Refund Granted`) |", || {
                 let disp = make_dispatched_2379();
                 let (undel, evts) = order::record_delivery_failure(
                     &disp,
@@ -1218,7 +1329,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `parcel damaged` | `23.79` | Delivery refund `23.79` (`Order Undelivered`, `Refund Granted`) |", || {
                 let disp = make_dispatched_2379();
                 let (undel, evts) = order::record_delivery_failure(
                     &disp,
@@ -1237,69 +1348,77 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
-                let (ord, _) = order::place(
-                    "O-Z".to_owned(),
-                    "CUST-1".to_owned(),
-                    "ada@example.com".to_owned(),
-                    d("2026-03-04"),
-                    addr(),
-                    &[
-                        line("PENNY-W", RequestedQuantity::Grams(50)),
-                        line("ITEM-4000", RequestedQuantity::Pieces(1)),
-                    ],
-                    &cat(),
-                    ts("2026-03-02T10:15:00Z"),
-                )
-                .map_err(|e| format!("{e:?}"))?;
-                let (conf, _) = order::confirm(&ord, 4000, ts("2026-03-02T10:17:00Z"));
-                let (fin, _) = order::finalize_total(
-                    &conf,
-                    &picked_map(&[
-                        ("PENNY-W", PickedQuantity::Grams(1)),
-                        ("ITEM-4000", PickedQuantity::Pieces(0)),
-                    ]),
-                    ts("2026-03-04T07:40:00Z"),
-                );
-                let disp = order::record_dispatch(
-                    &fin,
-                    "C-1".to_owned(),
-                    "TRACK-Z".to_owned(),
-                    ts("2026-03-04T08:30:00Z"),
-                    ts("2026-03-04T08:30:00Z"),
-                );
-                let (undel, evts) = order::record_delivery_failure(
-                    &disp,
-                    FailureReason::ParcelLost,
-                    || "REF-1".to_owned(),
-                    ts("2026-03-04T11:20:00Z"),
-                );
-                ensure!(
-                    matches!(undel.stage, OrderStage::Undelivered { .. })
-                        && matches!(evts.as_slice(), [OrderingEvent::OrderUndelivered { .. }]),
-                    "parcel-lost with 0 final total -> only OrderUndelivered"
-                );
-                Ok(())
-            });
-            r.row(4, || {
-                let disp = make_dispatched_2379();
-                let (undel, evts) = order::record_delivery_failure(
-                    &disp,
-                    FailureReason::RecipientAbsent,
-                    || "REF-1".to_owned(),
-                    ts("2026-03-04T11:20:00Z"),
-                );
-                ensure!(
-                    matches!(undel.stage, OrderStage::Undelivered { .. })
-                        && matches!(evts.as_slice(), [OrderingEvent::OrderUndelivered { .. }]),
-                    "recipient-absent with 2379 -> only OrderUndelivered"
-                );
-                Ok(())
-            });
+            r.row(
+                3,
+                "| `parcel lost` | `0.00` | `0.00` (exclusively `Order Undelivered`) |",
+                || {
+                    let (ord, _) = order::place(
+                        "O-Z".to_owned(),
+                        "CUST-1".to_owned(),
+                        "ada@example.com".to_owned(),
+                        d("2026-03-04"),
+                        addr(),
+                        &[
+                            line("PENNY-W", RequestedQuantity::Grams(50)),
+                            line("ITEM-4000", RequestedQuantity::Pieces(1)),
+                        ],
+                        &cat(),
+                        ts("2026-03-02T10:15:00Z"),
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let (conf, _) = order::confirm(&ord, 4000, ts("2026-03-02T10:17:00Z"));
+                    let (fin, _) = order::finalize_total(
+                        &conf,
+                        &picked_map(&[
+                            ("PENNY-W", PickedQuantity::Grams(1)),
+                            ("ITEM-4000", PickedQuantity::Pieces(0)),
+                        ]),
+                        ts("2026-03-04T07:40:00Z"),
+                    );
+                    let disp = order::record_dispatch(
+                        &fin,
+                        "C-1".to_owned(),
+                        "TRACK-Z".to_owned(),
+                        ts("2026-03-04T08:30:00Z"),
+                        ts("2026-03-04T08:30:00Z"),
+                    );
+                    let (undel, evts) = order::record_delivery_failure(
+                        &disp,
+                        FailureReason::ParcelLost,
+                        || "REF-1".to_owned(),
+                        ts("2026-03-04T11:20:00Z"),
+                    );
+                    ensure!(
+                        matches!(undel.stage, OrderStage::Undelivered { .. })
+                            && matches!(evts.as_slice(), [OrderingEvent::OrderUndelivered { .. }]),
+                        "parcel-lost with 0 final total -> only OrderUndelivered"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                4,
+                "| `recipient absent` | `23.79` | `0.00` (exclusively `Order Undelivered`) |",
+                || {
+                    let disp = make_dispatched_2379();
+                    let (undel, evts) = order::record_delivery_failure(
+                        &disp,
+                        FailureReason::RecipientAbsent,
+                        || "REF-1".to_owned(),
+                        ts("2026-03-04T11:20:00Z"),
+                    );
+                    ensure!(
+                        matches!(undel.stage, OrderStage::Undelivered { .. })
+                            && matches!(evts.as_slice(), [OrderingEvent::OrderUndelivered { .. }]),
+                        "recipient-absent with 2379 -> only OrderUndelivered"
+                    );
+                    Ok(())
+                },
+            );
         }),
         // BR-ORD-021: 6 rows
         rule("BR-ORD-021", |r| {
-            r.row(1, || {
+            r.row(1, "| Line 1 (`REQ-300`), Wednesday `11:25` while order still stands in `dispatched` | refused (stage requires `delivered`; line 1 stays eligible) |", || {
                 let disp = dispatched_four_line_order();
                 ensure!(
                     order::request_line_refund(
@@ -1314,7 +1433,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| Line 1 (`REQ-301`), Thursday `09:00` (order in `delivered`) | granted (`1.09`) |", || {
                 let del = delivered_four_line_order();
                 let (_, rec, _) = order::request_line_refund(
                     Some(&del),
@@ -1328,7 +1447,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 ensure!(rec.amount_cents == 109, "line 1 granted 109c");
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| Line 1 (`REQ-302`, fresh request identifier), Thursday `10:00` | refused (line already refunded) |", || {
                 let del = delivered_four_line_order();
                 let (after1, _, _) = order::request_line_refund(
                     Some(&del),
@@ -1352,7 +1471,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(4, || {
+            r.row(4, "| Line 2 (`REQ-303`), Thursday `09:00` | refused (final line amount equals `0.00`) |", || {
                 let del = delivered_four_line_order();
                 ensure!(
                     order::request_line_refund(
@@ -1367,7 +1486,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(5, || {
+            r.row(5, "| Line 3 (`REQ-304`), Friday `11:20` | granted (`17.80`; exact 48-hour boundary) |", || {
                 let del = delivered_four_line_order();
                 let (_, rec, _) = order::request_line_refund(
                     Some(&del),
@@ -1384,7 +1503,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(6, || {
+            r.row(6, "| Line 4 (`REQ-305`, eligible line with `4.50` final line amount), Friday `11:21` | refused (48-hour window elapsed) |", || {
                 let del = delivered_four_line_order();
                 ensure!(
                     matches!(
@@ -1405,14 +1524,18 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-022: 2 rows
         rule("BR-ORD-022", |r| {
-            r.row(1, || {
-                ensure!(
-                    types::blank_address_fields(&addr()).is_empty(),
-                    "complete address allowed"
-                );
-                Ok(())
-            });
-            r.row(2, || {
+            r.row(
+                1,
+                r#"| `"Ada Lovelace"`, `"12 High St"`, `"London"`, `"SW1A 1AA"` | allowed |"#,
+                || {
+                    ensure!(
+                        types::blank_address_fields(&addr()).is_empty(),
+                        "complete address allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(2, r#"| `""` or `"   "` in any field | refused (field requires at least one visible character) |"#, || {
                 let bad_addrs = [
                     DeliveryAddress {
                         recipient_name: "   ".to_owned(),
@@ -1442,15 +1565,25 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-023: 3 rows
         rule("BR-ORD-023", |r| {
-            r.row(1, || {
-                ensure!(
-                    catalogue::add_product(None, "PEAR-CONF", "Conference pears", "weighed", 201)
+            r.row(
+                1,
+                r#"| `"PEAR-CONF"` | `"Conference pears"` | allowed |"#,
+                || {
+                    ensure!(
+                        catalogue::add_product(
+                            None,
+                            "PEAR-CONF",
+                            "Conference pears",
+                            "weighed",
+                            201
+                        )
                         .is_ok(),
-                    "non-blank code & name allowed"
-                );
-                Ok(())
-            });
-            r.row(2, || {
+                        "non-blank code & name allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(2, r#"| `""` or `"   "` | `"Conference pears"` | refused (product code requires at least one visible character) |"#, || {
                 for blank in ["", "   "] {
                     ensure!(
                         catalogue::add_product(None, blank, "Conference pears", "weighed", 201)
@@ -1460,7 +1593,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 }
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, r#"| `"PLUM-RED"` | `"   "` | refused (product name requires at least one visible character) |"#, || {
                 ensure!(
                     catalogue::add_product(None, "PLUM-RED", "   ", "weighed", 201)
                         == Err(CatalogueRefusal::ProductNameBlank),
@@ -1471,13 +1604,17 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-024: 4 rows
         rule("BR-ORD-024", |r| {
-            r.row(1, || {
-                let p = catalogue::add_product(None, "PEAR-CONF", "Pears", "weighed", 201)
-                    .map_err(|e| format!("{e:?}"))?;
-                ensure!(p.selling_method == SellingMethod::Weighed, "weighed ok");
-                Ok(())
-            });
-            r.row(2, || {
+            r.row(
+                1,
+                "| Initial | Add `PEAR-CONF` as `weighed product` | allowed |",
+                || {
+                    let p = catalogue::add_product(None, "PEAR-CONF", "Pears", "weighed", 201)
+                        .map_err(|e| format!("{e:?}"))?;
+                    ensure!(p.selling_method == SellingMethod::Weighed, "weighed ok");
+                    Ok(())
+                },
+            );
+            r.row(2, r#"| Initial | Add `PEAR-CONF` with selling method `"by box"` | refused (selling method must be `weighed product` or `unit product`) |"#, || {
                 ensure!(
                     catalogue::add_product(None, "PEAR-CONF", "Pears", "by box", 201)
                         == Err(CatalogueRefusal::SellingMethodUnknown),
@@ -1485,7 +1622,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| `PEAR-CONF` (`weighed product`) | Withdraw `PEAR-CONF` and add `PEAR-BAG` (`unit product`) | allowed |", || {
                 let p = catalogue::add_product(None, "PEAR-CONF", "Pears", "weighed", 201)
                     .map_err(|e| format!("{e:?}"))?;
                 let w = catalogue::change_offer_status(Some(&p), "withdrawn")
@@ -1499,7 +1636,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(4, || {
+            r.row(4, "| `PEAR-CONF` (`weighed product`) | Alter selling method of `PEAR-CONF` to `unit product` | refused (catalogue updates preserve selling method) |", || {
                 let p = catalogue::add_product(None, "PEAR-CONF", "Pears", "weighed", 201)
                     .map_err(|e| format!("{e:?}"))?;
                 let p2 = catalogue::set_price(Some(&p), 250).map_err(|e| format!("{e:?}"))?;
@@ -1517,14 +1654,14 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-025: 4 rows
         rule("BR-ORD-025", |r| {
-            r.row(1, || {
+            r.row(1, "| `PEAR-CONF` available (distinct from all registered codes) | Add `PEAR-CONF` ([UC-011](../use-cases/uc-011-add-a-product.md)) | allowed |", || {
                 ensure!(
                     catalogue::add_product(None, "PEAR-CONF", "Pears", "weighed", 201).is_ok(),
                     "available code allowed"
                 );
                 Ok(())
             });
-            r.row(2, || {
+            r.row(2, "| `PEAR-CONF` registered | Add `PEAR-CONF` ([UC-011](../use-cases/uc-011-add-a-product.md)) | refused (duplicate product code) |", || {
                 let existing = &cat()["PEAR-CONF"];
                 ensure!(
                     catalogue::add_product(Some(existing), "PEAR-CONF", "Pears", "weighed", 201)
@@ -1533,7 +1670,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
+            r.row(3, "| `PEAR-CONF` registered | Set price or offer status of `PEAR-CONF` ([UC-012](../use-cases/uc-012-set-a-product-price.md), [UC-013](../use-cases/uc-013-change-product-offer-status.md)) | allowed |", || {
                 let existing = &cat()["PEAR-CONF"];
                 ensure!(
                     catalogue::set_price(Some(existing), 250).is_ok()
@@ -1542,7 +1679,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(4, || {
+            r.row(4, "| `FIG-FRESH` (distinct from every registered product code) | Set price or offer status of `FIG-FRESH` ([UC-012](../use-cases/uc-012-set-a-product-price.md), [UC-013](../use-cases/uc-013-change-product-offer-status.md)) | refused (product code differs from all registered catalogue codes) |", || {
                 ensure!(
                     catalogue::set_price(None, 250) == Err(CatalogueRefusal::ProductNotFound)
                         && catalogue::change_offer_status(None, "withdrawn")
@@ -1554,27 +1691,31 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
         }),
         // BR-ORD-026: 4 rows
         rule("BR-ORD-026", |r| {
-            r.row(1, || {
-                ensure!(
-                    order::place(
-                        "O-1".to_owned(),
-                        "CUST-1".to_owned(),
-                        "ada@example.com".to_owned(),
-                        d("2026-03-04"),
-                        addr(),
-                        &[
-                            line("PEAR-CONF", RequestedQuantity::Grams(500)),
-                            line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
-                        ],
-                        &cat(),
-                        ts("2026-03-02T10:15:00Z"),
-                    )
-                    .is_ok(),
-                    "weighed PEAR-CONF with 500g allowed"
-                );
-                Ok(())
-            });
-            r.row(2, || {
+            r.row(
+                1,
+                "| `weighed product` (`PEAR-CONF`) | `500 g` | allowed |",
+                || {
+                    ensure!(
+                        order::place(
+                            "O-1".to_owned(),
+                            "CUST-1".to_owned(),
+                            "ada@example.com".to_owned(),
+                            d("2026-03-04"),
+                            addr(),
+                            &[
+                                line("PEAR-CONF", RequestedQuantity::Grams(500)),
+                                line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
+                            ],
+                            &cat(),
+                            ts("2026-03-02T10:15:00Z"),
+                        )
+                        .is_ok(),
+                        "weighed PEAR-CONF with 500g allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(2, "| `weighed product` (`PEAR-CONF`) | `3 pieces` | refused (weighed product requires weight in grams) |", || {
                 ensure!(
                     order::place(
                         "O-1".to_owned(),
@@ -1598,24 +1739,28 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
-            r.row(3, || {
-                ensure!(
-                    order::place(
-                        "O-1".to_owned(),
-                        "CUST-1".to_owned(),
-                        "ada@example.com".to_owned(),
-                        d("2026-03-04"),
-                        addr(),
-                        &[line("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
-                        &cat(),
-                        ts("2026-03-02T10:15:00Z"),
-                    )
-                    .is_ok(),
-                    "unit OIL-OLIV-1L with 2 pieces allowed"
-                );
-                Ok(())
-            });
-            r.row(4, || {
+            r.row(
+                3,
+                "| `unit product` (`OIL-OLIV-1L`) | `2 pieces` | allowed |",
+                || {
+                    ensure!(
+                        order::place(
+                            "O-1".to_owned(),
+                            "CUST-1".to_owned(),
+                            "ada@example.com".to_owned(),
+                            d("2026-03-04"),
+                            addr(),
+                            &[line("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+                            &cat(),
+                            ts("2026-03-02T10:15:00Z"),
+                        )
+                        .is_ok(),
+                        "unit OIL-OLIV-1L with 2 pieces allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(4, "| `unit product` (`OIL-OLIV-1L`) | `500 g` | refused (unit product requires piece count) |", || {
                 ensure!(
                     order::place(
                         "O-1".to_owned(),
