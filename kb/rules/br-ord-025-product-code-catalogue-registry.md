@@ -5,6 +5,7 @@ description: "Every added product carries a unique product code across the catal
 tags: [ordering, catalogue]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: BR-ORD-025
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: context-wide

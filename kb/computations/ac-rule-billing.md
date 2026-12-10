@@ -5,6 +5,7 @@ description: "Deterministic verification of Billing business rules (BR-BIL-001..
 tags: [billing, computation, attestation]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: AC-RULE-BILLING
 x-spec-computation-kind: rule
 ---

@@ -5,6 +5,7 @@ description: "Requested weight for a weighed product ranges from 50 g to 10,000 
 tags: [ordering, order-content]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: BR-ORD-005
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: value

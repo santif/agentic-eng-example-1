@@ -5,6 +5,7 @@ description: "Deterministic container-control race verifying cancel vs lapse con
 tags: [ordering, billing, computation, attestation, lifecycle, payment]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: AC-RACE-CANCEL-VS-LAPSE
 x-spec-computation-kind: race
 ---

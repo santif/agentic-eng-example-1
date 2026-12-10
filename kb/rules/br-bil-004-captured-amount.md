@@ -5,6 +5,7 @@ description: "An authorized payment captures once for the order's final total, r
 tags: [billing, payment]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: BR-BIL-004
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: cross-context

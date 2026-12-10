@@ -5,6 +5,7 @@ description: "A shipment may transition to dispatched only when its current stag
 tags: [shipping, dispatch]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: BR-SHP-008
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: transition

@@ -5,6 +5,7 @@ description: "Picked piece count ranges from 0 up to requested piece count."
 tags: [shipping, picking]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: BR-SHP-005
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: structure

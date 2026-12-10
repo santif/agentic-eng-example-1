@@ -5,6 +5,7 @@ description: "Placement requires an estimated merchandise total of at least 15.0
 tags: [ordering, pricing]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: BR-ORD-013
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: transition

@@ -5,6 +5,7 @@ description: "A picking result supplies exactly one picked quantity for every sh
 tags: [shipping, picking]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: BR-SHP-006
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: structure

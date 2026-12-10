@@ -5,6 +5,7 @@ description: "Exact line amount is the exact rational product of agreed price an
 tags: [ordering, pricing]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+verified: { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
 x-spec-id: BR-ORD-010
 x-spec-rule-kind: definitional
 x-spec-rule-scope: derivation
