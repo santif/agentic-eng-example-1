@@ -73,6 +73,8 @@ pub struct PlaceOrderLineRequest {
 pub struct PlaceOrderRequest {
     pub delivery_date: String,
     pub delivery_address: AddressDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_note: Option<String>,
     pub lines: Vec<PlaceOrderLineRequest>,
 }
 
@@ -158,6 +160,8 @@ pub struct PlacedOrderLineResponse {
 #[serde(deny_unknown_fields)]
 pub struct PlacedOrderResponse {
     pub order_number: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_note: Option<String>,
     pub lines: Vec<PlacedOrderLineResponse>,
     pub delivery_fee_cents: i64,
     pub estimated_total_cents: i64,
@@ -169,6 +173,7 @@ impl From<&Order> for PlacedOrderResponse {
     fn from(o: &Order) -> Self {
         Self {
             order_number: o.order_number.clone(),
+            delivery_note: o.delivery_note.clone(),
             lines: o
                 .lines
                 .iter()
@@ -328,6 +333,8 @@ pub struct OrderViewResponse {
     pub cancellation_reason: Option<String>,
     pub delivery_date: String,
     pub delivery_address: AddressDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_note: Option<String>,
     pub order_cut_off: String,
     pub can_be_cancelled: bool,
     pub lines: Vec<OrderViewLineResponse>,
@@ -410,6 +417,7 @@ impl OrderViewResponse {
             cancellation_reason,
             delivery_date: order.delivery_date.format("%Y-%m-%d").to_string(),
             delivery_address: AddressDto::from(&order.delivery_address),
+            delivery_note: order.delivery_note.clone(),
             order_cut_off: clock::format_rfc3339_utc(order.order_cut_off),
             can_be_cancelled: order.can_be_cancelled(now),
             lines: order
@@ -482,7 +490,59 @@ mod tests {
                 .unwrap();
         let req_expected: Value = serde_json::from_str(&req_text).unwrap();
         let req: PlaceOrderRequest = serde_json::from_str(&req_text).unwrap();
+        assert_eq!(req.delivery_note, None);
         assert_eq!(serde_json::to_value(&req).unwrap(), req_expected);
+
+        let req_note_text = std::fs::read_to_string(
+            samples_dir().join("ordering-place-order-request-with-note.json"),
+        )
+        .unwrap();
+        let req_note_expected: Value = serde_json::from_str(&req_note_text).unwrap();
+        let req_note: PlaceOrderRequest = serde_json::from_str(&req_note_text).unwrap();
+        assert_eq!(
+            req_note.delivery_note.as_deref(),
+            Some("Leave by the back gate")
+        );
+        assert_eq!(serde_json::to_value(&req_note).unwrap(), req_note_expected);
+
+        // Explicit `"delivery_note": null` MUST decode identically to omitted AND produce the exact same fingerprint!
+        let req_null_text = std::fs::read_to_string(
+            samples_dir().join("ordering-place-order-request-null-note.json"),
+        )
+        .unwrap();
+        let req_null: PlaceOrderRequest = serde_json::from_str(&req_null_text).unwrap();
+        assert_eq!(req_null, req);
+        assert_eq!(req_null.delivery_note, None);
+        let dd = req.parse_delivery_date().unwrap();
+        let addr_absent: DeliveryAddress = req.delivery_address.clone().into();
+        let addr_null: DeliveryAddress = req_null.delivery_address.clone().into();
+        let addr_note: DeliveryAddress = req_note.delivery_address.clone().into();
+        let fp_absent = ordering_application::fingerprints::place_order(
+            dd,
+            &addr_absent,
+            req.delivery_note.as_deref(),
+            &req.to_domain_lines(),
+        );
+        let fp_null = ordering_application::fingerprints::place_order(
+            dd,
+            &addr_null,
+            req_null.delivery_note.as_deref(),
+            &req_null.to_domain_lines(),
+        );
+        let fp_note = ordering_application::fingerprints::place_order(
+            dd,
+            &addr_note,
+            req_note.delivery_note.as_deref(),
+            &req_note.to_domain_lines(),
+        );
+        assert_eq!(
+            fp_null, fp_absent,
+            "explicit null delivery_note must yield the exact same fingerprint as omitted"
+        );
+        assert_ne!(
+            fp_note, fp_absent,
+            "present delivery_note must change the idempotence fingerprint"
+        );
 
         let placed_text =
             std::fs::read_to_string(samples_dir().join("ordering-placed-order-response.json"))
@@ -491,11 +551,32 @@ mod tests {
         let placed: PlacedOrderResponse = serde_json::from_str(&placed_text).unwrap();
         assert_eq!(serde_json::to_value(&placed).unwrap(), placed_expected);
 
+        let placed_note_text = std::fs::read_to_string(
+            samples_dir().join("ordering-placed-order-response-with-note.json"),
+        )
+        .unwrap();
+        let placed_note_expected: Value = serde_json::from_str(&placed_note_text).unwrap();
+        let placed_note: PlacedOrderResponse = serde_json::from_str(&placed_note_text).unwrap();
+        assert_eq!(
+            serde_json::to_value(&placed_note).unwrap(),
+            placed_note_expected
+        );
+
         let view_text =
             std::fs::read_to_string(samples_dir().join("ordering-order-view-delivered.json"))
                 .unwrap();
         let view_expected: Value = serde_json::from_str(&view_text).unwrap();
         let view: OrderViewResponse = serde_json::from_str(&view_text).unwrap();
         assert_eq!(serde_json::to_value(&view).unwrap(), view_expected);
+
+        let view_note_text =
+            std::fs::read_to_string(samples_dir().join("ordering-order-view-with-note.json"))
+                .unwrap();
+        let view_note_expected: Value = serde_json::from_str(&view_note_text).unwrap();
+        let view_note: OrderViewResponse = serde_json::from_str(&view_note_text).unwrap();
+        assert_eq!(
+            serde_json::to_value(&view_note).unwrap(),
+            view_note_expected
+        );
     }
 }

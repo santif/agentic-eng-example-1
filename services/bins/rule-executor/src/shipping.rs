@@ -24,6 +24,7 @@ fn three_line_shipment() -> Shipment {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![
             ShipmentLine {
                 product_code: "PEAR-CONF".to_owned(),
@@ -56,6 +57,7 @@ fn two_line_weighed_shipment() -> Shipment {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![
             ShipmentLine {
                 product_code: "PEAR-CONF".to_owned(),
@@ -137,6 +139,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         d("2026-03-04"),
                         ts("2026-03-03T20:00:00Z"),
                         addr(),
+                        None,
                         three_line_shipment().lines,
                     );
                     ensure!(
@@ -157,6 +160,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         d("2026-03-04"),
                         ts("2026-03-03T20:00:00Z"),
                         addr(),
+                        None,
                         three_line_shipment().lines,
                     );
                     ensure!(
@@ -267,6 +271,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                     d("2026-03-04"),
                     ts("2026-03-03T20:00:00Z"),
                     addr(),
+                    None,
                     vec![weighed_line(500)],
                 )
             };
@@ -349,6 +354,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                     d("2026-03-04"),
                     ts("2026-03-03T20:00:00Z"),
                     addr(),
+                    None,
                     vec![ShipmentLine {
                         product_code: "OIL-OLIV-1L".to_owned(),
                         product_name: "Olive oil".to_owned(),

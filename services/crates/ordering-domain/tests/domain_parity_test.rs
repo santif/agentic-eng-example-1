@@ -124,6 +124,7 @@ fn placed_worked_order() -> Order {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         valid_addr(),
+        None,
         &[
             line_in("PEAR-CONF", RequestedQuantity::Grams(500)),
             line_in("APPL-GALA", RequestedQuantity::Grams(500)),
@@ -170,6 +171,7 @@ fn delivered_four_line_order() -> Order {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         valid_addr(),
+        None,
         &[
             line_in("PEAR-CONF", RequestedQuantity::Grams(500)),
             line_in("APPL-GALA", RequestedQuantity::Grams(500)),
@@ -246,6 +248,7 @@ fn br_ord_002_row_1_one_line_allowed() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("ITEM-1500", RequestedQuantity::Pieces(1))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -268,6 +271,7 @@ fn br_ord_002_row_3_zero_lines_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -294,6 +298,7 @@ fn br_ord_003_row_2_duplicate_code_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[
                 line_in("PEAR-CONF", RequestedQuantity::Grams(500)),
                 line_in("PEAR-CONF", RequestedQuantity::Grams(500)),
@@ -318,6 +323,7 @@ fn br_ord_004_row_1_on_offer_product_allowed() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[
                 line_in("PEAR-CONF", RequestedQuantity::Grams(500)),
                 line_in("ITEM-1500", RequestedQuantity::Pieces(1)),
@@ -349,6 +355,7 @@ fn br_ord_004_row_2_withdrawn_product_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("PEAR-CONF", RequestedQuantity::Grams(500))],
             &cat,
             ts("2026-03-02T10:15:00Z"),
@@ -368,6 +375,7 @@ fn br_ord_004_row_3_unregistered_product_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("FIG-FRESH", RequestedQuantity::Grams(500))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -403,6 +411,7 @@ fn br_ord_005_row_3_non_multiple_520g_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("PEAR-CONF", RequestedQuantity::Grams(520))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -437,6 +446,7 @@ fn br_ord_006_row_2_zero_pieces_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(0))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -481,6 +491,7 @@ fn br_ord_008_row_1_tue_1959_for_wed_4_mar_allowed() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("ITEM-1500", RequestedQuantity::Pieces(1))],
             &base_catalogue(),
             ts("2026-03-03T19:59:00Z"),
@@ -498,6 +509,7 @@ fn br_ord_008_row_2_tue_2000_for_wed_4_mar_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("ITEM-1500", RequestedQuantity::Pieces(1))],
             &base_catalogue(),
             ts("2026-03-03T20:00:00Z"),
@@ -517,6 +529,7 @@ fn br_ord_008_row_3_tue_1000_for_same_day_tue_3_mar_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-03"),
             valid_addr(),
+            None,
             &[line_in("ITEM-1500", RequestedQuantity::Pieces(1))],
             &base_catalogue(),
             ts("2026-03-03T10:00:00Z"),
@@ -536,6 +549,7 @@ fn br_ord_008_row_4_tue_2030_for_thu_5_mar_allowed() {
             "ada@example.com".to_owned(),
             d("2026-03-05"),
             valid_addr(),
+            None,
             &[line_in("ITEM-1500", RequestedQuantity::Pieces(1))],
             &base_catalogue(),
             ts("2026-03-03T20:30:00Z"),
@@ -674,6 +688,7 @@ fn br_ord_013_row_1_exact_1500_cents_allowed() {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         valid_addr(),
+        None,
         &[line_in("ITEM-1500", RequestedQuantity::Pieces(1))],
         &base_catalogue(),
         ts("2026-03-02T10:15:00Z"),
@@ -691,6 +706,7 @@ fn br_ord_013_row_2_1499_cents_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("ITEM-1499", RequestedQuantity::Pieces(1))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -746,6 +762,7 @@ fn br_ord_015_row_2_10kg_at_200_max_2200_and_2690() {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         valid_addr(),
+        None,
         &[line_in("POT-10K", RequestedQuantity::Grams(10_000))],
         &cat,
         ts("2026-03-02T10:15:00Z"),
@@ -786,6 +803,7 @@ fn br_ord_015_row_3_50g_penny_plus_4000_piece_max_4000_and_free_delivery() {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         valid_addr(),
+        None,
         &[
             line_in("HERB-1C", RequestedQuantity::Grams(50)),
             line_in("HAMP-40", RequestedQuantity::Pieces(1)),
@@ -844,6 +862,7 @@ fn br_ord_016_row_2_1g_at_1c_and_0_pieces_free_delivery_final_0() {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         valid_addr(),
+        None,
         &[
             line_in("HERB-1C", RequestedQuantity::Grams(50)),
             line_in("HAMP-40", RequestedQuantity::Pieces(1)),
@@ -1098,6 +1117,7 @@ fn br_ord_020_row_3_parcel_lost_zero_final_total_no_refund() {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         valid_addr(),
+        None,
         &[
             line_in("HERB-1C", RequestedQuantity::Grams(50)),
             line_in("HAMP-40", RequestedQuantity::Pieces(1)),
@@ -1286,6 +1306,7 @@ fn br_ord_022_row_2_blank_or_whitespace_address_fields_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             bad_addr,
+            None,
             &[line_in("ITEM-1500", RequestedQuantity::Pieces(1))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -1421,6 +1442,7 @@ fn br_ord_026_row_1_weighed_product_grams_allowed() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[
                 line_in("PEAR-CONF", RequestedQuantity::Grams(500)),
                 line_in("ITEM-1500", RequestedQuantity::Pieces(1)),
@@ -1441,6 +1463,7 @@ fn br_ord_026_row_2_weighed_product_pieces_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("PEAR-CONF", RequestedQuantity::Pieces(3))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -1463,6 +1486,7 @@ fn br_ord_026_row_3_unit_product_pieces_allowed() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -1480,6 +1504,7 @@ fn br_ord_026_row_4_unit_product_grams_refused() {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             valid_addr(),
+            None,
             &[line_in("OIL-OLIV-1L", RequestedQuantity::Grams(500))],
             &base_catalogue(),
             ts("2026-03-02T10:15:00Z"),
@@ -1489,6 +1514,250 @@ fn br_ord_026_row_4_unit_product_grams_refused() {
                 product_code: "OIL-OLIV-1L".to_owned(),
                 selling_method: SellingMethod::Unit,
             }
+        ]))
+    );
+}
+
+// --- BR-ORD-027 (12 rows) ---
+
+#[test]
+fn br_ord_027_row_1_omitted_delivery_note_allowed() {
+    let (ord, _) = order::place(
+        "O-1".to_owned(),
+        "CUST-1".to_owned(),
+        "ada@example.com".to_owned(),
+        d("2026-03-04"),
+        valid_addr(),
+        None,
+        &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+        &base_catalogue(),
+        ts("2026-03-02T10:15:00Z"),
+    )
+    .unwrap();
+    assert_eq!(ord.delivery_note, None);
+}
+
+#[test]
+fn br_ord_027_row_2_normal_delivery_note_allowed() {
+    let note = "Leave by the back gate";
+    assert!(order::is_valid_delivery_note(note));
+    let (ord, _) = order::place(
+        "O-1".to_owned(),
+        "CUST-1".to_owned(),
+        "ada@example.com".to_owned(),
+        d("2026-03-04"),
+        valid_addr(),
+        Some(note.to_owned()),
+        &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+        &base_catalogue(),
+        ts("2026-03-02T10:15:00Z"),
+    )
+    .unwrap();
+    assert_eq!(ord.delivery_note.as_deref(), Some(note));
+}
+
+#[test]
+fn br_ord_027_row_3_single_code_point_allowed() {
+    assert!(order::is_valid_delivery_note("A"));
+    let (ord, _) = order::place(
+        "O-1".to_owned(),
+        "CUST-1".to_owned(),
+        "ada@example.com".to_owned(),
+        d("2026-03-04"),
+        valid_addr(),
+        Some("A".to_owned()),
+        &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+        &base_catalogue(),
+        ts("2026-03-02T10:15:00Z"),
+    )
+    .unwrap();
+    assert_eq!(ord.delivery_note.as_deref(), Some("A"));
+}
+
+#[test]
+fn br_ord_027_row_4_200_code_points_199_graphemes_allowed() {
+    let note = format!("{}e\u{0301}", "a".repeat(198));
+    assert_eq!(note.chars().count(), 200);
+    assert!(order::is_valid_delivery_note(&note));
+    let (ord, _) = order::place(
+        "O-1".to_owned(),
+        "CUST-1".to_owned(),
+        "ada@example.com".to_owned(),
+        d("2026-03-04"),
+        valid_addr(),
+        Some(note.clone()),
+        &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+        &base_catalogue(),
+        ts("2026-03-02T10:15:00Z"),
+    )
+    .unwrap();
+    assert_eq!(ord.delivery_note, Some(note));
+}
+
+#[test]
+fn br_ord_027_row_5_201_code_points_200_graphemes_refused() {
+    let note = format!("{}e\u{0301}", "a".repeat(199));
+    assert_eq!(note.chars().count(), 201);
+    assert!(!order::is_valid_delivery_note(&note));
+    assert_eq!(
+        order::place(
+            "O-1".to_owned(),
+            "CUST-1".to_owned(),
+            "ada@example.com".to_owned(),
+            d("2026-03-04"),
+            valid_addr(),
+            Some(note),
+            &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+            &base_catalogue(),
+            ts("2026-03-02T10:15:00Z"),
+        ),
+        Err(PlacementRefusal::OrderRequestInvalid(vec![
+            PlacementViolation::DeliveryNoteInvalid
+        ]))
+    );
+}
+
+#[test]
+fn br_ord_027_row_6_empty_delivery_note_refused() {
+    assert!(!order::is_valid_delivery_note(""));
+    assert_eq!(
+        order::place(
+            "O-1".to_owned(),
+            "CUST-1".to_owned(),
+            "ada@example.com".to_owned(),
+            d("2026-03-04"),
+            valid_addr(),
+            Some(String::new()),
+            &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+            &base_catalogue(),
+            ts("2026-03-02T10:15:00Z"),
+        ),
+        Err(PlacementRefusal::OrderRequestInvalid(vec![
+            PlacementViolation::DeliveryNoteInvalid
+        ]))
+    );
+}
+
+#[test]
+fn br_ord_027_row_7_leading_ascii_space_refused() {
+    assert!(!order::is_valid_delivery_note(" Leave by the back gate"));
+    assert_eq!(
+        order::place(
+            "O-1".to_owned(),
+            "CUST-1".to_owned(),
+            "ada@example.com".to_owned(),
+            d("2026-03-04"),
+            valid_addr(),
+            Some(" Leave by the back gate".to_owned()),
+            &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+            &base_catalogue(),
+            ts("2026-03-02T10:15:00Z"),
+        ),
+        Err(PlacementRefusal::OrderRequestInvalid(vec![
+            PlacementViolation::DeliveryNoteInvalid
+        ]))
+    );
+}
+
+#[test]
+fn br_ord_027_row_8_trailing_ascii_space_refused() {
+    assert!(!order::is_valid_delivery_note("Leave by the back gate "));
+    assert_eq!(
+        order::place(
+            "O-1".to_owned(),
+            "CUST-1".to_owned(),
+            "ada@example.com".to_owned(),
+            d("2026-03-04"),
+            valid_addr(),
+            Some("Leave by the back gate ".to_owned()),
+            &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+            &base_catalogue(),
+            ts("2026-03-02T10:15:00Z"),
+        ),
+        Err(PlacementRefusal::OrderRequestInvalid(vec![
+            PlacementViolation::DeliveryNoteInvalid
+        ]))
+    );
+}
+
+#[test]
+fn br_ord_027_row_9_leading_and_trailing_nbsp_allowed() {
+    let note = "\u{00A0}Ring bell\u{00A0}";
+    assert!(order::is_valid_delivery_note(note));
+    let (ord, _) = order::place(
+        "O-1".to_owned(),
+        "CUST-1".to_owned(),
+        "ada@example.com".to_owned(),
+        d("2026-03-04"),
+        valid_addr(),
+        Some(note.to_owned()),
+        &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+        &base_catalogue(),
+        ts("2026-03-02T10:15:00Z"),
+    )
+    .unwrap();
+    assert_eq!(ord.delivery_note.as_deref(), Some(note));
+}
+
+#[test]
+fn br_ord_027_row_10_c0_control_newline_refused() {
+    assert!(!order::is_valid_delivery_note("Line 1\nLine 2"));
+    assert_eq!(
+        order::place(
+            "O-1".to_owned(),
+            "CUST-1".to_owned(),
+            "ada@example.com".to_owned(),
+            d("2026-03-04"),
+            valid_addr(),
+            Some("Line 1\nLine 2".to_owned()),
+            &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+            &base_catalogue(),
+            ts("2026-03-02T10:15:00Z"),
+        ),
+        Err(PlacementRefusal::OrderRequestInvalid(vec![
+            PlacementViolation::DeliveryNoteInvalid
+        ]))
+    );
+}
+
+#[test]
+fn br_ord_027_row_11_del_control_refused() {
+    assert!(!order::is_valid_delivery_note("Ring\u{007F}bell"));
+    assert_eq!(
+        order::place(
+            "O-1".to_owned(),
+            "CUST-1".to_owned(),
+            "ada@example.com".to_owned(),
+            d("2026-03-04"),
+            valid_addr(),
+            Some("Ring\u{007F}bell".to_owned()),
+            &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+            &base_catalogue(),
+            ts("2026-03-02T10:15:00Z"),
+        ),
+        Err(PlacementRefusal::OrderRequestInvalid(vec![
+            PlacementViolation::DeliveryNoteInvalid
+        ]))
+    );
+}
+
+#[test]
+fn br_ord_027_row_12_c1_control_nel_refused() {
+    assert!(!order::is_valid_delivery_note("Ring\u{0085}bell"));
+    assert_eq!(
+        order::place(
+            "O-1".to_owned(),
+            "CUST-1".to_owned(),
+            "ada@example.com".to_owned(),
+            d("2026-03-04"),
+            valid_addr(),
+            Some("Ring\u{0085}bell".to_owned()),
+            &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+            &base_catalogue(),
+            ts("2026-03-02T10:15:00Z"),
+        ),
+        Err(PlacementRefusal::OrderRequestInvalid(vec![
+            PlacementViolation::DeliveryNoteInvalid
         ]))
     );
 }
@@ -1571,6 +1840,7 @@ fn order_placement_accumulates_all_violations_and_checks_minimum() {
             "ada@example.com".to_owned(),
             delivery,
             bad_addr,
+            None,
             &[],
             &sample_catalogue(),
             after_cutoff,
@@ -1591,6 +1861,7 @@ fn order_placement_accumulates_all_violations_and_checks_minimum() {
             "ada@example.com".to_owned(),
             delivery,
             valid_addr(),
+            None,
             &[
                 line_in("PEAR-CONF", RequestedQuantity::Grams(520)),
                 line_in("PEAR-CONF", RequestedQuantity::Grams(500)),
@@ -1620,6 +1891,7 @@ fn order_placement_accumulates_all_violations_and_checks_minimum() {
             "ada@example.com".to_owned(),
             delivery,
             valid_addr(),
+            None,
             &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(51))],
             &sample_catalogue(),
             before_cutoff,
@@ -1641,6 +1913,7 @@ fn order_placement_accumulates_all_violations_and_checks_minimum() {
                 city: "London".to_owned(),
                 postcode: String::new(),
             },
+            None,
             &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
             &sample_catalogue(),
             before_cutoff,
@@ -1661,6 +1934,7 @@ fn order_placement_accumulates_all_violations_and_checks_minimum() {
                 city: "London".to_owned(),
                 postcode: "   ".to_owned(),
             },
+            None,
             &[line_in("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
             &sample_catalogue(),
             before_cutoff,
@@ -1677,6 +1951,7 @@ fn order_placement_accumulates_all_violations_and_checks_minimum() {
             "ada@example.com".to_owned(),
             delivery,
             valid_addr(),
+            None,
             &[line_in("PEAR-CONF", RequestedQuantity::Grams(500))],
             &sample_catalogue(),
             before_cutoff,
@@ -1706,6 +1981,7 @@ fn order_lifecycle_cancellation_and_refund_rules() {
         "ada@example.com".to_owned(),
         delivery,
         valid_addr(),
+        None,
         &[
             line_in("PEAR-CONF", RequestedQuantity::Grams(500)),
             line_in("APPL-GALA", RequestedQuantity::Grams(500)),
@@ -1916,6 +2192,7 @@ fn same_second_truncated_clock_preserves_causal_history_order() {
         "ada@example.com".to_owned(),
         delivery,
         valid_addr(),
+        None,
         &[line_in("ITEM-1500", RequestedQuantity::Pieces(1))],
         &base_catalogue(),
         now,

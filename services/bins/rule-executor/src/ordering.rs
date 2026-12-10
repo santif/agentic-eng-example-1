@@ -78,6 +78,7 @@ fn place_worked_order() -> Order {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         addr(),
+        None,
         &[
             line("PEAR-CONF", RequestedQuantity::Grams(500)),
             line("APPL-GALA", RequestedQuantity::Grams(500)),
@@ -97,6 +98,7 @@ fn dispatched_four_line_order() -> Order {
         "ada@example.com".to_owned(),
         d("2026-03-04"),
         addr(),
+        None,
         &[
             line("PEAR-CONF", RequestedQuantity::Grams(500)),
             line("APPL-GALA", RequestedQuantity::Grams(500)),
@@ -147,6 +149,7 @@ fn dispatched_sample_shipment() -> shipment::Shipment {
             city: "London".to_owned(),
             postcode: "SW1A 1AA".to_owned(),
         },
+        None,
         vec![ShipmentLine {
             product_code: "PEAR-CONF".to_owned(),
             product_name: "Pears".to_owned(),
@@ -404,6 +407,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[line("ITEM-1500", RequestedQuantity::Pieces(1))],
                         &cat(),
                         ts("2026-03-02T10:15:00Z"),
@@ -421,6 +425,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[
                             line("PEAR-CONF", RequestedQuantity::Grams(500)),
                             line("APPL-GALA", RequestedQuantity::Grams(500)),
@@ -442,6 +447,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[],
                         &cat(),
                         ts("2026-03-02T10:15:00Z"),
@@ -466,6 +472,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-04"),
                             addr(),
+                            None,
                             &[
                                 line("PEAR-CONF", RequestedQuantity::Grams(500)),
                                 line("APPL-GALA", RequestedQuantity::Grams(500)),
@@ -491,6 +498,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-04"),
                             addr(),
+                            None,
                             &[
                                 line("PEAR-CONF", RequestedQuantity::Grams(500)),
                                 line("PEAR-CONF", RequestedQuantity::Grams(500)),
@@ -516,6 +524,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[
                             line("PEAR-CONF", RequestedQuantity::Grams(500)),
                             line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
@@ -538,6 +547,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[
                             line("PEAR-CONF", RequestedQuantity::Grams(500)),
                             line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
@@ -562,6 +572,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-04"),
                             addr(),
+                            None,
                             &[
                                 line("FIG-FRESH", RequestedQuantity::Pieces(1)),
                                 line("ITEM-1500", RequestedQuantity::Pieces(1)),
@@ -695,6 +706,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-04"),
                             addr(),
+                            None,
                             &one_line(),
                             &cat(),
                             ts("2026-03-03T19:59:00Z"),
@@ -714,6 +726,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-04"),
                             addr(),
+        None,
                             &one_line(),
                             &cat(),
                             ts("2026-03-03T20:00:00Z"),
@@ -734,6 +747,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-03"),
                             addr(),
+        None,
                             &one_line(),
                             &cat(),
                             ts("2026-03-03T10:00:00Z"),
@@ -756,6 +770,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-05"),
                             addr(),
+                            None,
                             &one_line(),
                             &cat(),
                             ts("2026-03-03T20:30:00Z"),
@@ -780,6 +795,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[
                             line("PEAR-CONF", RequestedQuantity::Grams(500)),
                             line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
@@ -820,6 +836,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[
                             line("PEAR-CONF", RequestedQuantity::Grams(500)),
                             line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
@@ -988,6 +1005,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[line("ITEM-1500", RequestedQuantity::Pieces(1))],
                         &cat(),
                         ts("2026-03-02T10:15:00Z"),
@@ -1005,6 +1023,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[line("ITEM-1499", RequestedQuantity::Pieces(1))],
                         &cat(),
                         ts("2026-03-02T10:15:00Z"),
@@ -1049,6 +1068,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                     "ada@example.com".to_owned(),
                     d("2026-03-04"),
                     addr(),
+        None,
                     &[line("BULK-200", RequestedQuantity::Grams(10_000))],
                     &cat(),
                     ts("2026-03-02T10:15:00Z"),
@@ -1069,6 +1089,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                     "ada@example.com".to_owned(),
                     d("2026-03-04"),
                     addr(),
+        None,
                     &[
                         line("PENNY-W", RequestedQuantity::Grams(50)),
                         line("ITEM-4000", RequestedQuantity::Pieces(1)),
@@ -1120,6 +1141,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                     "ada@example.com".to_owned(),
                     d("2026-03-04"),
                     addr(),
+        None,
                     &[
                         line("PENNY-W", RequestedQuantity::Grams(50)),
                         line("ITEM-4000", RequestedQuantity::Pieces(1)),
@@ -1358,6 +1380,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+                        None,
                         &[
                             line("PENNY-W", RequestedQuantity::Grams(50)),
                             line("ITEM-4000", RequestedQuantity::Pieces(1)),
@@ -1702,6 +1725,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-04"),
                             addr(),
+                            None,
                             &[
                                 line("PEAR-CONF", RequestedQuantity::Grams(500)),
                                 line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
@@ -1723,6 +1747,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+        None,
                         &[
                             line("PEAR-CONF", RequestedQuantity::Pieces(3)),
                             line("OIL-OLIV-1L", RequestedQuantity::Pieces(2)),
@@ -1750,6 +1775,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                             "ada@example.com".to_owned(),
                             d("2026-03-04"),
                             addr(),
+                            None,
                             &[line("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
                             &cat(),
                             ts("2026-03-02T10:15:00Z"),
@@ -1768,6 +1794,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         "ada@example.com".to_owned(),
                         d("2026-03-04"),
                         addr(),
+        None,
                         &[line("OIL-OLIV-1L", RequestedQuantity::Grams(500))],
                         &cat(),
                         ts("2026-03-02T10:15:00Z"),

@@ -84,6 +84,7 @@ where
         request_id,
         delivery_date,
         delivery_address: req.delivery_address.into(),
+        delivery_note: req.delivery_note,
         lines,
     };
     match service.place_order(input).await {

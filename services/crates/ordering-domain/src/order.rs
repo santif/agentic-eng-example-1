@@ -1,5 +1,5 @@
 //! Ordering order aggregate, stage-typed state machine, and pure decision functions.
-//! @implements BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-008, BR-ORD-013, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-GEN-002, UC-001, UC-003, UC-009, UC-010, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009
+//! @implements BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-008, BR-ORD-013, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-ORD-027, BR-GEN-002, UC-001, UC-003, UC-009, UC-010, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009
 
 use std::collections::{HashMap, HashSet};
 
@@ -96,6 +96,7 @@ pub struct Order {
     pub placed_at: DateTime<Utc>,
     pub delivery_date: NaiveDate,
     pub delivery_address: DeliveryAddress,
+    pub delivery_note: Option<String>,
     pub order_cut_off: DateTime<Utc>,
     pub lines: Vec<OrderLine>,
     pub delivery_fee_cents: i64,
@@ -121,6 +122,7 @@ pub enum PlacementViolation {
         selling_method: SellingMethod,
     },
     AddressFieldBlank(&'static str),
+    DeliveryNoteInvalid,
     OrderCutOffReached(DateTime<Utc>),
 }
 
@@ -207,6 +209,21 @@ impl Order {
     }
 }
 
+/// Validates optional delivery note form (BR-ORD-027):
+/// 1..=200 Unicode code points (scalar values), neither beginning nor ending with U+0020,
+/// and containing no Unicode control characters (U+0000..=U+001F, U+007F, U+0080..=U+009F).
+/// Does NOT use trim(), so non-U+0020 non-control characters like U+00A0 stay allowed identically across layers.
+pub fn is_valid_delivery_note(value: &str) -> bool {
+    let char_count = value.chars().count();
+    if !(1..=200).contains(&char_count) {
+        return false;
+    }
+    if value.starts_with(' ') || value.ends_with(' ') {
+        return false;
+    }
+    value.chars().all(|c| !c.is_control())
+}
+
 /// UC-001 Place an order: accumulates all validation violations first, then enforces BR-ORD-013.
 #[allow(clippy::too_many_arguments)]
 pub fn place(
@@ -215,6 +232,7 @@ pub fn place(
     customer_email: String,
     delivery_date: NaiveDate,
     delivery_address: DeliveryAddress,
+    delivery_note: Option<String>,
     line_inputs: &[OrderLineInput],
     catalogue: &HashMap<String, Product>,
     now: DateTime<Utc>,
@@ -226,6 +244,11 @@ pub fn place(
     }
     for field in blank_address_fields(&delivery_address) {
         violations.push(PlacementViolation::AddressFieldBlank(field));
+    }
+    if let Some(ref note) = delivery_note
+        && !is_valid_delivery_note(note)
+    {
+        violations.push(PlacementViolation::DeliveryNoteInvalid);
     }
 
     let mut resolved: Vec<(&Product, RequestedQuantity)> = Vec::new();
@@ -325,6 +348,7 @@ pub fn place(
         placed_at: now,
         delivery_date,
         delivery_address,
+        delivery_note,
         order_cut_off: cut_off,
         lines,
         delivery_fee_cents: fee,
@@ -917,6 +941,7 @@ mod tests {
                 "ada@example.com".to_owned(),
                 d("2026-03-04"),
                 bad_addr,
+                None,
                 &lines,
                 &cat(),
                 ts("2026-03-02T10:15:00Z"),
@@ -932,6 +957,7 @@ mod tests {
             "ada@example.com".to_owned(),
             d("2026-03-04"),
             addr(),
+            None,
             &lines,
             &cat(),
             ts("2026-03-02T10:15:00Z"),

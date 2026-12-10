@@ -20,6 +20,14 @@ const ALL_MIGRATIONS: &[Migration] = &[
         version: "notifications/0001_init",
         sql: include_str!("../../../migrations/notifications/0001_init.sql"),
     },
+    Migration {
+        version: "ordering/0002_add_delivery_note",
+        sql: include_str!("../../../migrations/ordering/0002_add_delivery_note.sql"),
+    },
+    Migration {
+        version: "shipping/0002_add_delivery_note",
+        sql: include_str!("../../../migrations/shipping/0002_add_delivery_note.sql"),
+    },
 ];
 
 #[tokio::main]

@@ -85,6 +85,10 @@ pub fn encode_placement_violation(v: &PlacementViolation) -> Value {
             m.insert("violation".to_owned(), json!("address-field-blank"));
             m.insert("field".to_owned(), json!(field));
         }
+        PlacementViolation::DeliveryNoteInvalid => {
+            m.insert("violation".to_owned(), json!("delivery-note-invalid"));
+            m.insert("field".to_owned(), json!("delivery_note"));
+        }
         PlacementViolation::OrderCutOffReached(cut_off) => {
             m.insert("violation".to_owned(), json!("order-cut-off-reached"));
             m.insert(
@@ -267,6 +271,15 @@ mod tests {
                 map_place_failure(Failure::Refusal(PlaceFailureRefusal::Invalid(
                     PlacementRefusal::OrderRequestInvalid(vec![
                         PlacementViolation::WeightOutOfBounds("PEAR-CONF".to_owned()),
+                    ]),
+                ))),
+            ),
+            (
+                "refusal-order-request-invalid-delivery-note.json",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                map_place_failure(Failure::Refusal(PlaceFailureRefusal::Invalid(
+                    PlacementRefusal::OrderRequestInvalid(vec![
+                        PlacementViolation::DeliveryNoteInvalid,
                     ]),
                 ))),
             ),

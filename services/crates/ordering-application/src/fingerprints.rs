@@ -7,9 +7,12 @@ use ordering_domain::types::{DeliveryAddress, RequestedQuantity};
 use workflow::fingerprint::{self, CanonicalValue};
 
 /// Line order is preserved because BR-ORD-012 breaks equal remainder ties by ordinal position.
+/// Optional delivery_note is omitted from the fingerprint when absent (`None`) so retries of
+/// earlier requests without a note (or with explicit `null`) produce the identical SHA-256 digest.
 pub fn place_order(
     delivery_date: NaiveDate,
     delivery_address: &DeliveryAddress,
+    delivery_note: Option<&str>,
     lines: &[OrderLineInput],
 ) -> String {
     let encoded_lines = lines
@@ -30,34 +33,35 @@ pub fn place_order(
         })
         .collect();
 
-    fingerprint::digest(
-        "place-order",
-        vec![
-            (
-                "delivery_date",
-                CanonicalValue::Str(delivery_date.format("%Y-%m-%d").to_string()),
-            ),
-            (
-                "delivery_address",
-                CanonicalValue::obj(vec![
-                    (
-                        "recipient_name",
-                        CanonicalValue::str_val(&delivery_address.recipient_name),
-                    ),
-                    (
-                        "street_and_number",
-                        CanonicalValue::str_val(&delivery_address.street_and_number),
-                    ),
-                    ("city", CanonicalValue::str_val(&delivery_address.city)),
-                    (
-                        "postcode",
-                        CanonicalValue::str_val(&delivery_address.postcode),
-                    ),
-                ]),
-            ),
-            ("lines", CanonicalValue::List(encoded_lines)),
-        ],
-    )
+    let mut fields = vec![
+        (
+            "delivery_date",
+            CanonicalValue::Str(delivery_date.format("%Y-%m-%d").to_string()),
+        ),
+        (
+            "delivery_address",
+            CanonicalValue::obj(vec![
+                (
+                    "recipient_name",
+                    CanonicalValue::str_val(&delivery_address.recipient_name),
+                ),
+                (
+                    "street_and_number",
+                    CanonicalValue::str_val(&delivery_address.street_and_number),
+                ),
+                ("city", CanonicalValue::str_val(&delivery_address.city)),
+                (
+                    "postcode",
+                    CanonicalValue::str_val(&delivery_address.postcode),
+                ),
+            ]),
+        ),
+        ("lines", CanonicalValue::List(encoded_lines)),
+    ];
+    if let Some(note) = delivery_note {
+        fields.push(("delivery_note", CanonicalValue::str_val(note)));
+    }
+    fingerprint::digest("place-order", fields)
 }
 
 pub fn cancel_order(order_number: &str) -> String {

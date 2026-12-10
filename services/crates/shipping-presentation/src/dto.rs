@@ -89,6 +89,8 @@ pub struct PickingListLineResponse {
 pub struct PickingListShipmentResponse {
     pub order_number: String,
     pub delivery_date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_note: Option<String>,
     pub lines: Vec<PickingListLineResponse>,
 }
 
@@ -106,6 +108,7 @@ impl PickingListResponse {
                 .map(|s| PickingListShipmentResponse {
                     order_number: s.order_number.clone(),
                     delivery_date: s.delivery_date.format("%Y-%m-%d").to_string(),
+                    delivery_note: s.delivery_note.clone(),
                     lines: s
                         .lines
                         .iter()
@@ -185,6 +188,20 @@ mod tests {
         let list_expected: Value = serde_json::from_str(&list_text).unwrap();
         let list: PickingListResponse = serde_json::from_str(&list_text).unwrap();
         assert_eq!(serde_json::to_value(&list).unwrap(), list_expected);
+
+        let list_note_text =
+            std::fs::read_to_string(samples_dir().join("shipping-picking-list-with-note.json"))
+                .unwrap();
+        let list_note_expected: Value = serde_json::from_str(&list_note_text).unwrap();
+        let list_note: PickingListResponse = serde_json::from_str(&list_note_text).unwrap();
+        assert_eq!(
+            list_note.shipments[0].delivery_note.as_deref(),
+            Some("Leave by the back gate")
+        );
+        assert_eq!(
+            serde_json::to_value(&list_note).unwrap(),
+            list_note_expected
+        );
 
         let pick_text =
             std::fs::read_to_string(samples_dir().join("shipping-picking-result-request.json"))

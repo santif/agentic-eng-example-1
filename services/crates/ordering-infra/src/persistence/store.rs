@@ -119,6 +119,7 @@ struct OrderRow {
     street_and_number: String,
     city: String,
     postcode: String,
+    delivery_note: Option<String>,
     order_cut_off: DateTime<Utc>,
     delivery_fee_cents: i64,
     estimated_merchandise_total_cents: i64,
@@ -337,7 +338,7 @@ impl OrderingTx for PgOrderingTx<'static> {
     async fn load_order(&mut self, order_number: &str) -> Result<Option<Order>, CommitError> {
         let row = sqlx::query_as::<_, OrderRow>(
             "SELECT order_number, version, stage, customer_id, placed_at, delivery_date, \
-                    recipient_name, street_and_number, city, postcode, order_cut_off, \
+                    recipient_name, street_and_number, city, postcode, delivery_note, order_cut_off, \
                     delivery_fee_cents, estimated_merchandise_total_cents, estimated_total_cents, \
                     maximum_merchandise_total_cents, maximum_total_cents, \
                     confirmed_at, final_merchandise_total_cents, final_total_cents, \
@@ -394,7 +395,7 @@ impl OrderingTx for PgOrderingTx<'static> {
         sqlx::query(
             "INSERT INTO ordering.orders ( \
                 order_number, version, stage, customer_id, placed_at, delivery_date, \
-                recipient_name, street_and_number, city, postcode, order_cut_off, \
+                recipient_name, street_and_number, city, postcode, delivery_note, order_cut_off, \
                 delivery_fee_cents, estimated_merchandise_total_cents, estimated_total_cents, \
                 maximum_merchandise_total_cents, maximum_total_cents, \
                 confirmed_at, final_merchandise_total_cents, final_total_cents, \
@@ -402,7 +403,7 @@ impl OrderingTx for PgOrderingTx<'static> {
                 cancellation_reason, cancelled_at, latest_decline_reason, authorized_cents, \
                 settlement, captured_cents, released_cents \
              ) VALUES ( \
-                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31 \
+                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32 \
              )",
         )
         .bind(&order.order_number)
@@ -415,6 +416,7 @@ impl OrderingTx for PgOrderingTx<'static> {
         .bind(&order.delivery_address.street_and_number)
         .bind(&order.delivery_address.city)
         .bind(&order.delivery_address.postcode)
+        .bind(&order.delivery_note)
         .bind(order.order_cut_off)
         .bind(order.delivery_fee_cents)
         .bind(order.estimated_merchandise_total_cents)
@@ -952,6 +954,7 @@ fn hydrate_order(
             city: r.city,
             postcode: r.postcode,
         },
+        delivery_note: r.delivery_note,
         order_cut_off: r.order_cut_off,
         lines,
         delivery_fee_cents: r.delivery_fee_cents,

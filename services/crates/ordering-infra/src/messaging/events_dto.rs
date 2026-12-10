@@ -91,6 +91,8 @@ struct OrderConfirmedData {
     delivery_date: String,
     order_cut_off: String,
     delivery_address: WireAddress,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery_note: Option<String>,
     lines: Vec<ConfirmedLineWire>,
 }
 
@@ -213,6 +215,7 @@ pub fn encode_outgoing(
                 delivery_date: order.delivery_date.format("%Y-%m-%d").to_string(),
                 order_cut_off: clock::format_rfc3339_utc(order.order_cut_off),
                 delivery_address: WireAddress::from(&order.delivery_address),
+                delivery_note: order.delivery_note.clone(),
                 lines: order
                     .lines
                     .iter()
@@ -719,6 +722,7 @@ mod tests {
             placed_at: ts("2026-03-02T10:15:00Z"),
             delivery_date,
             delivery_address: addr,
+            delivery_note: None,
             order_cut_off: ts("2026-03-03T20:00:00Z"),
             lines: lines.clone(),
             delivery_fee_cents: 490,
@@ -752,20 +756,38 @@ mod tests {
             expected
         );
 
-        // 2. ordering.order-confirmed
+        // 2. ordering.order-confirmed (without delivery_note)
         let (_, expected) = read_json("ordering.order-confirmed.json");
         let mut confirmed = base_order.clone();
         confirmed.stage = OrderStage::Confirmed {
             confirmed_at: ts("2026-03-02T10:17:01Z"),
         };
         let encoded = encode_outgoing(
-            &OrderingEvent::OrderConfirmed { order: confirmed },
+            &OrderingEvent::OrderConfirmed {
+                order: confirmed.clone(),
+            },
             "evt-0004".to_owned(),
         )
         .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&encoded.payload).unwrap(),
             expected
+        );
+
+        // 2b. ordering.order-confirmed-with-note (with optional delivery_note)
+        let (_, expected_note) = read_json("ordering.order-confirmed-with-note.json");
+        let mut confirmed_note = confirmed;
+        confirmed_note.delivery_note = Some("Leave by the back gate".to_owned());
+        let encoded_note = encode_outgoing(
+            &OrderingEvent::OrderConfirmed {
+                order: confirmed_note,
+            },
+            "evt-0004-note".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&encoded_note.payload).unwrap(),
+            expected_note
         );
 
         // 3. ordering.order-cancelled

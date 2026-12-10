@@ -27,6 +27,7 @@ pub struct PlaceOrderInput {
     pub request_id: String,
     pub delivery_date: NaiveDate,
     pub delivery_address: DeliveryAddress,
+    pub delivery_note: Option<String>,
     pub lines: Vec<OrderLineInput>,
 }
 

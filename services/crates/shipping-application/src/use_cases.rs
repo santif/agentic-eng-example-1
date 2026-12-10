@@ -290,6 +290,7 @@ where
                     delivery_date,
                     order_cut_off,
                     delivery_address,
+                    delivery_note,
                     lines,
                     ..
                 } => {
@@ -300,6 +301,7 @@ where
                         *delivery_date,
                         *order_cut_off,
                         delivery_address.clone(),
+                        delivery_note.clone(),
                         lines.clone(),
                     );
                     if created {

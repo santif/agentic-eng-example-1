@@ -74,6 +74,7 @@ fn base_shipment() -> Shipment {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         base_lines(),
     )
 }
@@ -234,6 +235,7 @@ fn br_shp_004_row_1_valid_picked_weights_0_430_500_540_550_allowed() {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![line(
             "PEAR-CONF",
             "Pears",
@@ -260,6 +262,7 @@ fn br_shp_004_row_2_picked_weight_551g_refused() {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![line(
             "PEAR-CONF",
             "Pears",
@@ -289,6 +292,7 @@ fn br_shp_004_row_3_pieces_for_weighed_line_refused() {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![line(
             "PEAR-CONF",
             "Pears",
@@ -320,6 +324,7 @@ fn br_shp_005_row_1_valid_picked_pieces_0_1_2_allowed() {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![line(
             "OIL-OLIV-1L",
             "Olive oil",
@@ -346,6 +351,7 @@ fn br_shp_005_row_2_picked_pieces_3_exceeds_2_refused() {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![line(
             "OIL-OLIV-1L",
             "Olive oil",
@@ -375,6 +381,7 @@ fn br_shp_005_row_3_grams_for_unit_line_refused() {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![line(
             "OIL-OLIV-1L",
             "Olive oil",
@@ -405,6 +412,7 @@ fn two_line_shipment() -> Shipment {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![
             line(
                 "PEAR-CONF",
@@ -1067,6 +1075,7 @@ fn sample_two_line() -> Shipment {
         d("2026-03-04"),
         ts("2026-03-03T20:00:00Z"),
         addr(),
+        None,
         vec![
             line(
                 "PEAR-CONF",
@@ -1101,6 +1110,7 @@ fn picking_validation_unfulfillable_and_conflict() {
         d("2026-03-06"),
         ts("2026-03-05T20:00:00Z"),
         s.delivery_address.clone(),
+        None,
         s.lines.clone(),
     );
     let s_mar5 = shipment::create_shipment(
@@ -1108,6 +1118,7 @@ fn picking_validation_unfulfillable_and_conflict() {
         d("2026-03-05"),
         ts("2026-03-04T20:00:00Z"),
         s.delivery_address.clone(),
+        None,
         s.lines.clone(),
     );
     let s_mar3 = shipment::create_shipment(
@@ -1115,6 +1126,7 @@ fn picking_validation_unfulfillable_and_conflict() {
         d("2026-03-03"),
         ts("2026-03-02T20:00:00Z"),
         s.delivery_address.clone(),
+        None,
         s.lines.clone(),
     );
     let ordered = shipment::picking_list(
@@ -1422,6 +1434,43 @@ fn dispatch_delivery_and_cancellation_escalation() {
     );
 }
 
+#[test]
+fn shipment_preserves_optional_delivery_note_in_picking_list() {
+    let lines = vec![line(
+        "OIL-OLIV-1L",
+        "Olive oil",
+        SellingMethod::Unit,
+        Quantity::Pieces(2),
+    )];
+    let with_note = shipment::create_shipment(
+        "O-2001".to_owned(),
+        d("2026-03-04"),
+        ts("2026-03-03T20:00:00Z"),
+        addr(),
+        Some("Leave by the back gate".to_owned()),
+        lines.clone(),
+    );
+    let without_note = shipment::create_shipment(
+        "O-2002".to_owned(),
+        d("2026-03-04"),
+        ts("2026-03-03T20:00:00Z"),
+        addr(),
+        None,
+        lines,
+    );
+    assert_eq!(
+        with_note.delivery_note.as_deref(),
+        Some("Leave by the back gate")
+    );
+    assert_eq!(without_note.delivery_note, None);
+
+    let eligible = shipment::picking_list(
+        &[without_note.clone(), with_note.clone()],
+        ts("2026-03-04T07:40:00Z"),
+    );
+    assert_eq!(eligible, vec![with_note, without_note]);
+}
+
 // --- Additional regression guards (clock truncation & UC-007 3d escalation predicates) ---
 
 #[test]
@@ -1436,6 +1485,7 @@ fn same_second_pick_and_dispatch_succeeds_with_second_truncated_system_clock() {
         d("2020-01-02"),
         ts("2020-01-01T20:00:00Z"),
         addr(),
+        None,
         vec![line(
             "PEAR-CONF",
             "Pears",

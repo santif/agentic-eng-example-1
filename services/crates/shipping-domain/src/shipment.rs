@@ -135,6 +135,7 @@ pub struct Shipment {
     pub delivery_date: NaiveDate,
     pub order_cut_off: DateTime<Utc>,
     pub delivery_address: DeliveryAddress,
+    pub delivery_note: Option<String>,
     pub lines: Vec<ShipmentLine>,
     pub stage: ShipmentStage,
 }
@@ -280,12 +281,14 @@ pub fn is_valid_tracking_number(value: &str) -> bool {
 }
 
 /// SHP-R001 Create shipment on Order Confirmed if absent, preserving existing shipment (BR-SHP-001).
+#[allow(clippy::too_many_arguments)]
 pub fn on_order_confirmed(
     existing: Option<&Shipment>,
     order_number: String,
     delivery_date: NaiveDate,
     order_cut_off: DateTime<Utc>,
     delivery_address: DeliveryAddress,
+    delivery_note: Option<String>,
     lines: Vec<ShipmentLine>,
 ) -> (Shipment, bool) {
     if let Some(ship) = existing {
@@ -297,6 +300,7 @@ pub fn on_order_confirmed(
                 delivery_date,
                 order_cut_off,
                 delivery_address,
+                delivery_note,
                 lines,
             ),
             true,
@@ -310,6 +314,7 @@ pub fn create_shipment(
     delivery_date: NaiveDate,
     order_cut_off: DateTime<Utc>,
     delivery_address: DeliveryAddress,
+    delivery_note: Option<String>,
     lines: Vec<ShipmentLine>,
 ) -> Shipment {
     Shipment {
@@ -318,6 +323,7 @@ pub fn create_shipment(
         delivery_date,
         order_cut_off,
         delivery_address,
+        delivery_note,
         lines,
         stage: ShipmentStage::AwaitingPicking,
     }
@@ -837,6 +843,7 @@ mod tests {
                 city: "London".to_owned(),
                 postcode: "SW1A 1AA".to_owned(),
             },
+            None,
             vec![ShipmentLine {
                 product_code: "PEAR-CONF".to_owned(),
                 product_name: "Pears".to_owned(),
@@ -850,6 +857,7 @@ mod tests {
             d("2026-03-04"),
             ts("2026-03-03T20:00:00Z"),
             s1.delivery_address.clone(),
+            None,
             s1.lines.clone(),
         );
         let ordered = picking_list(&[s1, s2.clone()], ts("2026-03-05T07:00:00Z"));

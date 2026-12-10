@@ -62,8 +62,12 @@ where
         &self,
         input: PlaceOrderInput,
     ) -> Result<Order, Failure<PlaceFailureRefusal>> {
-        let fp =
-            fingerprints::place_order(input.delivery_date, &input.delivery_address, &input.lines);
+        let fp = fingerprints::place_order(
+            input.delivery_date,
+            &input.delivery_address,
+            input.delivery_note.as_deref(),
+            &input.lines,
+        );
         command::once(3, || async {
             let now = self.clock.now();
             let mut tx = match self.store.begin().await {
@@ -120,6 +124,7 @@ where
                 input.customer_email.clone(),
                 input.delivery_date,
                 input.delivery_address.clone(),
+                input.delivery_note.clone(),
                 &input.lines,
                 &products,
                 now,
@@ -138,6 +143,7 @@ where
                 input.customer_email.clone(),
                 input.delivery_date,
                 input.delivery_address.clone(),
+                input.delivery_note.clone(),
                 &input.lines,
                 &products,
                 now,

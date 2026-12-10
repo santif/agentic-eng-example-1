@@ -26,6 +26,7 @@ pub enum IncomingEvent {
         delivery_date: NaiveDate,
         order_cut_off: DateTime<Utc>,
         delivery_address: DeliveryAddress,
+        delivery_note: Option<String>,
         lines: Vec<ShipmentLine>,
     },
     OrderCancelled {

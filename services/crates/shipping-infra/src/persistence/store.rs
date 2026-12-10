@@ -55,6 +55,7 @@ struct ShipmentRow {
     street_and_number: String,
     city: String,
     postcode: String,
+    delivery_note: Option<String>,
     picked_at: Option<DateTime<Utc>>,
     carrier_id: Option<String>,
     tracking_number: Option<String>,
@@ -94,7 +95,7 @@ impl ShippingStore for PgShippingStore {
     ) -> Result<Vec<Shipment>, CommitError> {
         let rows = sqlx::query_as::<_, ShipmentRow>(
             "SELECT order_number, version, stage, delivery_date, order_cut_off, \
-                    recipient_name, street_and_number, city, postcode, \
+                    recipient_name, street_and_number, city, postcode, delivery_note, \
                     picked_at, carrier_id, tracking_number, handed_over_at, dispatch_recorded_at, \
                     delivered_at, failure_reason, cancelled_at \
              FROM shipping.shipments \
@@ -188,7 +189,7 @@ impl ShippingTx for PgShippingTx<'static> {
     async fn load_shipment(&mut self, order_number: &str) -> Result<Option<Shipment>, CommitError> {
         let row = sqlx::query_as::<_, ShipmentRow>(
             "SELECT order_number, version, stage, delivery_date, order_cut_off, \
-                    recipient_name, street_and_number, city, postcode, \
+                    recipient_name, street_and_number, city, postcode, delivery_note, \
                     picked_at, carrier_id, tracking_number, handed_over_at, dispatch_recorded_at, \
                     delivered_at, failure_reason, cancelled_at \
              FROM shipping.shipments WHERE order_number = $1",
@@ -221,10 +222,10 @@ impl ShippingTx for PgShippingTx<'static> {
         sqlx::query(
             "INSERT INTO shipping.shipments ( \
                 order_number, version, stage, delivery_date, order_cut_off, \
-                recipient_name, street_and_number, city, postcode, \
+                recipient_name, street_and_number, city, postcode, delivery_note, \
                 picked_at, carrier_id, tracking_number, handed_over_at, dispatch_recorded_at, \
                 delivered_at, failure_reason, cancelled_at \
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
         )
         .bind(&ship.order_number)
         .bind(ship.version)
@@ -235,6 +236,7 @@ impl ShippingTx for PgShippingTx<'static> {
         .bind(&ship.delivery_address.street_and_number)
         .bind(&ship.delivery_address.city)
         .bind(&ship.delivery_address.postcode)
+        .bind(&ship.delivery_note)
         .bind(cols.picked_at)
         .bind(cols.carrier_id)
         .bind(cols.tracking_number)
@@ -594,6 +596,7 @@ fn hydrate_shipment(
             city: r.city,
             postcode: r.postcode,
         },
+        delivery_note: r.delivery_note,
         lines,
     })
 }

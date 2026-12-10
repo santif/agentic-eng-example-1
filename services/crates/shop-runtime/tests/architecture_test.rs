@@ -139,11 +139,27 @@ fn enforces_strict_layer_and_context_boundaries_across_services() {
 #[test]
 fn verifies_no_json_or_jsonb_domain_columns_in_sql_migrations() {
     let root = repo_root();
+    let migrations_dir = root.join("services/migrations");
+    let migrator_src = fs::read_to_string(root.join("services/bins/migrator/src/main.rs"))
+        .expect("read migrator main.rs");
     let mut sql_files = Vec::new();
-    collect_files(&root.join("services/migrations"), "sql", &mut sql_files);
-    assert_eq!(sql_files.len(), 4, "expected 4 context SQL migrations");
+    collect_files(&migrations_dir, "sql", &mut sql_files);
+    assert!(
+        sql_files.len() >= 4,
+        "expected at least 4 context SQL migrations, found {}",
+        sql_files.len()
+    );
 
     for path in sql_files {
+        let rel = path
+            .strip_prefix(&migrations_dir)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        assert!(
+            migrator_src.contains(&format!("migrations/{rel}")),
+            "SQL migration services/migrations/{rel} is not registered in services/bins/migrator/src/main.rs"
+        );
         let content = fs::read_to_string(&path).unwrap().to_ascii_lowercase();
         for token in content.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
             assert!(

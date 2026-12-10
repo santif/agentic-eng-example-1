@@ -231,5 +231,11 @@ mod tests {
                 .unwrap_or_else(|e| panic!("failed decoding {topic}: {e}"));
             assert!(!decoded.event_id().is_empty());
         }
+        // Notifications must stay backwards-compatible when ordering.order-confirmed carries optional delivery_note
+        let raw_note =
+            std::fs::read(samples_dir().join("ordering.order-confirmed-with-note.json")).unwrap();
+        let decoded_note = decode_incoming("ordering.order-confirmed", &raw_note)
+            .expect("decode order-confirmed with optional delivery_note");
+        assert!(!decoded_note.event_id().is_empty());
     }
 }

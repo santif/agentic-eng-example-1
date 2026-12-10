@@ -219,6 +219,8 @@ struct OrderConfirmedInData {
     delivery_date: String,
     order_cut_off: String,
     delivery_address: WireAddress,
+    #[serde(default)]
+    delivery_note: Option<String>,
     lines: Vec<ConfirmedLineInWire>,
 }
 
@@ -275,6 +277,7 @@ pub fn decode_incoming(topic: &str, raw: &[u8]) -> Result<IncomingEvent, String>
                     city: env.data.delivery_address.city,
                     postcode: env.data.delivery_address.postcode,
                 },
+                delivery_note: env.data.delivery_note,
                 lines,
             })
         }
@@ -388,6 +391,18 @@ mod tests {
             let decoded = decode_incoming(topic, raw.as_bytes())
                 .unwrap_or_else(|e| panic!("failed decoding {topic}: {e}"));
             assert!(!decoded.event_id().is_empty());
+            if let IncomingEvent::OrderConfirmed { delivery_note, .. } = decoded {
+                assert_eq!(delivery_note, None);
+            }
+        }
+        let (raw_note, _) = read_json("ordering.order-confirmed-with-note.json");
+        let decoded_note = decode_incoming("ordering.order-confirmed", raw_note.as_bytes())
+            .expect("decode order-confirmed with note");
+        match decoded_note {
+            IncomingEvent::OrderConfirmed { delivery_note, .. } => {
+                assert_eq!(delivery_note.as_deref(), Some("Leave by the back gate"));
+            }
+            other => panic!("expected OrderConfirmed, got {other:?}"),
         }
     }
 }
