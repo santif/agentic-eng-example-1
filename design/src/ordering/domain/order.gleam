@@ -1,11 +1,12 @@
 //// Ordering order aggregate, stage-typed state machine, and pure decision functions.
-//// @implements BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-008, BR-ORD-013, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-GEN-002, UC-001, UC-003, UC-009, UC-010, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009
+//// @implements BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-008, BR-ORD-013, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-ORD-027, BR-GEN-002, UC-001, UC-003, UC-009, UC-010, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009
 
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/set
+import gleam/string
 import ordering/domain/pricing
 import ordering/domain/types.{
   type CancellationReason, type DeliveryAddress, type FailureReason,
@@ -82,6 +83,7 @@ pub type Order {
     placed_at: Timestamp,
     delivery_date: Date,
     delivery_address: DeliveryAddress,
+    delivery_note: Option(String),
     order_cut_off: Timestamp,
     lines: List(OrderLine),
     delivery_fee_cents: Int,
@@ -104,6 +106,7 @@ pub type PlacementViolation {
   PieceCountOutOfBounds(product_code: String)
   MeasureMismatch(product_code: String, selling_method: SellingMethod)
   AddressFieldBlank(field: String)
+  DeliveryNoteInvalid
   OrderCutOffReached(order_cut_off: Timestamp)
 }
 
@@ -182,6 +185,34 @@ pub fn refunded_cents(order: Order) -> Int {
   })
 }
 
+/// Validates optional delivery note form (BR-ORD-027):
+/// 1..=200 Unicode code points (scalar values), neither beginning nor ending with U+0020,
+/// and containing no Unicode control characters (U+0000..=U+001F, U+007F, U+0080..=U+009F).
+/// Does NOT use trim(), so non-U+0020 non-control characters like U+00A0 stay allowed identically across layers.
+pub fn is_valid_delivery_note(value: String) -> Bool {
+  let cps = string.to_utf_codepoints(value)
+  let len = list.length(cps)
+  case len >= 1 && len <= 200 {
+    False -> False
+    True -> {
+      let first_ok = case list.first(cps) {
+        Ok(cp) -> string.utf_codepoint_to_int(cp) != 32
+        Error(Nil) -> False
+      }
+      let last_ok = case list.last(cps) {
+        Ok(cp) -> string.utf_codepoint_to_int(cp) != 32
+        Error(Nil) -> False
+      }
+      first_ok
+      && last_ok
+      && list.all(cps, fn(cp) {
+        let n = string.utf_codepoint_to_int(cp)
+        n >= 32 && n != 127 && !{ n >= 128 && n <= 159 }
+      })
+    }
+  }
+}
+
 /// UC-001 Place an order: accumulates all validation violations first, then enforces BR-ORD-013 minimum value.
 pub fn place(
   order_number: String,
@@ -189,6 +220,7 @@ pub fn place(
   customer_email: String,
   delivery_date: Date,
   delivery_address: DeliveryAddress,
+  delivery_note: Option(String),
   line_inputs: List(OrderLineInput),
   catalogue: Dict(String, Product),
   now: Timestamp,
@@ -204,11 +236,25 @@ pub fn place(
     types.blank_address_fields(delivery_address)
     |> list.map(AddressFieldBlank)
 
+  let delivery_note_violations = case delivery_note {
+    None -> []
+    Some(note) ->
+      case is_valid_delivery_note(note) {
+        True -> []
+        False -> [DeliveryNoteInvalid]
+      }
+  }
+
   let #(line_violations, resolved_lines) =
     validate_lines(line_inputs, catalogue)
 
   let all_violations =
-    list.flatten([cut_off_violations, address_violations, line_violations])
+    list.flatten([
+      cut_off_violations,
+      address_violations,
+      delivery_note_violations,
+      line_violations,
+    ])
 
   case all_violations {
     [_, ..] -> Error(OrderRequestInvalid(all_violations))
@@ -261,6 +307,7 @@ pub fn place(
               placed_at: now,
               delivery_date:,
               delivery_address:,
+              delivery_note:,
               order_cut_off: cut_off,
               lines: order_lines,
               delivery_fee_cents: fee,

@@ -268,6 +268,7 @@ pub fn handle_event(
                 delivery_date:,
                 order_cut_off:,
                 delivery_address:,
+                delivery_note:,
                 lines:,
                 ..,
               ) -> {
@@ -284,6 +285,7 @@ pub fn handle_event(
                         delivery_date,
                         order_cut_off,
                         delivery_address,
+                        delivery_note,
                         lines,
                       ),
                     )

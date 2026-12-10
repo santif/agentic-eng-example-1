@@ -4,7 +4,7 @@
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import httpkit/response.{type Response}
 import ordering/application/use_cases.{
   type CancelFailureRefusal, type CatalogueFailureRefusal,
@@ -20,11 +20,12 @@ import ordering/domain/catalogue.{
 import ordering/domain/order.{
   type Order, type OrderLineInput, type PlacementViolation, AddressFieldBlank,
   BelowMinimumOrderValue, CancelCutOffReached, CancelOrderNotFound, Delivered,
-  Dispatched, Finalized, LineAlreadyRefunded, MeasureMismatch, NoOrderLine,
-  NothingCharged, OrderCutOffReached, OrderLineInput, OrderNotDelivered,
-  OrderRequestInvalid, OrderStageTooLate, OutsideRefundWindow,
-  PieceCountOutOfBounds, ProductNotOnOffer, ProductNotOnOrder, ProductRepeated,
-  RefundOrderNotFound, RefundReasonUnknown, Undelivered, WeightOutOfBounds,
+  DeliveryNoteInvalid, Dispatched, Finalized, LineAlreadyRefunded,
+  MeasureMismatch, NoOrderLine, NothingCharged, OrderCutOffReached,
+  OrderLineInput, OrderNotDelivered, OrderRequestInvalid, OrderStageTooLate,
+  OutsideRefundWindow, PieceCountOutOfBounds, ProductNotOnOffer,
+  ProductNotOnOrder, ProductRepeated, RefundOrderNotFound, RefundReasonUnknown,
+  Undelivered, WeightOutOfBounds,
 }
 import ordering/domain/types.{
   type CancellationReason, type DeliveryAddress, type PickedQuantity,
@@ -41,6 +42,7 @@ pub type PlaceOrderBody {
   PlaceOrderBody(
     delivery_date: Date,
     delivery_address: DeliveryAddress,
+    delivery_note: Option(String),
     lines: List(OrderLineInput),
   )
 }
@@ -92,37 +94,54 @@ pub fn decode_place_order_body(body: String) -> Result(PlaceOrderBody, String) {
   let root_decoder = {
     use date_str <- decode.field("delivery_date", decode.string)
     use delivery_address <- decode.field("delivery_address", addr_decoder)
+    use delivery_note <- decode.optional_field(
+      "delivery_note",
+      None,
+      decode.optional(decode.string),
+    )
     use lines <- decode.field("lines", decode.list(line_decoder))
-    decode.success(#(date_str, delivery_address, lines))
+    decode.success(#(date_str, delivery_address, delivery_note, lines))
   }
   case json.parse(body, root_decoder) {
     Error(_) -> Error("request-unreadable")
-    Ok(#(date_str, delivery_address, lines)) ->
+    Ok(#(date_str, delivery_address, delivery_note, lines)) ->
       case calendar.parse(date_str) {
         Error(_) -> Error("request-unreadable")
         Ok(delivery_date) ->
-          Ok(PlaceOrderBody(delivery_date:, delivery_address:, lines:))
+          Ok(PlaceOrderBody(
+            delivery_date:,
+            delivery_address:,
+            delivery_note:,
+            lines:,
+          ))
       }
   }
 }
 
 pub fn encode_place_order_body(body: PlaceOrderBody) -> Json {
-  json.object([
-    #("delivery_date", json.string(calendar.to_iso(body.delivery_date))),
-    #("delivery_address", encode_address(body.delivery_address)),
-    #(
-      "lines",
-      json.array(body.lines, fn(l) {
-        json.object([
-          #("product_code", json.string(l.product_code)),
-          #(
-            "requested_quantity",
-            encode_requested_quantity(l.requested_quantity),
-          ),
-        ])
-      }),
-    ),
-  ])
+  json.object(
+    list.flatten([
+      [
+        #("delivery_date", json.string(calendar.to_iso(body.delivery_date))),
+        #("delivery_address", encode_address(body.delivery_address)),
+      ],
+      opt_str("delivery_note", body.delivery_note),
+      [
+        #(
+          "lines",
+          json.array(body.lines, fn(l) {
+            json.object([
+              #("product_code", json.string(l.product_code)),
+              #(
+                "requested_quantity",
+                encode_requested_quantity(l.requested_quantity),
+              ),
+            ])
+          }),
+        ),
+      ],
+    ]),
+  )
 }
 
 pub fn decode_line_refund_body(body: String) -> Result(LineRefundBody, String) {
@@ -174,28 +193,36 @@ pub fn decode_offer_status_body(body: String) -> Result(String, String) {
 }
 
 pub fn encode_placed_order(ord: Order) -> Json {
-  json.object([
-    #("order_number", json.string(ord.order_number)),
-    #(
-      "lines",
-      json.array(ord.lines, fn(l) {
-        json.object([
-          #("product_code", json.string(l.product_code)),
-          #("product_name", json.string(l.product_name)),
-          #(
-            "requested_quantity",
-            encode_requested_quantity(l.requested_quantity),
-          ),
-          #("agreed_price_cents", json.int(l.agreed_price_cents)),
-          #("estimated_amount_cents", json.int(l.estimated_amount_cents)),
-        ])
-      }),
-    ),
-    #("delivery_fee_cents", json.int(ord.delivery_fee_cents)),
-    #("estimated_total_cents", json.int(ord.estimated_total_cents)),
-    #("maximum_total_cents", json.int(ord.maximum_total_cents)),
-    #("order_cut_off", json.string(timestamp.to_rfc3339_utc(ord.order_cut_off))),
-  ])
+  json.object(
+    list.flatten([
+      [#("order_number", json.string(ord.order_number))],
+      opt_str("delivery_note", ord.delivery_note),
+      [
+        #(
+          "lines",
+          json.array(ord.lines, fn(l) {
+            json.object([
+              #("product_code", json.string(l.product_code)),
+              #("product_name", json.string(l.product_name)),
+              #(
+                "requested_quantity",
+                encode_requested_quantity(l.requested_quantity),
+              ),
+              #("agreed_price_cents", json.int(l.agreed_price_cents)),
+              #("estimated_amount_cents", json.int(l.estimated_amount_cents)),
+            ])
+          }),
+        ),
+        #("delivery_fee_cents", json.int(ord.delivery_fee_cents)),
+        #("estimated_total_cents", json.int(ord.estimated_total_cents)),
+        #("maximum_total_cents", json.int(ord.maximum_total_cents)),
+        #(
+          "order_cut_off",
+          json.string(timestamp.to_rfc3339_utc(ord.order_cut_off)),
+        ),
+      ],
+    ]),
+  )
 }
 
 pub fn encode_cancellation(
@@ -356,6 +383,9 @@ pub fn encode_order_view(ord: Order, now: Timestamp) -> Json {
       [
         #("delivery_date", json.string(calendar.to_iso(ord.delivery_date))),
         #("delivery_address", encode_address(ord.delivery_address)),
+      ],
+      opt_str("delivery_note", ord.delivery_note),
+      [
         #(
           "order_cut_off",
           json.string(timestamp.to_rfc3339_utc(ord.order_cut_off)),
@@ -516,6 +546,11 @@ fn encode_violation(v: PlacementViolation) -> Json {
       json.object([
         #("violation", json.string("address-field-blank")),
         #("field", json.string(field)),
+      ])
+    DeliveryNoteInvalid ->
+      json.object([
+        #("violation", json.string("delivery-note-invalid")),
+        #("field", json.string("delivery_note")),
       ])
     OrderCutOffReached(cut_off) ->
       json.object([

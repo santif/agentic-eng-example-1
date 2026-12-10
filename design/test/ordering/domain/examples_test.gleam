@@ -1,19 +1,21 @@
-//// One domain test per `# Examples` row across BR-ORD-001 through BR-ORD-026 (85 rows).
+//// One domain test per `# Examples` row across BR-ORD-001 through BR-ORD-027 (97 rows).
 
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
 import ordering/domain/catalogue.{
   ProductCodeBlank, ProductCodeTaken, ProductNameBlank, ProductNotFound,
   ProductPriceBelowOneCent, SellingMethodUnknown,
 }
 import ordering/domain/order.{
   type Order, AddressFieldBlank, BelowMinimumOrderValue, CancelCutOffReached,
-  Cancelled, Confirmed, Delivered, LineAlreadyRefunded, MeasureMismatch,
-  NoOrderLine, NothingCharged, OrderCancelledEvent, OrderConfirmedEvent,
-  OrderCutOffReached, OrderLineInput, OrderNotDelivered, OrderRequestInvalid,
-  OrderUndeliveredEvent, OutsideRefundWindow, PieceCountOutOfBounds,
-  ProductNotOnOffer, ProductRepeated, RefundGrantedEvent, WeightOutOfBounds,
+  Cancelled, Confirmed, Delivered, DeliveryNoteInvalid, LineAlreadyRefunded,
+  MeasureMismatch, NoOrderLine, NothingCharged, OrderCancelledEvent,
+  OrderConfirmedEvent, OrderCutOffReached, OrderLineInput, OrderNotDelivered,
+  OrderRequestInvalid, OrderUndeliveredEvent, OutsideRefundWindow,
+  PieceCountOutOfBounds, ProductNotOnOffer, ProductRepeated, RefundGrantedEvent,
+  WeightOutOfBounds,
 }
 import ordering/domain/pricing
 import ordering/domain/types.{
@@ -61,6 +63,7 @@ fn placed_worked_order() -> Order {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [
         OrderLineInput("PEAR-CONF", RequestedGrams(500)),
         OrderLineInput("APPL-GALA", RequestedGrams(500)),
@@ -110,6 +113,7 @@ fn delivered_four_line_order() -> Order {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [
         OrderLineInput("PEAR-CONF", RequestedGrams(500)),
         OrderLineInput("APPL-GALA", RequestedGrams(500)),
@@ -179,6 +183,7 @@ pub fn br_ord_002_row_1_one_line_allowed_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("ITEM-1500", RequestedPieces(1))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -197,6 +202,7 @@ pub fn br_ord_002_row_3_zero_lines_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -218,6 +224,7 @@ pub fn br_ord_003_row_2_duplicate_code_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [
         OrderLineInput("PEAR-CONF", RequestedGrams(500)),
         OrderLineInput("PEAR-CONF", RequestedGrams(500)),
@@ -238,6 +245,7 @@ pub fn br_ord_004_row_1_on_offer_product_allowed_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [
         OrderLineInput("PEAR-CONF", RequestedGrams(500)),
         OrderLineInput("ITEM-1500", RequestedPieces(1)),
@@ -260,6 +268,7 @@ pub fn br_ord_004_row_2_withdrawn_product_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("PEAR-CONF", RequestedGrams(500))],
       cat,
       ts("2026-03-02T10:15:00Z"),
@@ -274,6 +283,7 @@ pub fn br_ord_004_row_3_unregistered_product_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("FIG-FRESH", RequestedGrams(500))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -302,6 +312,7 @@ pub fn br_ord_005_row_3_non_multiple_520g_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("PEAR-CONF", RequestedGrams(520))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -329,6 +340,7 @@ pub fn br_ord_006_row_2_zero_pieces_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("OIL-OLIV-1L", RequestedPieces(0))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -360,6 +372,7 @@ pub fn br_ord_008_row_1_tue_1959_for_wed_4_mar_allowed_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("ITEM-1500", RequestedPieces(1))],
       base_catalogue(),
       ts("2026-03-03T19:59:00Z"),
@@ -373,6 +386,7 @@ pub fn br_ord_008_row_2_tue_2000_for_wed_4_mar_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("ITEM-1500", RequestedPieces(1))],
       base_catalogue(),
       ts("2026-03-03T20:00:00Z"),
@@ -389,6 +403,7 @@ pub fn br_ord_008_row_3_tue_1000_for_same_day_tue_3_mar_refused_test() {
       "ada@example.com",
       d("2026-03-03"),
       valid_addr(),
+      None,
       [OrderLineInput("ITEM-1500", RequestedPieces(1))],
       base_catalogue(),
       ts("2026-03-03T10:00:00Z"),
@@ -406,6 +421,7 @@ pub fn br_ord_008_row_4_tue_2030_for_thu_5_mar_allowed_test() {
       "ada@example.com",
       d("2026-03-05"),
       valid_addr(),
+      None,
       [OrderLineInput("ITEM-1500", RequestedPieces(1))],
       base_catalogue(),
       ts("2026-03-03T20:30:00Z"),
@@ -509,6 +525,7 @@ pub fn br_ord_013_row_1_exact_1500_cents_allowed_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("ITEM-1500", RequestedPieces(1))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -523,6 +540,7 @@ pub fn br_ord_013_row_2_1499_cents_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("ITEM-1499", RequestedPieces(1))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -564,6 +582,7 @@ pub fn br_ord_015_row_2_10kg_at_200_max_2200_and_2690_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("POT-10K", RequestedGrams(10_000))],
       cat,
       ts("2026-03-02T10:15:00Z"),
@@ -586,6 +605,7 @@ pub fn br_ord_015_row_3_50g_penny_plus_4000_piece_max_4000_and_free_delivery_tes
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [
         OrderLineInput("HERB-1C", RequestedGrams(50)),
         OrderLineInput("HAMP-40", RequestedPieces(1)),
@@ -622,6 +642,7 @@ pub fn br_ord_016_row_2_1g_at_1c_and_0_pieces_free_delivery_final_0_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [
         OrderLineInput("HERB-1C", RequestedGrams(50)),
         OrderLineInput("HAMP-40", RequestedPieces(1)),
@@ -782,6 +803,7 @@ pub fn br_ord_020_row_3_parcel_lost_zero_final_total_no_refund_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [
         OrderLineInput("HERB-1C", RequestedGrams(50)),
         OrderLineInput("HAMP-40", RequestedPieces(1)),
@@ -931,6 +953,7 @@ pub fn br_ord_022_row_2_blank_or_whitespace_address_fields_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       DeliveryAddress("", "   ", "London", "SW1A 1AA"),
+      None,
       [OrderLineInput("ITEM-1500", RequestedPieces(1))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -1032,6 +1055,7 @@ pub fn br_ord_026_row_1_weighed_product_grams_allowed_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [
         OrderLineInput("PEAR-CONF", RequestedGrams(500)),
         OrderLineInput("ITEM-1500", RequestedPieces(1)),
@@ -1048,6 +1072,7 @@ pub fn br_ord_026_row_2_weighed_product_pieces_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("PEAR-CONF", RequestedPieces(3))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -1063,6 +1088,7 @@ pub fn br_ord_026_row_3_unit_product_pieces_allowed_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
@@ -1076,9 +1102,216 @@ pub fn br_ord_026_row_4_unit_product_grams_refused_test() {
       "ada@example.com",
       d("2026-03-04"),
       valid_addr(),
+      None,
       [OrderLineInput("OIL-OLIV-1L", RequestedGrams(500))],
       base_catalogue(),
       ts("2026-03-02T10:15:00Z"),
     )
     == Error(OrderRequestInvalid([MeasureMismatch("OIL-OLIV-1L", Unit)]))
+}
+
+// --- BR-ORD-027 (12 rows) ---
+
+pub fn br_ord_027_row_1_omitted_delivery_note_allowed_test() {
+  let assert Ok(#(ord, _)) =
+    order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      None,
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+  assert ord.delivery_note == None
+}
+
+pub fn br_ord_027_row_2_normal_delivery_note_allowed_test() {
+  let note = "Leave by the back gate"
+  assert order.is_valid_delivery_note(note)
+  let assert Ok(#(ord, _)) =
+    order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some(note),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+  assert ord.delivery_note == Some(note)
+}
+
+pub fn br_ord_027_row_3_single_code_point_allowed_test() {
+  assert order.is_valid_delivery_note("A")
+  let assert Ok(#(ord, _)) =
+    order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some("A"),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+  assert ord.delivery_note == Some("A")
+}
+
+pub fn br_ord_027_row_4_200_code_points_199_graphemes_allowed_test() {
+  let note = string.repeat("a", 198) <> "e\u{0301}"
+  assert list.length(string.to_utf_codepoints(note)) == 200
+  assert string.length(note) == 199
+  assert order.is_valid_delivery_note(note)
+  let assert Ok(#(ord, _)) =
+    order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some(note),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+  assert ord.delivery_note == Some(note)
+}
+
+pub fn br_ord_027_row_5_201_code_points_200_graphemes_refused_test() {
+  let note = string.repeat("a", 199) <> "e\u{0301}"
+  assert list.length(string.to_utf_codepoints(note)) == 201
+  assert string.length(note) == 200
+  assert !order.is_valid_delivery_note(note)
+  assert order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some(note),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+    == Error(OrderRequestInvalid([DeliveryNoteInvalid]))
+}
+
+pub fn br_ord_027_row_6_empty_delivery_note_refused_test() {
+  assert !order.is_valid_delivery_note("")
+  assert order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some(""),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+    == Error(OrderRequestInvalid([DeliveryNoteInvalid]))
+}
+
+pub fn br_ord_027_row_7_leading_ascii_space_refused_test() {
+  assert !order.is_valid_delivery_note(" Leave by the back gate")
+  assert order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some(" Leave by the back gate"),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+    == Error(OrderRequestInvalid([DeliveryNoteInvalid]))
+}
+
+pub fn br_ord_027_row_8_trailing_ascii_space_refused_test() {
+  assert !order.is_valid_delivery_note("Leave by the back gate ")
+  assert order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some("Leave by the back gate "),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+    == Error(OrderRequestInvalid([DeliveryNoteInvalid]))
+}
+
+pub fn br_ord_027_row_9_leading_and_trailing_nbsp_allowed_test() {
+  let note = "\u{00A0}Ring bell\u{00A0}"
+  assert order.is_valid_delivery_note(note)
+  let assert Ok(#(ord, _)) =
+    order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some(note),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+  assert ord.delivery_note == Some(note)
+}
+
+pub fn br_ord_027_row_10_c0_control_newline_refused_test() {
+  assert !order.is_valid_delivery_note("Line 1\nLine 2")
+  assert order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some("Line 1\nLine 2"),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+    == Error(OrderRequestInvalid([DeliveryNoteInvalid]))
+}
+
+pub fn br_ord_027_row_11_del_control_refused_test() {
+  assert !order.is_valid_delivery_note("Ring\u{007F}bell")
+  assert order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some("Ring\u{007F}bell"),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+    == Error(OrderRequestInvalid([DeliveryNoteInvalid]))
+}
+
+pub fn br_ord_027_row_12_c1_control_nel_refused_test() {
+  assert !order.is_valid_delivery_note("Ring\u{0085}bell")
+  assert order.place(
+      "O-1",
+      "CUST-1",
+      "ada@example.com",
+      d("2026-03-04"),
+      valid_addr(),
+      Some("Ring\u{0085}bell"),
+      [OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
+      base_catalogue(),
+      ts("2026-03-02T10:15:00Z"),
+    )
+    == Error(OrderRequestInvalid([DeliveryNoteInvalid]))
 }

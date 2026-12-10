@@ -24,6 +24,7 @@ fn sample_shipment() -> shipment.Shipment {
     d,
     co,
     DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+    None,
     [
       ShipmentLine("PEAR-CONF", "Pears", Weighed, Grams(500), None),
       ShipmentLine("OIL-OLIV-1L", "Olive oil", Unit, Pieces(2), None),
@@ -51,6 +52,7 @@ pub fn picking_validation_unfulfillable_and_conflict_test() {
       d_mar6,
       co_mar5,
       s.delivery_address,
+      None,
       s.lines,
     )
   let s_mar5 =
@@ -59,6 +61,7 @@ pub fn picking_validation_unfulfillable_and_conflict_test() {
       d_mar5,
       co_mar4,
       s.delivery_address,
+      None,
       s.lines,
     )
   let s_mar3 =
@@ -67,6 +70,7 @@ pub fn picking_validation_unfulfillable_and_conflict_test() {
       d_mar3,
       co_mar2,
       s.delivery_address,
+      None,
       s.lines,
     )
   let assert Ok(t_mar5_morning) = timestamp.parse("2026-03-05T07:00:00Z")
@@ -343,4 +347,30 @@ pub fn dispatch_delivery_and_cancellation_escalation_test() {
       t_deliver,
     )
     == Error(DeliveryOutcomeConflict)
+}
+
+pub fn shipment_preserves_optional_delivery_note_in_picking_list_test() {
+  let assert Ok(d) = calendar.parse("2026-03-04")
+  let assert Ok(co) = timestamp.parse("2026-03-03T20:00:00Z")
+  let assert Ok(after_co) = timestamp.parse("2026-03-04T07:40:00Z")
+  let lines = [ShipmentLine("OIL-OLIV-1L", "Olive oil", Unit, Pieces(2), None)]
+  let addr = DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA")
+
+  let with_note =
+    shipment.create_shipment(
+      "O-2001",
+      d,
+      co,
+      addr,
+      Some("Leave by the back gate"),
+      lines,
+    )
+  let without_note =
+    shipment.create_shipment("O-2002", d, co, addr, None, lines)
+
+  assert with_note.delivery_note == Some("Leave by the back gate")
+  assert without_note.delivery_note == None
+
+  let eligible = shipment.picking_list([without_note, with_note], after_co)
+  assert eligible == [with_note, without_note]
 }

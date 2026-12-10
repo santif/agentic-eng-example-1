@@ -84,6 +84,7 @@ pub type IncomingEvent {
     delivery_date: Date,
     order_cut_off: Timestamp,
     delivery_address: DeliveryAddress,
+    delivery_note: Option(String),
     lines: List(ShipmentLine),
   )
   OrderCancelledIn(event_id: String, order_number: String)

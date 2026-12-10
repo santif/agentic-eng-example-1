@@ -21,13 +21,15 @@ import httpkit/response
 import notifications/application/ports as ntf_ports
 import notifications/domain/recipient
 import notifications/infra/messaging/subscription as ntf_sub
+import ordering/application/fingerprints as ord_fp
 import ordering/application/ports as ord_ports
 import ordering/application/use_cases as ord_uc
 import ordering/domain/order.{
-  type Order, BelowMinimumOrderValue, CancelCutOffReached, Delivered, Finalized,
-  Order, OrderCancelledEvent, OrderConfirmedEvent, OrderLine, OrderPlacedEvent,
-  OrderRequestInvalid, OrderTotalFinalizedEvent, OrderUndeliveredEvent,
-  OutsideRefundWindow, RefundGrantedEvent, WeightOutOfBounds,
+  type Order, BelowMinimumOrderValue, CancelCutOffReached, Delivered,
+  DeliveryNoteInvalid, Finalized, Order, OrderCancelledEvent,
+  OrderConfirmedEvent, OrderLine, OrderPlacedEvent, OrderRequestInvalid,
+  OrderTotalFinalizedEvent, OrderUndeliveredEvent, OutsideRefundWindow,
+  RefundGrantedEvent, WeightOutOfBounds,
 }
 import ordering/domain/types.{
   type DeliveryAddress, type PaymentFacts, type RefundRecord, CustomerRequest,
@@ -96,6 +98,7 @@ pub fn shared_fixtures_match_contract_request_samples_test() {
     ord_http.encode_place_order_body(ord_http.PlaceOrderBody(
       delivery_date: wx.delivery_date,
       delivery_address: wx.delivery_address,
+      delivery_note: None,
       lines: wx.order_lines,
     ))
     |> json.to_string
@@ -143,7 +146,7 @@ fn verify_event_samples() -> List(String) {
   let #(_, _, enc1) = ord_events.encode_event(id1, OrderPlacedEvent(ord1))
   assert_json_equal(f1, raw1, enc1)
 
-  // 2. ordering.order-confirmed.json
+  // 2. ordering.order-confirmed.json (without delivery_note)
   let f2 = "events/ordering.order-confirmed.json"
   let raw2 = read_sample(f2)
   let assert Ok(shp_ports.OrderConfirmedIn(
@@ -152,8 +155,10 @@ fn verify_event_samples() -> List(String) {
     delivery_date: dd2,
     order_cut_off: co2,
     delivery_address: da2,
+    delivery_note: dn2,
     lines: slines2,
   )) = shp_events.decode_order_confirmed(raw2)
+  assert dn2 == None
   let assert Ok(ntf_ports.OrderConfirmedIn(occurred_at: occ2, ..)) =
     ntf_sub.decode_order_confirmed(raw2)
   let ord_lines2 =
@@ -186,6 +191,7 @@ fn verify_event_samples() -> List(String) {
         city: da2.city,
         postcode: da2.postcode,
       ),
+      delivery_note: dn2,
       order_cut_off: co2,
       lines: ord_lines2,
       delivery_fee_cents: 0,
@@ -200,6 +206,58 @@ fn verify_event_samples() -> List(String) {
     )
   let #(_, _, enc2) = ord_events.encode_event(id2, OrderConfirmedEvent(ord2))
   assert_json_equal(f2, raw2, enc2)
+
+  // 2b. ordering.order-confirmed-with-note.json (with optional delivery_note)
+  let f2b = "events/ordering.order-confirmed-with-note.json"
+  let raw2b = read_sample(f2b)
+  let assert Ok(shp_ports.OrderConfirmedIn(
+    event_id: id2b,
+    order_number: onum2b,
+    delivery_date: dd2b,
+    order_cut_off: co2b,
+    delivery_address: da2b,
+    delivery_note: dn2b,
+    lines: slines2b,
+  )) = shp_events.decode_order_confirmed(raw2b)
+  assert dn2b == Some("Leave by the back gate")
+  let assert Ok(ntf_ports.OrderConfirmedIn(occurred_at: occ2b, ..)) =
+    ntf_sub.decode_order_confirmed(raw2b)
+  let ord_lines2b =
+    list.map(slines2b, fn(sl) {
+      let #(method, rq) = case sl.requested_quantity {
+        Grams(g) -> #(Weighed, RequestedGrams(g))
+        Pieces(p) -> #(Unit, RequestedPieces(p))
+      }
+      OrderLine(
+        product_code: sl.product_code,
+        product_name: sl.product_name,
+        selling_method: method,
+        requested_quantity: rq,
+        agreed_price_cents: 0,
+        estimated_amount_cents: 0,
+        picked_quantity: None,
+        final_amount_cents: None,
+      )
+    })
+  let ord2b =
+    Order(
+      ..ord2,
+      order_number: onum2b,
+      placed_at: occ2b,
+      delivery_date: dd2b,
+      delivery_address: DeliveryAddress(
+        recipient_name: da2b.recipient_name,
+        street_and_number: da2b.street_and_number,
+        city: da2b.city,
+        postcode: da2b.postcode,
+      ),
+      delivery_note: dn2b,
+      order_cut_off: co2b,
+      lines: ord_lines2b,
+      stage: order.Confirmed(confirmed_at: occ2b),
+    )
+  let #(_, _, enc2b) = ord_events.encode_event(id2b, OrderConfirmedEvent(ord2b))
+  assert_json_equal(f2b, raw2b, enc2b)
 
   // 3. ordering.order-cancelled.json
   let f3 = "events/ordering.order-cancelled.json"
@@ -266,6 +324,7 @@ fn verify_event_samples() -> List(String) {
       placed_at: occ4,
       delivery_date: dummy_dd4,
       delivery_address: DeliveryAddress("", "", "", ""),
+      delivery_note: None,
       order_cut_off: occ4,
       lines: ord_lines4,
       delivery_fee_cents: fee4,
@@ -490,6 +549,7 @@ fn verify_event_samples() -> List(String) {
   [
     f1,
     f2,
+    f2b,
     f3,
     f4,
     f5,
@@ -517,8 +577,39 @@ fn verify_internal_http_samples() -> List(String) {
   let f18 = "http/ordering-place-order-request.json"
   let raw18 = read_sample(f18)
   let assert Ok(place_body) = ord_http.decode_place_order_body(raw18)
+  assert place_body.delivery_note == None
   let enc18 = ord_http.encode_place_order_body(place_body) |> json.to_string
   assert_json_equal(f18, raw18, enc18)
+
+  // 18b. http/ordering-place-order-request-with-note.json
+  let f18b = "http/ordering-place-order-request-with-note.json"
+  let raw18b = read_sample(f18b)
+  let assert Ok(place_body_note) = ord_http.decode_place_order_body(raw18b)
+  assert place_body_note.delivery_note == Some("Leave by the back gate")
+  let enc18b =
+    ord_http.encode_place_order_body(place_body_note) |> json.to_string
+  assert_json_equal(f18b, raw18b, enc18b)
+
+  // 18c. http/ordering-place-order-request-null-note.json -> treated identically to omitted (incl. fingerprint!)
+  let f18c = "http/ordering-place-order-request-null-note.json"
+  let raw18c = read_sample(f18c)
+  let assert Ok(place_body_null) = ord_http.decode_place_order_body(raw18c)
+  assert place_body_null == place_body
+  assert ord_fp.place_order(
+      place_body_null.delivery_date,
+      place_body_null.delivery_address,
+      place_body_null.delivery_note,
+      place_body_null.lines,
+    )
+    == ord_fp.place_order(
+      place_body.delivery_date,
+      place_body.delivery_address,
+      place_body.delivery_note,
+      place_body.lines,
+    )
+  let enc18c =
+    ord_http.encode_place_order_body(place_body_null) |> json.to_string
+  assert_json_equal(f18c, raw18, enc18c)
 
   // 19. http/ordering-placed-order-response.json
   let f19 = "http/ordering-placed-order-response.json"
@@ -527,12 +618,28 @@ fn verify_internal_http_samples() -> List(String) {
   let enc19 = ord_http.encode_placed_order(ord19) |> json.to_string
   assert_json_equal(f19, raw19, enc19)
 
+  // 19b. http/ordering-placed-order-response-with-note.json
+  let f19b = "http/ordering-placed-order-response-with-note.json"
+  let raw19b = read_sample(f19b)
+  let ord19b = decode_placed_order_response(raw19b)
+  assert ord19b.delivery_note == Some("Leave by the back gate")
+  let enc19b = ord_http.encode_placed_order(ord19b) |> json.to_string
+  assert_json_equal(f19b, raw19b, enc19b)
+
   // 20. http/ordering-order-view-delivered.json
   let f20 = "http/ordering-order-view-delivered.json"
   let raw20 = read_sample(f20)
   let #(ord20, now20) = decode_order_view_delivered(raw20)
   let enc20 = ord_http.encode_order_view(ord20, now20) |> json.to_string
   assert_json_equal(f20, raw20, enc20)
+
+  // 20b. http/ordering-order-view-with-note.json
+  let f20b = "http/ordering-order-view-with-note.json"
+  let raw20b = read_sample(f20b)
+  let #(ord20b, now20b) = decode_order_view_delivered(raw20b)
+  assert ord20b.delivery_note == Some("Leave by the back gate")
+  let enc20b = ord_http.encode_order_view(ord20b, now20b) |> json.to_string
+  assert_json_equal(f20b, raw20b, enc20b)
 
   // 21. http/billing-attempt-authorized.json
   let f21 = "http/billing-attempt-authorized.json"
@@ -548,6 +655,13 @@ fn verify_internal_http_samples() -> List(String) {
   let enc22 = shp_http.encode_picking_list(shipments22) |> json.to_string
   assert_json_equal(f22, raw22, enc22)
 
+  // 22b. http/shipping-picking-list-with-note.json
+  let f22b = "http/shipping-picking-list-with-note.json"
+  let raw22b = read_sample(f22b)
+  let shipments22b = decode_picking_list(raw22b)
+  let enc22b = shp_http.encode_picking_list(shipments22b) |> json.to_string
+  assert_json_equal(f22b, raw22b, enc22b)
+
   // 23. http/shipping-picking-result-request.json
   let f23 = "http/shipping-picking-result-request.json"
   let raw23 = read_sample(f23)
@@ -555,7 +669,7 @@ fn verify_internal_http_samples() -> List(String) {
   let enc23 = shp_http.encode_picking_result_body(pick_lines) |> json.to_string
   assert_json_equal(f23, raw23, enc23)
 
-  [f18, f19, f20, f21, f22, f23]
+  [f18, f18b, f18c, f19, f19b, f20, f20b, f21, f22, f22b, f23]
 }
 
 // ============================================================================
@@ -748,7 +862,28 @@ fn verify_refusal_samples() -> List(String) {
     ).body
   assert_json_equal(f36, raw36, enc36)
 
-  [f29, f30, f31, f32, f33, f34, f35, f36]
+  // 32b. refusal-order-request-invalid-delivery-note.json
+  let f32b = "http/refusal-order-request-invalid-delivery-note.json"
+  let raw32b = read_sample(f32b)
+  let assert Ok(#("order-request-invalid", vs32b)) =
+    json.parse(raw32b, {
+      use code <- decode.field("refusal", decode.string)
+      let vd = {
+        use v <- decode.field("violation", decode.string)
+        use field <- decode.field("field", decode.string)
+        decode.success(#(v, field))
+      }
+      use vs <- decode.field("violations", decode.list(vd))
+      decode.success(#(code, vs))
+    })
+  assert vs32b == [#("delivery-note-invalid", "delivery_note")]
+  let enc32b =
+    ord_http.place_failure_response(
+      Refusal(ord_uc.PlaceInvalid(OrderRequestInvalid([DeliveryNoteInvalid]))),
+    ).body
+  assert_json_equal(f32b, raw32b, enc32b)
+
+  [f29, f30, f31, f32, f32b, f33, f34, f35, f36]
 }
 
 // ============================================================================
@@ -863,6 +998,7 @@ fn decode_order_placed_full(raw: String) -> #(String, Order) {
       placed_at: env.occurred_at,
       delivery_date: dd,
       delivery_address: addr,
+      delivery_note: None,
       order_cut_off: co,
       lines:,
       delivery_fee_cents: fee,
@@ -1012,14 +1148,20 @@ fn decode_placed_order_response(raw: String) -> Order {
   }
   let root = {
     use onum <- decode.field("order_number", decode.string)
+    use delivery_note <- decode.optional_field(
+      "delivery_note",
+      None,
+      decode.optional(decode.string),
+    )
     use lines <- decode.field("lines", decode.list(line_d))
     use fee <- decode.field("delivery_fee_cents", decode.int)
     use est_t <- decode.field("estimated_total_cents", decode.int)
     use max_t <- decode.field("maximum_total_cents", decode.int)
     use co_s <- decode.field("order_cut_off", decode.string)
-    decode.success(#(onum, lines, fee, est_t, max_t, co_s))
+    decode.success(#(onum, delivery_note, lines, fee, est_t, max_t, co_s))
   }
-  let assert Ok(#(onum, lines, fee, est_t, max_t, co_s)) = json.parse(raw, root)
+  let assert Ok(#(onum, delivery_note, lines, fee, est_t, max_t, co_s)) =
+    json.parse(raw, root)
   let assert Ok(co) = timestamp.parse(co_s)
   let assert Ok(dummy_dd19) = calendar.parse("2026-03-04")
   Order(
@@ -1029,6 +1171,7 @@ fn decode_placed_order_response(raw: String) -> Order {
     placed_at: co,
     delivery_date: dummy_dd19,
     delivery_address: DeliveryAddress("", "", "", ""),
+    delivery_note:,
     order_cut_off: co,
     lines:,
     delivery_fee_cents: fee,
@@ -1129,6 +1272,11 @@ fn decode_order_view_delivered(raw: String) -> #(Order, timestamp.Timestamp) {
     use onum <- decode.field("order_number", decode.string)
     use dd_s <- decode.field("delivery_date", decode.string)
     use addr <- decode.field("delivery_address", address_decoder())
+    use dn <- decode.optional_field(
+      "delivery_note",
+      None,
+      decode.optional(decode.string),
+    )
     use co_s <- decode.field("order_cut_off", decode.string)
     use lines <- decode.field("lines", decode.list(line_d))
     use totals <- decode.field("totals", totals_d)
@@ -1138,10 +1286,7 @@ fn decode_order_view_delivered(raw: String) -> #(Order, timestamp.Timestamp) {
     use hist <- decode.field("history", decode.list(hist_d))
     use latest_s <- decode.field("latest_event_at", decode.string)
     decode.success(#(
-      onum,
-      dd_s,
-      addr,
-      co_s,
+      #(onum, dd_s, addr, dn, co_s),
       lines,
       totals,
       pay,
@@ -1152,10 +1297,7 @@ fn decode_order_view_delivered(raw: String) -> #(Order, timestamp.Timestamp) {
     ))
   }
   let assert Ok(#(
-    onum,
-    dd_s,
-    addr,
-    co_s,
+    #(onum, dd_s, addr, dn, co_s),
     lines,
     #(fee, est, max, fin),
     #(pay_st_s, dr, auth, cap, rel),
@@ -1209,6 +1351,7 @@ fn decode_order_view_delivered(raw: String) -> #(Order, timestamp.Timestamp) {
       placed_at: co,
       delivery_date: dd,
       delivery_address: addr,
+      delivery_note: dn,
       order_cut_off: co,
       lines:,
       delivery_fee_cents: fee,
@@ -1290,8 +1433,13 @@ fn decode_picking_list(raw: String) -> List(Shipment) {
   let ship_d = {
     use onum <- decode.field("order_number", decode.string)
     use dd_s <- decode.field("delivery_date", decode.string)
+    use dn <- decode.optional_field(
+      "delivery_note",
+      None,
+      decode.optional(decode.string),
+    )
     use lines <- decode.field("lines", decode.list(line_d))
-    decode.success(#(onum, dd_s, lines))
+    decode.success(#(onum, dd_s, dn, lines))
   }
   let root = {
     use shipments <- decode.field("shipments", decode.list(ship_d))
@@ -1300,7 +1448,7 @@ fn decode_picking_list(raw: String) -> List(Shipment) {
   let assert Ok(raw_shipments) = json.parse(raw, root)
   let assert Ok(dummy_ts) = timestamp.parse("2026-03-03T20:00:00Z")
   list.map(raw_shipments, fn(s) {
-    let #(onum, dd_s, raw_lines) = s
+    let #(onum, dd_s, dn, raw_lines) = s
     let assert Ok(dd) = calendar.parse(dd_s)
     let lines =
       list.map(raw_lines, fn(l) {
@@ -1326,6 +1474,7 @@ fn decode_picking_list(raw: String) -> List(Shipment) {
       delivery_date: dd,
       order_cut_off: dummy_ts,
       delivery_address: shipment.DeliveryAddress("", "", "", ""),
+      delivery_note: dn,
       lines:,
       stage: AwaitingPicking,
     )

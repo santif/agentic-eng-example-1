@@ -9,6 +9,7 @@ import gleam/dict
 import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/string
 import httpkit/request.{type Request, Get, Post, Put, Request}
 import memstore/bus
@@ -79,6 +80,7 @@ fn place_wx(
     ord_http.encode_place_order_body(ord_http.PlaceOrderBody(
       delivery_date: wx.delivery_date,
       delivery_address: wx.delivery_address,
+      delivery_note: None,
       lines: wx.order_lines,
     ))
     |> json.to_string
@@ -871,5 +873,187 @@ pub fn duplicate_event_delivery_is_no_op_across_all_four_contexts_test() {
     == ntf_emails_before
   assert list.length(simulator.received_instructions(site.billing.provider))
     == provider_calls_before
+  shop.stop(site)
+}
+
+pub fn delivery_note_null_idempotence_and_shipping_propagation_test() {
+  let #(site, actors, wx) = setup_site_with_catalogue()
+
+  // 1. Place order without delivery_note, then replay with explicit `"delivery_note": null`
+  //    under the same Idempotency-Key -> MUST replay 201 (not 409)!
+  let r_absent = place_wx(site, actors, wx, "REQ-DN-NULL")
+  assert r_absent.status == 201
+  assert !string.contains(r_absent.body, "delivery_note")
+
+  let null_body =
+    "{\"delivery_date\":\"2026-03-04\",\"delivery_address\":{\"recipient_name\":\"Ada Lovelace\",\"street_and_number\":\"12 High St\",\"city\":\"London\",\"postcode\":\"SW1A 1AA\"},\"delivery_note\":null,\"lines\":[{\"product_code\":\"PEAR-CONF\",\"requested_quantity\":{\"grams\":500}},{\"product_code\":\"APPL-GALA\",\"requested_quantity\":{\"grams\":500}},{\"product_code\":\"OIL-OLIV-1L\",\"requested_quantity\":{\"pieces\":2}}]}"
+  let r_null_replay =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/ordering/orders",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("x-customer-email", actors.customer.email),
+          #("idempotency-key", "REQ-DN-NULL"),
+        ],
+        null_body,
+      ),
+    )
+  assert r_null_replay.status == 201
+  assert r_null_replay.body == r_absent.body
+
+  // Replaying same Idempotency-Key with a non-null note conflicts (409)!
+  let with_note_body =
+    ord_http.encode_place_order_body(ord_http.PlaceOrderBody(
+      delivery_date: wx.delivery_date,
+      delivery_address: wx.delivery_address,
+      delivery_note: Some("Leave by the back gate"),
+      lines: wx.order_lines,
+    ))
+    |> json.to_string
+  let r_conflict =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/ordering/orders",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("x-customer-email", actors.customer.email),
+          #("idempotency-key", "REQ-DN-NULL"),
+        ],
+        with_note_body,
+      ),
+    )
+  assert r_conflict.status == 409
+  assert string.contains(r_conflict.body, "request-identifier-conflict")
+
+  // 2. Place a second order WITH a delivery note -> visible in UC-001, UC-010, and UC-005!
+  let r_with_note =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/ordering/orders",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("x-customer-email", actors.customer.email),
+          #("idempotency-key", "REQ-DN-WITH"),
+        ],
+        with_note_body,
+      ),
+    )
+  assert r_with_note.status == 201
+  assert string.contains(r_with_note.body, "Leave by the back gate")
+  let assert Ok(Nil) = shop.settle(site)
+
+  // Track O-1002 (with note) and O-1001 (without note)
+  let track_with =
+    shop.handle_http(
+      site,
+      Request(
+        method: Get,
+        path: "/ordering/orders/O-1002",
+        headers: [#("x-customer-id", actors.customer.sub)],
+        body: "",
+      ),
+    )
+  assert track_with.status == 200
+  assert string.contains(track_with.body, "Leave by the back gate")
+
+  let track_without =
+    shop.handle_http(
+      site,
+      Request(
+        method: Get,
+        path: "/ordering/orders/O-1001",
+        headers: [#("x-customer-id", actors.customer.sub)],
+        body: "",
+      ),
+    )
+  assert track_without.status == 200
+  assert !string.contains(track_without.body, "delivery_note")
+
+  // Authorize both orders so Order Confirmed reaches Shipping (with and without note) & Notifications
+  let pay1 =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/billing/payments/O-1001/attempts",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "PAY-DN-1"),
+        ],
+        "{\"payment_method\":\"pm-1\"}",
+      ),
+    )
+  assert pay1.status == 201
+  let pay2 =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/billing/payments/O-1002/attempts",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("idempotency-key", "PAY-DN-2"),
+        ],
+        "{\"payment_method\":\"pm-1\"}",
+      ),
+    )
+  assert pay2.status == 201
+  let assert Ok(Nil) = shop.settle(site)
+
+  // Advance past cut-off -> UC-005 picking list shows O-1002 with delivery_note and O-1001 without
+  let assert Ok(t_pick) = timestamp.parse("2026-03-04T07:40:00Z")
+  shop.set_clock(site, t_pick)
+  let pick_list =
+    shop.handle_http(
+      site,
+      Request(
+        method: Get,
+        path: "/shipping/picking-list",
+        headers: [#("x-picker-id", actors.picker_sub)],
+        body: "",
+      ),
+    )
+  assert pick_list.status == 200
+  assert string.contains(pick_list.body, "O-1001")
+  assert string.contains(pick_list.body, "O-1002")
+  assert string.contains(
+    pick_list.body,
+    "\"delivery_note\":\"Leave by the back gate\"",
+  )
+
+  // 3. Invalid delivery note (leading U+0020) returns 422 order-request-invalid with delivery-note-invalid
+  let bad_note_body =
+    ord_http.encode_place_order_body(ord_http.PlaceOrderBody(
+      delivery_date: wx.delivery_date,
+      delivery_address: wx.delivery_address,
+      delivery_note: Some(" Leading space"),
+      lines: wx.order_lines,
+    ))
+    |> json.to_string
+  let r_bad =
+    shop.handle_http(
+      site,
+      json_req(
+        Post,
+        "/ordering/orders",
+        [
+          #("x-customer-id", actors.customer.sub),
+          #("x-customer-email", actors.customer.email),
+          #("idempotency-key", "REQ-DN-BAD"),
+        ],
+        bad_note_body,
+      ),
+    )
+  assert r_bad.status == 422
+  assert string.contains(r_bad.body, "delivery-note-invalid")
+  assert string.contains(r_bad.body, "delivery_note")
+
   shop.stop(site)
 }

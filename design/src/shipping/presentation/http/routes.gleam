@@ -4,6 +4,7 @@
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/json.{type Json}
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import httpkit/request.{type Request, Get, Put}
 import httpkit/response.{type Response}
@@ -377,25 +378,39 @@ pub fn encode_picking_list(shipments: List(Shipment)) -> Json {
     #(
       "shipments",
       json.array(shipments, fn(s) {
-        json.object([
-          #("order_number", json.string(s.order_number)),
-          #("delivery_date", json.string(calendar.to_iso(s.delivery_date))),
-          #(
-            "lines",
-            json.array(s.lines, fn(l) {
-              let upper_json = case shipment.upper_weight_limit_grams(l) {
-                Some(u) -> json.int(u)
-                None -> json.null()
-              }
-              json.object([
-                #("product_code", json.string(l.product_code)),
-                #("product_name", json.string(l.product_name)),
-                #("requested_quantity", encode_quantity(l.requested_quantity)),
-                #("upper_weight_limit_grams", upper_json),
-              ])
-            }),
-          ),
-        ])
+        let note_field = case s.delivery_note {
+          Some(n) -> [#("delivery_note", json.string(n))]
+          None -> []
+        }
+        json.object(
+          list.flatten([
+            [
+              #("order_number", json.string(s.order_number)),
+              #("delivery_date", json.string(calendar.to_iso(s.delivery_date))),
+            ],
+            note_field,
+            [
+              #(
+                "lines",
+                json.array(s.lines, fn(l) {
+                  let upper_json = case shipment.upper_weight_limit_grams(l) {
+                    Some(u) -> json.int(u)
+                    None -> json.null()
+                  }
+                  json.object([
+                    #("product_code", json.string(l.product_code)),
+                    #("product_name", json.string(l.product_name)),
+                    #(
+                      "requested_quantity",
+                      encode_quantity(l.requested_quantity),
+                    ),
+                    #("upper_weight_limit_grams", upper_json),
+                  ])
+                }),
+              ),
+            ],
+          ]),
+        )
       }),
     ),
   ])

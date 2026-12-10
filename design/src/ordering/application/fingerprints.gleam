@@ -2,6 +2,7 @@
 //// @implements BR-GEN-001, ADR-0003
 
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import ordering/domain/order.{type OrderLineInput}
 import ordering/domain/types.{
   type DeliveryAddress, RequestedGrams, RequestedPieces,
@@ -10,9 +11,12 @@ import timekit/calendar.{type Date}
 import workflow/fingerprint.{IntVal, ListVal, ObjVal, StrVal}
 
 /// Line order is preserved because BR-ORD-012 breaks equal remainder ties by ordinal position.
+/// Optional delivery_note is omitted from the fingerprint when absent (None) so retries of
+/// earlier requests without a note produce the exact same SHA-256 digest.
 pub fn place_order(
   delivery_date: Date,
   delivery_address: DeliveryAddress,
+  delivery_note: Option(String),
   lines: List(OrderLineInput),
 ) -> String {
   let encoded_lines =
@@ -26,19 +30,29 @@ pub fn place_order(
         #("requested_quantity", qty_val),
       ])
     })
-  fingerprint.digest("place-order", [
-    #("delivery_date", StrVal(calendar.to_iso(delivery_date))),
-    #(
-      "delivery_address",
-      ObjVal([
-        #("recipient_name", StrVal(delivery_address.recipient_name)),
-        #("street_and_number", StrVal(delivery_address.street_and_number)),
-        #("city", StrVal(delivery_address.city)),
-        #("postcode", StrVal(delivery_address.postcode)),
-      ]),
-    ),
-    #("lines", ListVal(encoded_lines)),
-  ])
+  let note_field = case delivery_note {
+    Some(n) -> [#("delivery_note", StrVal(n))]
+    None -> []
+  }
+  fingerprint.digest(
+    "place-order",
+    list.flatten([
+      [
+        #("delivery_date", StrVal(calendar.to_iso(delivery_date))),
+        #(
+          "delivery_address",
+          ObjVal([
+            #("recipient_name", StrVal(delivery_address.recipient_name)),
+            #("street_and_number", StrVal(delivery_address.street_and_number)),
+            #("city", StrVal(delivery_address.city)),
+            #("postcode", StrVal(delivery_address.postcode)),
+          ]),
+        ),
+        #("lines", ListVal(encoded_lines)),
+      ],
+      note_field,
+    ]),
+  )
 }
 
 pub fn cancel_order(order_number: String) -> String {

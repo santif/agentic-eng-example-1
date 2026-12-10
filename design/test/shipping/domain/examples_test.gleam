@@ -49,6 +49,7 @@ fn base_shipment() -> Shipment {
     d("2026-03-04"),
     ts("2026-03-03T20:00:00Z"),
     DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+    None,
     base_lines(),
   )
 }
@@ -99,6 +100,7 @@ pub fn br_shp_001_row_2_duplicate_order_confirmed_preserves_existing_shipment_te
       d("2026-03-04"),
       ts("2026-03-03T20:00:00Z"),
       DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+      None,
       base_lines(),
     )
   let assert Ok(Nil) = shp_uc.handle_event(deps, ev1)
@@ -211,6 +213,7 @@ pub fn br_shp_004_row_1_valid_picked_weights_0_430_500_540_550_allowed_test() {
       d("2026-03-04"),
       ts("2026-03-03T20:00:00Z"),
       DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+      None,
       [ShipmentLine("PEAR-CONF", "Pears", Weighed, Grams(500), None)],
     )
   list.each([0, 430, 500, 540, 550], fn(g) {
@@ -231,6 +234,7 @@ pub fn br_shp_004_row_2_picked_weight_551g_refused_test() {
       d("2026-03-04"),
       ts("2026-03-03T20:00:00Z"),
       DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+      None,
       [ShipmentLine("PEAR-CONF", "Pears", Weighed, Grams(500), None)],
     )
   assert shipment.pick(
@@ -248,6 +252,7 @@ pub fn br_shp_004_row_3_pieces_for_weighed_line_refused_test() {
       d("2026-03-04"),
       ts("2026-03-03T20:00:00Z"),
       DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+      None,
       [ShipmentLine("PEAR-CONF", "Pears", Weighed, Grams(500), None)],
     )
   assert shipment.pick(
@@ -267,6 +272,7 @@ pub fn br_shp_005_row_1_valid_picked_pieces_0_1_2_allowed_test() {
       d("2026-03-04"),
       ts("2026-03-03T20:00:00Z"),
       DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+      None,
       [ShipmentLine("OIL-OLIV-1L", "Olive oil", Unit, Pieces(2), None)],
     )
   list.each([0, 1, 2], fn(p) {
@@ -287,6 +293,7 @@ pub fn br_shp_005_row_2_picked_pieces_3_exceeds_2_refused_test() {
       d("2026-03-04"),
       ts("2026-03-03T20:00:00Z"),
       DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+      None,
       [ShipmentLine("OIL-OLIV-1L", "Olive oil", Unit, Pieces(2), None)],
     )
   assert shipment.pick(
@@ -304,6 +311,7 @@ pub fn br_shp_005_row_3_grams_for_unit_line_refused_test() {
       d("2026-03-04"),
       ts("2026-03-03T20:00:00Z"),
       DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+      None,
       [ShipmentLine("OIL-OLIV-1L", "Olive oil", Unit, Pieces(2), None)],
     )
   assert shipment.pick(
@@ -322,6 +330,7 @@ fn two_line_shipment() -> Shipment {
     d("2026-03-04"),
     ts("2026-03-03T20:00:00Z"),
     DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+    None,
     [
       ShipmentLine("PEAR-CONF", "Pears", Weighed, Grams(500), None),
       ShipmentLine("APPL-GALA", "Apples", Weighed, Grams(500), None),

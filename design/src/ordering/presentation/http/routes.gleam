@@ -86,6 +86,7 @@ fn handle_place_order(deps: OrderingDeps, req: Request) -> Response {
                         request_id:,
                         delivery_date: body.delivery_date,
                         delivery_address: body.delivery_address,
+                        delivery_note: body.delivery_note,
                         lines: body.lines,
                       ),
                     )

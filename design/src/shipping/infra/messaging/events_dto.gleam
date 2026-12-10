@@ -162,8 +162,13 @@ pub fn decode_order_confirmed(
     use date_str <- decode.field("delivery_date", decode.string)
     use cut_off_str <- decode.field("order_cut_off", decode.string)
     use addr <- decode.field("delivery_address", addr_decoder)
+    use delivery_note <- decode.optional_field(
+      "delivery_note",
+      None,
+      decode.optional(decode.string),
+    )
     use lines <- decode.field("lines", decode.list(line_decoder))
-    decode.success(#(date_str, cut_off_str, addr, lines))
+    decode.success(#(date_str, cut_off_str, addr, delivery_note, lines))
   }
   case event_envelope.decode_envelope(payload, "order-confirmed", d) {
     Error(e) -> Error(e)
@@ -176,7 +181,8 @@ pub fn decode_order_confirmed(
             delivery_date:,
             order_cut_off:,
             delivery_address: env.data.2,
-            lines: env.data.3,
+            delivery_note: env.data.3,
+            lines: env.data.4,
           ))
         _, _ -> Error("invalid delivery_date or order_cut_off")
       }

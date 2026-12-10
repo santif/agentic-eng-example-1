@@ -7,6 +7,7 @@ import fixtures
 import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{None}
 import gleam/string
 import httpkit/request.{type Request, Get, Post, Put, Request}
 import httpkit/response.{type Response}
@@ -74,6 +75,7 @@ fn place_order_from_fixture(
     ord_http.encode_place_order_body(ord_http.PlaceOrderBody(
       delivery_date: wx.delivery_date,
       delivery_address: wx.delivery_address,
+      delivery_note: None,
       lines: wx.order_lines,
     ))
     |> json.to_string

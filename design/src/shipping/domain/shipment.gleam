@@ -86,6 +86,7 @@ pub type Shipment {
     delivery_date: Date,
     order_cut_off: Timestamp,
     delivery_address: DeliveryAddress,
+    delivery_note: Option(String),
     lines: List(ShipmentLine),
     stage: ShipmentStage,
   )
@@ -245,6 +246,7 @@ pub fn create_shipment(
   delivery_date: Date,
   order_cut_off: Timestamp,
   delivery_address: DeliveryAddress,
+  delivery_note: Option(String),
   lines: List(ShipmentLine),
 ) -> Shipment {
   Shipment(
@@ -252,6 +254,7 @@ pub fn create_shipment(
     delivery_date:,
     order_cut_off:,
     delivery_address:,
+    delivery_note:,
     lines:,
     stage: AwaitingPicking,
   )

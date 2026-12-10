@@ -352,6 +352,7 @@ pub fn bug3_ordering_history_chronological_max_latest_and_confirm_on_cancelled_t
       "ada@example.com",
       delivery,
       DeliveryAddress("Ada", "12 High St", "London", "SW1A 1AA"),
+      None,
       [order.OrderLineInput("OIL-OLIV-1L", RequestedPieces(2))],
       cat,
       t1,

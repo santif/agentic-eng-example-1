@@ -96,6 +96,7 @@ pub type PlaceOrderInput {
     request_id: String,
     delivery_date: Date,
     delivery_address: DeliveryAddress,
+    delivery_note: Option(String),
     lines: List(OrderLineInput),
   )
 }

@@ -83,6 +83,7 @@ pub fn place_order(
     fingerprints.place_order(
       input.delivery_date,
       input.delivery_address,
+      input.delivery_note,
       input.lines,
     )
   run_place_attempts(deps, input, fp, 3)
@@ -112,6 +113,7 @@ fn run_place_attempts(
                 input.customer_email,
                 input.delivery_date,
                 input.delivery_address,
+                input.delivery_note,
                 input.lines,
                 s.products,
                 current_now,

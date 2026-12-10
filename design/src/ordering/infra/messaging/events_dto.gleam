@@ -82,32 +82,48 @@ pub fn encode_event(
         order.Confirmed(confirmed_at:) -> confirmed_at
         _ -> ord.placed_at
       }
+      let note_field = case ord.delivery_note {
+        Some(n) -> [#("delivery_note", json.string(n))]
+        None -> []
+      }
       let data =
-        json.object([
-          #("delivery_date", json.string(calendar.to_iso(ord.delivery_date))),
-          #(
-            "order_cut_off",
-            json.string(timestamp.to_rfc3339_utc(ord.order_cut_off)),
-          ),
-          #("delivery_address", encode_address(ord.delivery_address)),
-          #(
-            "lines",
-            json.array(ord.lines, fn(l) {
-              json.object([
-                #("product_code", json.string(l.product_code)),
-                #("product_name", json.string(l.product_name)),
-                #(
-                  "selling_method",
-                  json.string(types.selling_method_to_string(l.selling_method)),
-                ),
-                #(
-                  "requested_quantity",
-                  encode_requested_quantity(l.requested_quantity),
-                ),
-              ])
-            }),
-          ),
-        ])
+        json.object(
+          list.flatten([
+            [
+              #(
+                "delivery_date",
+                json.string(calendar.to_iso(ord.delivery_date)),
+              ),
+              #(
+                "order_cut_off",
+                json.string(timestamp.to_rfc3339_utc(ord.order_cut_off)),
+              ),
+              #("delivery_address", encode_address(ord.delivery_address)),
+            ],
+            note_field,
+            [
+              #(
+                "lines",
+                json.array(ord.lines, fn(l) {
+                  json.object([
+                    #("product_code", json.string(l.product_code)),
+                    #("product_name", json.string(l.product_name)),
+                    #(
+                      "selling_method",
+                      json.string(types.selling_method_to_string(
+                        l.selling_method,
+                      )),
+                    ),
+                    #(
+                      "requested_quantity",
+                      encode_requested_quantity(l.requested_quantity),
+                    ),
+                  ])
+                }),
+              ),
+            ],
+          ]),
+        )
       #(
         "ordering.order-confirmed",
         ord.order_number,
