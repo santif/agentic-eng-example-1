@@ -1,0 +1,122 @@
+[profile]
+name = "dmmf-okf-v0.3"
+okf_version = "0.3"
+extension_prefix = "x-spec-"
+
+[frontmatter]
+canonical_keys = [
+  "type",
+  "title",
+  "description",
+  "tags",
+  "status",
+  "generated",
+  "verified",
+  "superseded_by",
+]
+required_keys = [
+  "type",
+  "title",
+  "description",
+  "tags",
+  "status",
+  "generated",
+]
+statuses = ["draft", "stable", "deprecated"]
+# `verified` records human sign-offs only; attestation receipts carry machine results.
+human_actor_prefix = "human:"
+
+[taxonomy]
+concept_kinds = [
+  "role",
+  "subject",
+  "part",
+  "category",
+  "composite",
+  "choice",
+  "measure",
+  "temporal",
+  "identifier",
+]
+rule_kinds = ["definitional", "behavioral"]
+rule_scopes = [
+  "derivation",
+  "classification",
+  "value",
+  "structure",
+  "transition",
+  "context-wide",
+  "cross-context",
+]
+operation_kinds = ["command", "scheduled-action", "query"]
+triggers = ["actor", "time"]
+validation_modes = ["accumulate", "short-circuit", "read-only"]
+computation_kinds = ["rule", "scenario", "race"]
+kind_tags = [
+  "role",
+  "subject",
+  "part",
+  "category",
+  "composite",
+  "choice",
+  "measure",
+  "temporal",
+  "identifier",
+  "definitional",
+  "behavioral",
+  "derivation",
+  "classification",
+  "value",
+  "structure",
+  "transition",
+  "context-wide",
+  "cross-context",
+  "command",
+  "scheduled-action",
+  "query",
+  "reaction",
+  "event",
+  "context",
+  "requirement",
+  "design",
+  "decision",
+  "computation",
+  "reference",
+  "general",
+]
+
+[directories]
+overview = ["Overview", "Taxonomy", "Concept Model", "Scenario"]
+contexts = ["Bounded Context"]
+concepts = ["Noun Concept"]
+rules = ["Business Rule"]
+use-cases = ["Use Case"]
+reactions = ["Reaction Catalog"]
+events = ["Event Catalog"]
+requirements = ["Requirement Set"]
+design = ["Design Guide"]
+decisions = ["Architecture Decision"]
+computations = ["Attested Computation"]
+references = ["Reference"]
+
+[required_extensions]
+"Noun Concept" = ["x-spec-concept-kind", "x-spec-owner-context"]
+"Business Rule" = ["x-spec-id", "x-spec-rule-kind", "x-spec-rule-scope"]
+"Use Case" = ["x-spec-id", "x-spec-operation-kind", "x-spec-trigger", "x-spec-validation-mode"]
+"Architecture Decision" = ["x-spec-id"]
+"Attested Computation" = ["x-spec-id", "x-spec-computation-kind"]
+
+[required_sections]
+"Noun Concept" = ["Definition", "Classification"]
+"Business Rule" = ["Statement", "Examples", "Applies in"]
+"Use Case" = ["Goal", "Actors and context", "Trigger", "Main success scenario"]
+"Reaction Catalog" = ["Overview", "Reactions"]
+"Event Catalog" = ["Common envelope", "Events"]
+"Bounded Context" = ["Purpose", "Owned terms"]
+"Requirement Set" = ["Requirements"]
+"Architecture Decision" = ["Context", "Decision", "Consequences"]
+"Attested Computation" = ["Specification", "Parameters", "Runtime", "Verification"]
+
+[non_knowledge_files]
+root_plain = ["README.md", "CONVENTIONS.md", "log.md"]
+index_name = "index.md"

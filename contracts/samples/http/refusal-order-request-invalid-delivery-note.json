@@ -1,0 +1,9 @@
+{
+  "refusal": "order-request-invalid",
+  "violations": [
+    {
+      "violation": "delivery-note-invalid",
+      "field": "delivery_note"
+    }
+  ]
+}

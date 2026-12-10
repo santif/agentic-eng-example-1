@@ -1,0 +1,11 @@
+name = "contract_test"
+version = "0.1.0"
+description = "Project-agnostic structural JSON equality, manifest coverage verification, and fixture loading for contract tests."
+
+[dependencies]
+gleam_stdlib = ">= 0.55.0 and < 2.0.0"
+gleam_json = ">= 3.0.0 and < 4.0.0"
+simplifile = ">= 2.0.0 and < 3.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -1,0 +1,77 @@
+context: "shipping"
+schema: "shipping"
+json_state_columns_allowed: false
+
+request_fingerprints:
+  algorithm: "sha256-hex"
+  commands:
+    - kind: "pick-shipment"
+      fields: ["order_number", "lines"]
+      sort_by_key_fields:
+        lines: "product_code"
+      note: "Order number is included in the fingerprint; submitted picking lines are keyed by product_code and sorted canonically before hashing (ADR-0003)."
+
+tables:
+  shipments:
+    primary_key: ["order_number"]
+    optimistic_version_column: "version"
+    stage_column: "stage"
+    stages: ["awaiting-picking", "picked", "unfulfillable", "dispatched", "delivered", "delivery-failed", "cancelled"]
+    unique_constraints:
+      - ["tracking_number"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      version: { type: "integer", nullable: false }
+      stage: { type: "text", nullable: false }
+      delivery_date: { type: "date", nullable: false }
+      order_cut_off: { type: "timestamptz", nullable: false }
+      recipient_name: { type: "text", nullable: false }
+      street_and_number: { type: "text", nullable: false }
+      city: { type: "text", nullable: false }
+      postcode: { type: "text", nullable: false }
+      delivery_note: { type: "text", nullable: true }
+      picked_at: { type: "timestamptz", nullable: true }
+      carrier_id: { type: "text", nullable: true }
+      tracking_number: { type: "text", nullable: true }
+      handed_over_at: { type: "timestamptz", nullable: true }
+      dispatch_recorded_at: { type: "timestamptz", nullable: true }
+      delivered_at: { type: "timestamptz", nullable: true }
+      failure_reason: { type: "text", nullable: true, enum: ["recipient-absent", "parcel-damaged", "parcel-lost"] }
+      cancelled_at: { type: "timestamptz", nullable: true }
+    stage_checks:
+      - "picked_at present iff stage in (picked, unfulfillable, dispatched, delivered, delivery-failed) or cancelled-after-picking"
+      - "carrier_id, tracking_number, handed_over_at, dispatch_recorded_at present iff stage in (dispatched, delivered, delivery-failed)"
+      - "delivered_at present iff stage = delivered"
+      - "failure_reason present iff stage = delivery-failed"
+      - "cancelled_at present iff stage = cancelled"
+      - "delivery_note, when non-null, has 1..=200 Unicode code points, neither begins nor ends with U+0020, and contains no Unicode control characters (BR-ORD-027)"
+
+  shipment_lines:
+    parent: "shipments"
+    primary_key: ["order_number", "position"]
+    unique_constraints:
+      - ["order_number", "product_code"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      position: { type: "integer", nullable: false, min: 1 }
+      product_code: { type: "text", nullable: false }
+      product_name: { type: "text", nullable: false }
+      requested_grams: { type: "integer", nullable: true, min: 0 }
+      requested_pieces: { type: "integer", nullable: true, min: 0 }
+      picked_grams: { type: "integer", nullable: true, min: 0 }
+      picked_pieces: { type: "integer", nullable: true, min: 0 }
+    sum_type_checks:
+      - "exactly one of requested_grams or requested_pieces is non-null"
+      - "picked_grams requires requested_grams; picked_pieces requires requested_pieces"
+
+  escalations:
+    primary_key: ["kind", "order_number"]
+    columns:
+      kind: { type: "text", nullable: false, enum: ["cancelled-after-handover", "collected-after-cancellation"] }
+      order_number: { type: "text", nullable: false }
+      carrier_id: { type: "text", nullable: false }
+      tracking_number: { type: "text", nullable: false }
+      handed_over_at: { type: "timestamptz", nullable: false }
+      recorded_at: { type: "timestamptz", nullable: false }
+
+bookkeeping_tables: ["requests", "handled_events", "outbox"]

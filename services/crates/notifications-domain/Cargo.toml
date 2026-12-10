@@ -1,0 +1,19 @@
+[package]
+name = "notifications-domain"
+description = "Pure Notifications domain model: Recipient state machine, waiting news, BR-NTF-003 Shop-time windows, and letter composition."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
+clock = { path = "../../../kit/rust/clock" }

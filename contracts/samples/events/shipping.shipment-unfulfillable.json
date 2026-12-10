@@ -1,0 +1,7 @@
+{
+  "event_id": "evt-0400",
+  "event_type": "shipment-unfulfillable",
+  "order_number": "O-1005",
+  "occurred_at": "2026-03-04T07:40:00Z",
+  "data": {}
+}

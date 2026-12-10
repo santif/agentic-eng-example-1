@@ -1,0 +1,441 @@
+x-service-healthcheck: &service-healthcheck
+  test: ["CMD", "/usr/local/bin/service", "healthcheck"]
+  interval: 5s
+  timeout: 3s
+  retries: 15
+  start_period: 3s
+
+x-common-env: &common-env
+  RUST_LOG: ${RUST_LOG:-info}
+  DATABASE_URL: postgres://shop:shop@postgres:5432/shop
+  NATS_URL: nats://nats:4222
+  BUS_ACK_WAIT_MS: ${BUS_ACK_WAIT_MS:-4000}
+  DEV_CLOCK_ENABLED: "true"
+
+networks:
+  edge:
+    driver: bridge
+  internal:
+    driver: bridge
+    internal: true
+
+services:
+  # --- Infrastructure ---
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2.10-alpine
+    restart: unless-stopped
+    command: ["nats-server", "-js", "-m", "8222"]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    networks: [edge, internal]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # --- One-shot schema migration ---
+  migrator:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: migrator
+    restart: "no"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      DATABASE_URL: postgres://shop:shop@postgres:5432/shop
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # --- Development-only simulator and control plane ---
+  payment-provider-sim:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: payment-provider-sim
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PAYMENT_PROVIDER_SIM_PORT:-8091}:8080"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      NATS_URL: nats://nats:4222
+      DEV_CLOCK_ENABLED: "true"
+      PAYMENT_PROVIDER_API_KEY: ${PAYMENT_PROVIDER_API_KEY:-dev-provider-key}
+    networks: [edge, internal]
+    depends_on:
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  ops:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: ops
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OPS_PORT:-8090}:8080"
+    environment:
+      <<: *common-env
+      JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
+      REDIS_URL: redis://redis:6379
+      PAYMENT_PROVIDER_SIM_URL: http://payment-provider-sim:8080
+      MAILPIT_API_URL: http://mailpit:8025
+    networks: [edge, internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      payment-provider-sim:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  # --- Ordering context ---
+  ordering-api:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: ordering-api
+    restart: unless-stopped
+    environment: *common-env
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  ordering-gateway:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: ordering-gateway
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ORDERING_GATEWAY_PORT:-8081}:8080"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      UPSTREAM_BASE_URL: http://ordering-api:8080
+      JWT_ALG: ${JWT_ALG:-HS256}
+      JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
+      REDIS_URL: redis://redis:6379
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-500}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_FAIL_CLOSED: ${RATE_LIMIT_FAIL_CLOSED:-false}
+    networks: [edge, internal]
+    depends_on:
+      ordering-api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  ordering-worker:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: ordering-worker
+    restart: unless-stopped
+    environment: *common-env
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  ordering-outbox-relay:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: outbox-relay
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      OUTBOX_SCHEMA: ordering
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  # --- Billing context ---
+  billing-api:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: billing-api
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      PAYMENT_PROVIDER_BASE_URL: http://payment-provider-sim:8080
+      PAYMENT_PROVIDER_API_KEY: ${PAYMENT_PROVIDER_API_KEY:-dev-provider-key}
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+      payment-provider-sim:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  billing-gateway:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: billing-gateway
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${BILLING_GATEWAY_PORT:-8082}:8080"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      UPSTREAM_BASE_URL: http://billing-api:8080
+      JWT_ALG: ${JWT_ALG:-HS256}
+      JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
+      REDIS_URL: redis://redis:6379
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-500}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_FAIL_CLOSED: ${RATE_LIMIT_FAIL_CLOSED:-false}
+    networks: [edge, internal]
+    depends_on:
+      billing-api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  billing-worker:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: billing-worker
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      PAYMENT_PROVIDER_BASE_URL: http://payment-provider-sim:8080
+      PAYMENT_PROVIDER_API_KEY: ${PAYMENT_PROVIDER_API_KEY:-dev-provider-key}
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+      payment-provider-sim:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  billing-scheduler:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: billing-scheduler
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      SCHEDULER_INTERVAL_MS: ${SCHEDULER_INTERVAL_MS:-250}
+      PAYMENT_PROVIDER_BASE_URL: http://payment-provider-sim:8080
+      PAYMENT_PROVIDER_API_KEY: ${PAYMENT_PROVIDER_API_KEY:-dev-provider-key}
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+      payment-provider-sim:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  billing-outbox-relay:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: outbox-relay
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      OUTBOX_SCHEMA: billing
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  # --- Shipping context ---
+  shipping-api:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: shipping-api
+    restart: unless-stopped
+    environment: *common-env
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  shipping-gateway:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: shipping-gateway
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SHIPPING_GATEWAY_PORT:-8083}:8080"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      UPSTREAM_BASE_URL: http://shipping-api:8080
+      JWT_ALG: ${JWT_ALG:-HS256}
+      JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
+      REDIS_URL: redis://redis:6379
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-500}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_FAIL_CLOSED: ${RATE_LIMIT_FAIL_CLOSED:-false}
+    networks: [edge, internal]
+    depends_on:
+      shipping-api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  shipping-worker:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: shipping-worker
+    restart: unless-stopped
+    environment: *common-env
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  shipping-outbox-relay:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: outbox-relay
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      OUTBOX_SCHEMA: shipping
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  # --- Notifications context ---
+  notifications-worker:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: notifications-worker
+    restart: unless-stopped
+    environment: *common-env
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  notifications-mailer:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: notifications-mailer
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      MAIL_TRANSPORT: smtp
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_TLS: "false"
+      MAIL_FROM: orders@theshop.example
+      MAIL_MESSAGE_ID_DOMAIN: theshop.example
+      MAILER_POLL_MS: ${MAILER_POLL_MS:-250}
+    networks: [internal]
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck: *service-healthcheck

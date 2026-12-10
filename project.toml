@@ -1,0 +1,123 @@
+[project]
+name = "the-shop"
+display_name = "The Shop"
+description = "Online greengrocer selling weighed and unit products across four autonomous bounded contexts."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+design_root = "design"
+services_root = "services"
+tests_root = "tests"
+kit_root = "kit"
+
+[contexts.ordering]
+code = "ORD"
+display_name = "Ordering"
+has_http = true
+publishes_events = true
+schema = "ordering"
+
+[contexts.billing]
+code = "BIL"
+display_name = "Billing"
+has_http = true
+publishes_events = true
+schema = "billing"
+
+[contexts.shipping]
+code = "SHP"
+display_name = "Shipping"
+has_http = true
+publishes_events = true
+schema = "shipping"
+
+[contexts.notifications]
+code = "NTF"
+display_name = "Notifications"
+has_http = false
+publishes_events = false
+schema = "notifications"
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = [
+  "catalogue",
+  "order-content",
+  "delivery-date",
+  "pricing",
+  "lifecycle",
+  "payment",
+  "picking",
+  "dispatch",
+  "delivery",
+  "refund",
+  "notification",
+  "time",
+  "idempotence",
+  "edge",
+  "persistence",
+  "architecture",
+  "attestation",
+]
+
+[purity]
+forbidden_terms = [
+  "the_shop",
+  "billing",
+  "shipping",
+  "notifications",
+  "order_number",
+  "order_cut_off",
+  "order_line",
+  "order_total",
+  "product_code",
+  "product_price",
+  "delivery_address",
+  "delivery_date",
+  "delivery_fee",
+  "picking_list",
+  "picking_result",
+  "shipment",
+  "tracking_number",
+  "payment_provider",
+  "payment_attempt",
+  "payment_method",
+  "refund_reference",
+  "weighed_product",
+  "unit_product",
+  "weight_tolerance",
+  "shop_time",
+  "merchandiser",
+  "picker",
+  "carrier",
+  "greengrocer",
+  "PEAR-CONF",
+  "APPL-GALA",
+  "OIL-OLIV",
+]
+forbidden_id_prefixes = [
+  "BR-ORD-",
+  "BR-BIL-",
+  "BR-SHP-",
+  "BR-NTF-",
+  "ORD-R",
+  "BIL-R",
+  "SHP-R",
+  "NTF-R",
+  "FR-ORD-",
+  "FR-BIL-",
+  "FR-SHP-",
+  "FR-NTF-",
+]
+
+[invariants]
+dockerfile = "Dockerfile"
+compose_file = "compose.yaml"
+env_doc_file = "kb/design/reference-architecture.md"
+prod_stage_name = "build-prod"
+dev_only_features = ["dev-clock"]
+dev_only_binaries = ["ops", "payment-provider-sim", "rule-executor"]
+one_shot_services = ["migrator"]
+require_localhost_ports = true
+require_restart_policy = true

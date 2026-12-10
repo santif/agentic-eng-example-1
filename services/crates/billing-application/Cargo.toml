@@ -1,0 +1,24 @@
+[package]
+name = "billing-application"
+description = "Billing application layer: UC-002 pay for order, UC-004 lapse sweep, BIL-R001..R004 reactions, and provider reconciliation."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+async-trait = "0.1"
+billing-domain = { path = "../billing-domain" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clock = { path = "../../../kit/rust/clock" }
+workflow = { path = "../../../kit/rust/workflow" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

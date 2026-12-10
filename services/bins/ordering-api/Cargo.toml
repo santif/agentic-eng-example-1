@@ -1,0 +1,28 @@
+[package]
+name = "ordering-api"
+description = "Ordering internal HTTP API service."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[features]
+default = []
+dev-clock = ["shop-runtime/dev-clock"]
+
+[dependencies]
+envcfg = { path = "../../../kit/rust/envcfg" }
+httpkit = { path = "../../../kit/rust/httpkit" }
+ordering-application = { path = "../../crates/ordering-application" }
+ordering-infra = { path = "../../crates/ordering-infra" }
+ordering-presentation = { path = "../../crates/ordering-presentation" }
+pgkit = { path = "../../../kit/rust/pgkit" }
+shop-runtime = { path = "../../crates/shop-runtime" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

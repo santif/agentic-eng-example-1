@@ -1,0 +1,29 @@
+[package]
+name = "notifications-infra"
+description = "Notifications infrastructure layer: PostgreSQL recipient/email store and NATS JetStream event codecs/worker."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clock = { path = "../../../kit/rust/clock" }
+mailkit = { path = "../../../kit/rust/mailkit" }
+natskit = { path = "../../../kit/rust/natskit" }
+notifications-application = { path = "../notifications-application" }
+notifications-domain = { path = "../notifications-domain" }
+pgkit = { path = "../../../kit/rust/pgkit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shop-envelope = { path = "../shop-envelope" }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "chrono", "macros"] }
+workflow = { path = "../../../kit/rust/workflow" }

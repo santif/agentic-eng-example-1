@@ -1,0 +1,28 @@
+[package]
+name = "specctl"
+description = "Project-agnostic CLI for OKF v0.3 validation, domain profile checks, extraction checks, and deterministic attestation."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+clap = { version = "4", features = ["derive"] }
+jsonschema = { version = "0.65", default-features = false }
+oas3 = { version = "0.22", default-features = false }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+toml = "1"
+walkdir = "2"

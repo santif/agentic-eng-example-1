@@ -1,0 +1,100 @@
+{
+  "order_number": "O-1001",
+  "stage": "delivered",
+  "delivery_date": "2026-03-04",
+  "delivery_address": {
+    "recipient_name": "Ada Lovelace",
+    "street_and_number": "12 High St",
+    "city": "London",
+    "postcode": "SW1A 1AA"
+  },
+  "delivery_note": "Leave by the back gate",
+  "order_cut_off": "2026-03-03T20:00:00Z",
+  "can_be_cancelled": false,
+  "lines": [
+    {
+      "product_code": "PEAR-CONF",
+      "product_name": "Conference pears",
+      "requested_quantity": {
+        "grams": 500
+      },
+      "agreed_price_cents": 201,
+      "estimated_amount_cents": 101,
+      "picked_quantity": {
+        "grams": 540
+      },
+      "final_amount_cents": 109
+    },
+    {
+      "product_code": "APPL-GALA",
+      "product_name": "Gala apples",
+      "requested_quantity": {
+        "grams": 500
+      },
+      "agreed_price_cents": 201,
+      "estimated_amount_cents": 100,
+      "picked_quantity": {
+        "grams": 0
+      },
+      "final_amount_cents": 0
+    },
+    {
+      "product_code": "OIL-OLIV-1L",
+      "product_name": "Olive oil, 1 litre",
+      "requested_quantity": {
+        "pieces": 2
+      },
+      "agreed_price_cents": 890,
+      "estimated_amount_cents": 1780,
+      "picked_quantity": {
+        "pieces": 2
+      },
+      "final_amount_cents": 1780
+    }
+  ],
+  "totals": {
+    "delivery_fee_cents": 490,
+    "estimated_total_cents": 2471,
+    "maximum_total_cents": 2491,
+    "final_total_cents": 2379
+  },
+  "payment": {
+    "status": "captured",
+    "latest_decline_reason": "insufficient funds",
+    "authorized_cents": 2491,
+    "captured_cents": 2379,
+    "released_cents": 112,
+    "refunded_cents": 109
+  },
+  "shipment": {
+    "carrier_id": "C-1",
+    "tracking_number": "TRACK-22",
+    "outcome": "delivered",
+    "delivered_at": "2026-03-04T11:20:00Z"
+  },
+  "refunds": [
+    {
+      "reference": "REF-1",
+      "amount_cents": 109,
+      "cause": "line-refund",
+      "product_code": "PEAR-CONF",
+      "reason": "poor-quality",
+      "stage": "paid"
+    }
+  ],
+  "history": [
+    {
+      "event": "Order Placed",
+      "occurred_at": "2026-03-02T10:15:00Z"
+    },
+    {
+      "event": "Shipment Delivered",
+      "occurred_at": "2026-03-04T11:20:00Z"
+    },
+    {
+      "event": "Payment Refunded",
+      "occurred_at": "2026-03-05T09:00:01Z"
+    }
+  ],
+  "latest_event_at": "2026-03-05T09:00:01Z"
+}

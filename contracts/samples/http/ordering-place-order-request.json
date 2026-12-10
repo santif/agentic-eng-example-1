@@ -1,0 +1,29 @@
+{
+  "delivery_date": "2026-03-04",
+  "delivery_address": {
+    "recipient_name": "Ada Lovelace",
+    "street_and_number": "12 High St",
+    "city": "London",
+    "postcode": "SW1A 1AA"
+  },
+  "lines": [
+    {
+      "product_code": "PEAR-CONF",
+      "requested_quantity": {
+        "grams": 500
+      }
+    },
+    {
+      "product_code": "APPL-GALA",
+      "requested_quantity": {
+        "grams": 500
+      }
+    },
+    {
+      "product_code": "OIL-OLIV-1L",
+      "requested_quantity": {
+        "pieces": 2
+      }
+    }
+  ]
+}

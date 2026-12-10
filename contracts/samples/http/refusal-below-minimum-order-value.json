@@ -1,0 +1,5 @@
+{
+  "refusal": "below-minimum-order-value",
+  "estimated_merchandise_total_cents": 101,
+  "minimum_cents": 1500
+}

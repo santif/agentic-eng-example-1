@@ -1,0 +1,77 @@
+context: "notifications"
+schema: "notifications"
+json_state_columns_allowed: false
+
+tables:
+  recipients:
+    primary_key: ["order_number"]
+    optimistic_version_column: "version"
+    stage_column: "standing"
+    stages: ["unknown", "active", "of-cancelled-order"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      version: { type: "integer", nullable: false }
+      standing: { type: "text", nullable: false }
+      email_address: { type: "text", nullable: true }
+      order_cut_off: { type: "timestamptz", nullable: true }
+    stage_checks:
+      - "email_address and order_cut_off present iff standing <> unknown"
+
+  waiting_news:
+    parent: "recipients"
+    primary_key: ["order_number", "position"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      position: { type: "integer", nullable: false, min: 1 }
+      news: { type: "text", nullable: false, enum: ["payment-declined", "payment-refunded", "shipment-dispatched", "shipment-delivered"] }
+      reason: { type: "text", nullable: true }
+      declined_at: { type: "timestamptz", nullable: true }
+      amount_cents: { type: "bigint", nullable: true, min: 0 }
+      carrier_id: { type: "text", nullable: true }
+      tracking_number: { type: "text", nullable: true }
+      delivered_at: { type: "timestamptz", nullable: true }
+    stage_checks:
+      - "reason and declined_at present iff news = payment-declined"
+      - "amount_cents present iff news = payment-refunded"
+      - "carrier_id and tracking_number present iff news = shipment-dispatched"
+      - "delivered_at present iff news = shipment-delivered"
+
+  emails:
+    primary_key: ["position"]
+    unique_constraints:
+      - ["id"]
+    columns:
+      position: { type: "bigint", nullable: false }
+      id: { type: "text", nullable: false }
+      order_number: { type: "text", nullable: false }
+      kind:
+        type: "text"
+        nullable: false
+        enum:
+          - "awaiting-payment"
+          - "attempt-declined"
+          - "confirmed"
+          - "cancelled"
+          - "total-finalized"
+          - "dispatched"
+          - "delivered"
+          - "undelivered"
+          - "refunded"
+      event_id: { type: "text", nullable: true }
+      recipient: { type: "text", nullable: false }
+      subject: { type: "text", nullable: false }
+      body: { type: "text", nullable: false }
+      recorded_at: { type: "timestamptz", nullable: false }
+      attempts: { type: "integer", nullable: false, min: 0 }
+      next_attempt_at: { type: "timestamptz", nullable: false }
+      last_attempt_at: { type: "timestamptz", nullable: true }
+      last_failure: { type: "text", nullable: true }
+      last_failure_kind: { type: "text", nullable: true, enum: ["transient", "permanent"] }
+      delivered_at: { type: "timestamptz", nullable: true }
+      given_up_at: { type: "timestamptz", nullable: true }
+    stage_checks:
+      - "delivered_at and given_up_at mutually exclusive"
+      - "last_failure present iff last_failure_kind present"
+      - "given_up_at requires last_failure"
+
+bookkeeping_tables: ["handled_events"]

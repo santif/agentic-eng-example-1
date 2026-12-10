@@ -1,0 +1,38 @@
+# Concepts
+
+- [carrier](carrier.md) - A carrier is an external company that collects dispatched shipments and reports delivery outcomes.
+- [customer](customer.md) - A customer is a person who places, pays for, cancels, and tracks orders and requests line refunds.
+- [delivery address](delivery-address.md) - A delivery address is the composite destination record holding recipient name, street and number, city, and postcode.
+- [delivery date](delivery-date.md) - A delivery date is the calendar day in Shop time requested for order delivery.
+- [delivery fee](delivery-fee.md) - A delivery fee is the money amount charged for delivering an order, fixed once at placement.
+- [delivery outcome](delivery-outcome.md) - A delivery outcome is a carrier's final report stating either delivery with timestamp or failure with failure reason.
+- [line amount](line-amount.md) - A line amount is an exact rational intermediate value or an allocated whole-cent money amount computed for one order line.
+- [merchandise total](merchandise-total.md) - A merchandise total is the estimated, maximum, or final rounded whole-cent sum of exact line amounts for an order.
+- [merchandiser](merchandiser.md) - A merchandiser is a staff member who adds products, sets product prices, and changes product offer status.
+- [money amount](money-amount.md) - A money amount is a currency value in whole cents, zero or greater.
+- [notification letter](notification-letter.md) - A notification letter is a customer-addressed message composed by Notifications for a specific order milestone and queued for e-mail delivery.
+- [order cut-off](order-cut-off.md) - An order cut-off is the timestamp in Shop time separating ordering, payment, and cancellation from picking.
+- [order line](order-line.md) - An order line is a component of an order specifying one product, its requested quantity, its agreed price, and its line amounts.
+- [order number](order-number.md) - An order number is the unique Shop identifier correlating an order, its payment, and its shipment.
+- [order total](order-total.md) - An order total is the estimated, maximum, or final sum of a merchandise total and the delivery fee.
+- [order](order.md) - An order is a customer agreement specifying products, requested quantities, delivery date, delivery address, agreed prices, and totals.
+- [payment attempt](payment-attempt.md) - A payment attempt is a single authorization try for a payment using a nominated payment method.
+- [payment method](payment-method.md) - A payment method is a provider-issued payment instrument reference kept private to Billing.
+- [payment provider](payment-provider.md) - A payment provider is an external company that authorizes, captures, voids, and refunds payments.
+- [payment](payment.md) - A payment is the financial record tracking authorization attempts, capture, voiding, and refund payouts for one order.
+- [picker](picker.md) - A picker is a staff member who weighs, counts, packs, and records picking results for shipments.
+- [picking result](picking-result.md) - A picking result is a picker's complete statement of picked quantities for every shipment line of one shipment.
+- [product code](product-code.md) - A product code is the permanent unique identifier of a product.
+- [product price](product-price.md) - A product price is the current positive money amount listed per kilogram or per piece of a product.
+- [product](product.md) - A product is a sellable kind of good with a permanent product code, permanent selling method, current price, and offer status.
+- [quantity](quantity.md) - A quantity is an amount of a product expressed either as a weight in grams or as a piece count.
+- [recipient](recipient.md) - A recipient tracks what Notifications knows about the customer of an order, including contact details, cut-off time, cancellation state, and any waiting outside news.
+- [refund reference](refund-reference.md) - A refund reference is the unique identifier naming one granted refund across Ordering and Billing.
+- [refund](refund.md) - A refund is an approved positive monetary return for a failed delivery or a delivered order line.
+- [request identifier](request-identifier.md) - A request identifier is a requester-supplied token enabling idempotent handling of repeated requests.
+- [shipment line](shipment-line.md) - A shipment line is a component of a shipment corresponding to one order line and recording its picked quantity.
+- [shipment](shipment.md) - A shipment is the physical parcel prepared, dispatched, and delivered to fulfil one confirmed order.
+- [tracking number](tracking-number.md) - A tracking number is the permanent globally unique carrier identifier assigned to a dispatched shipment.
+- [unit product](unit-product.md) - A unit product is a product measured by piece count and priced per piece.
+- [weighed product](weighed-product.md) - A weighed product is a product measured by weight in grams and priced per kilogram.
+- [weight tolerance](weight-tolerance.md) - A weight tolerance is the additional weight above requested weight permitted when picking a weighed product.

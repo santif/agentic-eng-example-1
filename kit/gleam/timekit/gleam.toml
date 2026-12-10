@@ -1,0 +1,9 @@
+name = "timekit"
+version = "0.1.0"
+description = "Project-agnostic UTC timestamps, ISO-8601 dates, DST-aware local-time conversion, and deterministic clocks."
+
+[dependencies]
+gleam_stdlib = ">= 0.55.0 and < 2.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

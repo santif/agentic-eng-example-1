@@ -1,0 +1,42 @@
+{
+  "event_id": "evt-0004",
+  "event_type": "order-confirmed",
+  "order_number": "O-1001",
+  "occurred_at": "2026-03-02T10:17:01Z",
+  "data": {
+    "delivery_date": "2026-03-04",
+    "order_cut_off": "2026-03-03T20:00:00Z",
+    "delivery_address": {
+      "recipient_name": "Ada Lovelace",
+      "street_and_number": "12 High St",
+      "city": "London",
+      "postcode": "SW1A 1AA"
+    },
+    "lines": [
+      {
+        "product_code": "PEAR-CONF",
+        "product_name": "Conference pears",
+        "selling_method": "weighed",
+        "requested_quantity": {
+          "grams": 500
+        }
+      },
+      {
+        "product_code": "APPL-GALA",
+        "product_name": "Gala apples",
+        "selling_method": "weighed",
+        "requested_quantity": {
+          "grams": 500
+        }
+      },
+      {
+        "product_code": "OIL-OLIV-1L",
+        "product_name": "Olive oil, 1 litre",
+        "selling_method": "unit",
+        "requested_quantity": {
+          "pieces": 2
+        }
+      }
+    ]
+  }
+}

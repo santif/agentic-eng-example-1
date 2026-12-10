@@ -1,0 +1,84 @@
+openapi: "3.1.0"
+info:
+  title: "Billing Context HTTP API"
+  version: "1.0.0"
+  description: "Customer payment authorization attempts for placed orders."
+paths:
+  /billing/payments/{order_number}/attempts:
+    post:
+      operationId: payForOrder
+      x-spec-use-case: "UC-002"
+      x-spec-refusals:
+        - "requester-not-identified"
+        - "request-identifier-blank"
+        - "unsupported-media-type"
+        - "request-unreadable"
+        - "request-identifier-conflict"
+        - "payment-method-blank"
+        - "payment-pending"
+        - "payment-closed-to-attempts"
+        - "earlier-attempt-awaiting-reply"
+        - "order-cut-off-reached"
+        - "billing-unavailable"
+      parameters:
+        - name: "order_number"
+          in: path
+          required: true
+          schema: { type: string }
+        - name: "Idempotency-Key"
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentAttemptRequest"
+      responses:
+        "201":
+          description: "Payment attempt settled (authorized or declined)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttemptStatusResponse"
+        "202":
+          description: "Payment attempt accepted and awaiting provider settlement; repeat with same Idempotency-Key."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttemptStatusResponse"
+        "400":
+          description: "Unreadable JSON or blank Idempotency-Key."
+        "401":
+          description: "Requester not identified."
+        "404":
+          description: "Payment pending (retryable without consuming Idempotency-Key) or owned by another customer."
+        "409":
+          description: "Closed to attempts, earlier attempt in flight, cut-off reached, or request conflict."
+        "415":
+          description: "Unsupported media type."
+        "422":
+          description: "Blank payment method."
+        "503":
+          description: "Billing unavailable."
+
+components:
+  schemas:
+    # Structural request schema (types only; blank payment_method returns 422)
+    PaymentAttemptRequest:
+      type: object
+      required: ["payment_method"]
+      additionalProperties: false
+      properties:
+        payment_method: { type: string }
+    # Strict response schema
+    AttemptStatusResponse:
+      type: object
+      required: ["order_number", "attempt_status"]
+      additionalProperties: false
+      properties:
+        order_number: { type: string, minLength: 1 }
+        attempt_status: { type: string, enum: ["processing", "authorized", "declined"] }
+        authorized_cents: { type: integer, minimum: 0 }
+        decline_reason: { type: string, minLength: 1 }

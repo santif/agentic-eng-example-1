@@ -1,0 +1,9 @@
+name = "textkit"
+version = "0.1.0"
+description = "Project-agnostic Unicode visibility predicates for pure domain text validation."
+
+[dependencies]
+gleam_stdlib = ">= 0.55.0 and < 2.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

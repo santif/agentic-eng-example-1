@@ -1,0 +1,7 @@
+{
+  "kind": "authorize",
+  "order_number": "O-1001",
+  "payment_method": "pm-2",
+  "amount_cents": 2491,
+  "valid_until": "2026-03-02T10:18:00Z"
+}

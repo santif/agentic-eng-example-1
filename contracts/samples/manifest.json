@@ -1,0 +1,227 @@
+{
+  "version": "1.0",
+  "samples": [
+    {
+      "file": "events/ordering.order-placed.json",
+      "kind": "event",
+      "schema": "events/ordering.order-placed.schema.json"
+    },
+    {
+      "file": "events/ordering.order-confirmed.json",
+      "kind": "event",
+      "schema": "events/ordering.order-confirmed.schema.json"
+    },
+    {
+      "file": "events/ordering.order-confirmed-with-note.json",
+      "kind": "event",
+      "schema": "events/ordering.order-confirmed.schema.json"
+    },
+    {
+      "file": "events/ordering.order-cancelled.json",
+      "kind": "event",
+      "schema": "events/ordering.order-cancelled.schema.json"
+    },
+    {
+      "file": "events/ordering.order-total-finalized.json",
+      "kind": "event",
+      "schema": "events/ordering.order-total-finalized.schema.json"
+    },
+    {
+      "file": "events/ordering.order-undelivered.json",
+      "kind": "event",
+      "schema": "events/ordering.order-undelivered.schema.json"
+    },
+    {
+      "file": "events/ordering.refund-granted.json",
+      "kind": "event",
+      "schema": "events/ordering.refund-granted.schema.json"
+    },
+    {
+      "file": "events/billing.payment-authorized.json",
+      "kind": "event",
+      "schema": "events/billing.payment-authorized.schema.json"
+    },
+    {
+      "file": "events/billing.payment-declined.json",
+      "kind": "event",
+      "schema": "events/billing.payment-declined.schema.json"
+    },
+    {
+      "file": "events/billing.payment-lapsed.json",
+      "kind": "event",
+      "schema": "events/billing.payment-lapsed.schema.json"
+    },
+    {
+      "file": "events/billing.payment-captured.json",
+      "kind": "event",
+      "schema": "events/billing.payment-captured.schema.json"
+    },
+    {
+      "file": "events/billing.payment-voided.json",
+      "kind": "event",
+      "schema": "events/billing.payment-voided.schema.json"
+    },
+    {
+      "file": "events/billing.payment-refunded.json",
+      "kind": "event",
+      "schema": "events/billing.payment-refunded.schema.json"
+    },
+    {
+      "file": "events/shipping.shipment-picked.json",
+      "kind": "event",
+      "schema": "events/shipping.shipment-picked.schema.json"
+    },
+    {
+      "file": "events/shipping.shipment-unfulfillable.json",
+      "kind": "event",
+      "schema": "events/shipping.shipment-unfulfillable.schema.json"
+    },
+    {
+      "file": "events/shipping.shipment-dispatched.json",
+      "kind": "event",
+      "schema": "events/shipping.shipment-dispatched.schema.json"
+    },
+    {
+      "file": "events/shipping.shipment-delivered.json",
+      "kind": "event",
+      "schema": "events/shipping.shipment-delivered.schema.json"
+    },
+    {
+      "file": "events/shipping.delivery-failed.json",
+      "kind": "event",
+      "schema": "events/shipping.delivery-failed.schema.json"
+    },
+    {
+      "file": "http/ordering-place-order-request.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "PlaceOrderRequest"
+    },
+    {
+      "file": "http/ordering-place-order-request-with-note.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "PlaceOrderRequest"
+    },
+    {
+      "file": "http/ordering-place-order-request-null-note.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "PlaceOrderRequest"
+    },
+    {
+      "file": "http/ordering-placed-order-response.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "PlacedOrderResponse"
+    },
+    {
+      "file": "http/ordering-placed-order-response-with-note.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "PlacedOrderResponse"
+    },
+    {
+      "file": "http/ordering-order-view-delivered.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "OrderViewResponse"
+    },
+    {
+      "file": "http/ordering-order-view-with-note.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "OrderViewResponse"
+    },
+    {
+      "file": "http/billing-attempt-authorized.json",
+      "kind": "openapi",
+      "spec": "http/billing.openapi.yaml",
+      "schema": "AttemptStatusResponse"
+    },
+    {
+      "file": "http/shipping-picking-list.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingListResponse"
+    },
+    {
+      "file": "http/shipping-picking-list-with-note.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingListResponse"
+    },
+    {
+      "file": "http/shipping-picking-result-request.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingResultRequest"
+    },
+    {
+      "file": "http/provider-authorize-request.json",
+      "kind": "openapi",
+      "spec": "external/payment-provider.openapi.yaml",
+      "schema": "InstructionRequest"
+    },
+    {
+      "file": "http/provider-capture-request.json",
+      "kind": "openapi",
+      "spec": "external/payment-provider.openapi.yaml",
+      "schema": "InstructionRequest"
+    },
+    {
+      "file": "http/provider-void-request.json",
+      "kind": "openapi",
+      "spec": "external/payment-provider.openapi.yaml",
+      "schema": "InstructionRequest"
+    },
+    {
+      "file": "http/provider-payout-request.json",
+      "kind": "openapi",
+      "spec": "external/payment-provider.openapi.yaml",
+      "schema": "InstructionRequest"
+    },
+    {
+      "file": "http/provider-reply-accepted.json",
+      "kind": "openapi",
+      "spec": "external/payment-provider.openapi.yaml",
+      "schema": "InstructionReply"
+    },
+    {
+      "file": "http/refusal-request-unreadable.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-below-minimum-order-value.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-order-request-invalid.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-order-request-invalid-delivery-note.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-order-cut-off-reached.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-picking-result-invalid.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-picking-result-unreadable.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-outside-refund-window.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-unsupported-media-type.json",
+      "kind": "refusal"
+    }
+  ]
+}

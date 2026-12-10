@@ -1,0 +1,9 @@
+{
+  "refusal": "picking-result-unreadable",
+  "problems": [
+    {
+      "problem": "product-code-blank",
+      "line_position": 2
+    }
+  ]
+}

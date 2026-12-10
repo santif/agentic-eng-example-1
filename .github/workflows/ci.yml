@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29.1.3"
+          gleam-version: "1.19.2"
+          rebar3-version: "3.27.3"
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust workspace tests
+        run: cargo test --workspace
+      - name: Check Gleam formatting and tests
+        run: make gleam-check
+      - name: Specctl checks (OKF, profile, contracts, trace, invariants, extract-check, rule attestations)
+        run: cargo run --package specctl -- check
+
+  attestations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HURL_IMAGE: ghcr.io/orange-opensource/hurl:8.1.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and start the live stack
+        run: make up
+      - name: Run and verify every Attested Computation (OKF §10)
+        run: make attest-all
+      - name: Show service logs
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --tail 100
+      - name: Publish attestation receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: attestation-receipts
+          path: target/receipts/

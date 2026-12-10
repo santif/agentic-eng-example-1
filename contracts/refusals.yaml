@@ -1,0 +1,341 @@
+version: "1.0"
+shape:
+  required: ["refusal"]
+  optional_fields_omitted: true
+
+extra_field_schemas:
+  order-request-invalid.violations:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: ["violation"]
+      additionalProperties: false
+      properties:
+        violation:
+          type: string
+          enum:
+            - "no-order-line"
+            - "product-repeated"
+            - "product-not-on-offer"
+            - "weight-out-of-bounds"
+            - "piece-count-out-of-bounds"
+            - "measure-mismatch"
+            - "address-field-blank"
+            - "delivery-note-invalid"
+            - "order-cut-off-reached"
+        product_code: { type: string, minLength: 1 }
+        selling_method: { type: string, enum: ["weighed", "unit"] }
+        field: { type: string, minLength: 1 }
+        order_cut_off:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+
+  picking-result-invalid.violations:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: ["violation", "product_code"]
+      additionalProperties: false
+      properties:
+        violation:
+          type: string
+          enum:
+            - "line-not-covered"
+            - "line-repeated"
+            - "line-not-on-shipment"
+            - "weight-out-of-bounds"
+            - "weight-required"
+            - "piece-count-out-of-bounds"
+            - "piece-count-required"
+        product_code: { type: string, minLength: 1 }
+        upper_weight_limit_grams: { type: integer, minimum: 1 }
+        requested_pieces: { type: integer, minimum: 1 }
+
+  picking-result-unreadable.problems:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: ["problem"]
+      additionalProperties: false
+      properties:
+        problem:
+          type: string
+          enum:
+            - "product-code-blank"
+        line_position: { type: integer, minimum: 1 }
+
+  outside-refund-window.window:
+    type: object
+    required: ["from", "to"]
+    additionalProperties: false
+    properties:
+      from:
+        type: string
+        format: date-time
+        pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+      to:
+        type: string
+        format: date-time
+        pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+
+refusals:
+  # --- Edge gateway refusals ---
+  not-authenticated:
+    status: 401
+    scope: "edge"
+    description: "Bearer token is missing, malformed, expired, or fails signature/claim verification."
+  not-authorised:
+    status: 403
+    scope: "edge"
+    description: "Verified token lacks the route's required role or mandatory claim."
+  route-not-found:
+    status: 404
+    scope: "edge"
+    description: "Path matches no route of this gateway."
+  method-not-allowed:
+    status: 405
+    scope: "edge"
+    description: "Path exists under another HTTP method."
+  rate-limited:
+    status: 429
+    scope: "edge"
+    description: "Caller exceeded configured sliding-window request limit."
+  upstream-unavailable:
+    status: 502
+    scope: "edge"
+    description: "Upstream context API cannot be reached."
+  authentication-unavailable:
+    status: 503
+    scope: "edge"
+    description: "JWKS key set could not be fetched and no cached key exists."
+  rate-limit-unavailable:
+    status: 503
+    scope: "edge"
+    description: "Redis is unreachable and gateway is configured fail-closed."
+  upstream-timeout:
+    status: 504
+    scope: "edge"
+    description: "Upstream context API did not start answering within timeout."
+
+  # --- Shared API refusals ---
+  request-unreadable:
+    status: 400
+    scope: "shared"
+    description: "Request JSON body cannot be decoded into the route's structural schema."
+  request-identifier-blank:
+    status: 400
+    scope: "shared"
+    description: "Idempotency-Key header is missing or blank on an idempotent write route."
+  requester-not-identified:
+    status: 401
+    scope: "shared"
+    description: "Expected internal identity header is missing or blank."
+  request-identifier-conflict:
+    status: 409
+    scope: "shared"
+    description: "Idempotency-Key was previously committed by this requester with different request details."
+  unsupported-media-type:
+    status: 415
+    scope: "shared"
+    description: "Request Content-Type is not application/json on a JSON-body route."
+  ordering-unavailable:
+    status: 503
+    scope: "ordering"
+    description: "Ordering store is temporarily unavailable."
+  billing-unavailable:
+    status: 503
+    scope: "billing"
+    description: "Billing store is temporarily unavailable."
+  shipping-unavailable:
+    status: 503
+    scope: "shipping"
+    description: "Shipping store is temporarily unavailable."
+
+  # --- Ordering refusals ---
+  order-not-found:
+    status: 404
+    scope: "ordering"
+    description: "Order does not exist or belongs to another customer (BR-GEN-002)."
+  product-not-found:
+    status: 404
+    scope: "ordering"
+    description: "Product code is not registered in the catalogue."
+  product-code-taken:
+    status: 409
+    scope: "ordering"
+    description: "Product code is already registered (BR-ORD-025)."
+  order-cut-off-reached:
+    status: 409
+    scope: "shared"
+    extra_fields: ["order_cut_off"]
+    description: "Current Shop time has reached or passed the order cut-off."
+  order-stage-too-late:
+    status: 409
+    scope: "ordering"
+    extra_fields: ["order_stage"]
+    description: "Order stage does not permit cancellation."
+  order-not-delivered:
+    status: 409
+    scope: "ordering"
+    extra_fields: ["order_stage"]
+    description: "Line refund requires order stage delivered (BR-ORD-021)."
+  outside-refund-window:
+    status: 409
+    scope: "ordering"
+    extra_fields: ["window"]
+    description: "Line refund requested outside the 48-hour post-delivery window (BR-ORD-021)."
+  nothing-charged:
+    status: 409
+    scope: "ordering"
+    description: "Line final amount is 0.00 and cannot be refunded (BR-ORD-021)."
+  line-already-refunded:
+    status: 409
+    scope: "ordering"
+    description: "A line refund has already been granted for this product on this order (BR-ORD-021)."
+  order-request-invalid:
+    status: 422
+    scope: "ordering"
+    extra_fields: ["violations"]
+    description: "Accumulated validation failures on UC-001 order placement."
+  below-minimum-order-value:
+    status: 422
+    scope: "ordering"
+    extra_fields: ["estimated_merchandise_total_cents", "minimum_cents"]
+    description: "Estimated merchandise total is below the 15.00 minimum (BR-ORD-013)."
+  refund-reason-unknown:
+    status: 422
+    scope: "ordering"
+    description: "Refund reason is not one of damaged, poor-quality, or wrong-product."
+  product-not-on-order:
+    status: 422
+    scope: "ordering"
+    description: "Submitted product code is not an order line of this order."
+  product-code-blank:
+    status: 422
+    scope: "ordering"
+    description: "Product code is blank (BR-ORD-023)."
+  product-name-blank:
+    status: 422
+    scope: "ordering"
+    description: "Product name is blank (BR-ORD-023)."
+  selling-method-unknown:
+    status: 422
+    scope: "ordering"
+    description: "Selling method is not weighed or unit."
+  product-price-below-one-cent:
+    status: 422
+    scope: "ordering"
+    description: "Product price must be at least 1 cent (BR-ORD-001)."
+  offer-status-unknown:
+    status: 422
+    scope: "ordering"
+    description: "Offer status is not on-offer or withdrawn."
+
+  # --- Billing refusals ---
+  payment-pending:
+    status: 404
+    scope: "billing"
+    description: "Payment is not open yet in Billing or belongs to another customer; retryable without consuming Idempotency-Key."
+  payment-closed-to-attempts:
+    status: 409
+    scope: "billing"
+    extra_fields: ["payment_stage"]
+    description: "Payment stage does not permit new authorization attempts (BR-BIL-002)."
+  earlier-attempt-awaiting-reply:
+    status: 409
+    scope: "billing"
+    description: "An earlier payment attempt is still awaiting provider settlement (BR-BIL-002)."
+  payment-method-blank:
+    status: 422
+    scope: "billing"
+    description: "Payment method reference is blank."
+
+  # --- Shipping refusals ---
+  picking-result-unreadable:
+    status: 400
+    scope: "shipping"
+    extra_fields: ["problems"]
+    description: "Malformed product code in picking-result submission (blank product_code on one or more lines)."
+  not-the-dispatching-carrier:
+    status: 403
+    scope: "shipping"
+    description: "Delivery outcome reported by a carrier other than the dispatching carrier (BR-SHP-014)."
+  shipment-not-found:
+    status: 404
+    scope: "shipping"
+    description: "No shipment exists for this order number."
+  shipment-not-awaiting-picking:
+    status: 409
+    scope: "shipping"
+    extra_fields: ["shipment_stage"]
+    description: "Shipment stage does not allow recording a picking result."
+  order-cut-off-not-reached:
+    status: 409
+    scope: "shipping"
+    extra_fields: ["order_cut_off"]
+    description: "Picking attempted strictly before order cut-off (BR-SHP-002)."
+  picking-conflict:
+    status: 409
+    scope: "shipping"
+    description: "Different picking result submitted for an already-picked or unfulfillable shipment."
+  shipment-not-picked:
+    status: 409
+    scope: "shipping"
+    extra_fields: ["shipment_stage"]
+    description: "Dispatch attempted on a shipment not in stage picked (BR-SHP-008)."
+  shipment-cancelled:
+    status: 409
+    scope: "shipping"
+    description: "Dispatch attempted on a cancelled shipment (BR-SHP-012)."
+  tracking-number-taken:
+    status: 409
+    scope: "shipping"
+    description: "Tracking number is already bound to another shipment (BR-SHP-010)."
+  dispatch-conflict:
+    status: 409
+    scope: "shipping"
+    description: "Repeated dispatch submission conflicts with recorded carrier, tracking number, or handover time."
+  shipment-not-dispatched:
+    status: 409
+    scope: "shipping"
+    extra_fields: ["shipment_stage"]
+    description: "Delivery outcome reported on a shipment not in stage dispatched (BR-SHP-011)."
+  delivery-outcome-conflict:
+    status: 409
+    scope: "shipping"
+    description: "Conflicting delivery outcome reported for a shipment already holding a final outcome (BR-SHP-011)."
+  picking-result-invalid:
+    status: 422
+    scope: "shipping"
+    extra_fields: ["violations"]
+    description: "Accumulated domain violations in picking result (BR-SHP-004 through BR-SHP-006)."
+  tracking-number-malformed:
+    status: 422
+    scope: "shipping"
+    description: "Tracking number violates character or length rules (BR-SHP-009)."
+  handover-timestamp-out-of-bounds:
+    status: 422
+    scope: "shipping"
+    extra_fields: ["earliest", "latest"]
+    description: "Handover timestamp falls before picking timestamp or after current Shop time (BR-SHP-015)."
+  delivery-outcome-unknown:
+    status: 422
+    scope: "shipping"
+    description: "Delivery outcome is not delivered or failed."
+  delivery-timestamp-missing:
+    status: 422
+    scope: "shipping"
+    description: "Delivery outcome delivered requires a delivered_at timestamp (UC-008)."
+  failure-reason-unknown:
+    status: 422
+    scope: "shipping"
+    description: "Failure reason is missing or not recipient-absent, parcel-damaged, or parcel-lost."
+  delivery-timestamp-out-of-bounds:
+    status: 422
+    scope: "shipping"
+    extra_fields: ["earliest", "latest"]
+    description: "Delivery timestamp falls before handover timestamp or after current Shop time (BR-SHP-013)."

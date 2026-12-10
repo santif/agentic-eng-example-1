@@ -1,0 +1,14 @@
+target
+.git
+.github
+.agents
+kb
+design
+tests
+kit/gleam
+kit/skills
+kit/kb-profile
+*.md
+Makefile
+mise.toml
+project.toml

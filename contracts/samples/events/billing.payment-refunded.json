@@ -1,0 +1,11 @@
+{
+  "event_id": "evt-0011",
+  "event_type": "payment-refunded",
+  "order_number": "O-1001",
+  "occurred_at": "2026-03-05T09:00:01Z",
+  "data": {
+    "refund_reference": "REF-1",
+    "amount_cents": 109,
+    "cumulative_refunded_cents": 109
+  }
+}

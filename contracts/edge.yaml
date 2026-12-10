@@ -1,0 +1,153 @@
+version: "1.0"
+jwt:
+  algorithms: ["HS256", "RS256", "ES256"]
+  required_claims: ["exp", "sub"]
+  optional_claims: ["nbf", "iss", "aud", "email"]
+  default_role_claim: "role"
+  # Token expiry is evaluated against real system time even when dev-clock is active.
+  clock_source: "system-real-time"
+
+roles:
+  customer:
+    headers:
+      x-customer-id: "sub"
+      x-customer-email: "email"
+  merchandiser:
+    headers:
+      x-merchandiser-id: "sub"
+  picker:
+    headers:
+      x-picker-id: "sub"
+  carrier:
+    headers:
+      x-carrier-id: "sub"
+
+strip_incoming_headers:
+  - "x-customer-id"
+  - "x-customer-email"
+  - "x-merchandiser-id"
+  - "x-picker-id"
+  - "x-carrier-id"
+
+forwarded_headers:
+  - "x-forwarded-for"
+  - "x-forwarded-proto"
+  - "x-forwarded-host"
+  - "x-request-id"
+
+uniform_malformed_input:
+  unreadable_json_status: 400
+  unreadable_json_refusal: "request-unreadable"
+  unsupported_media_type_status: 415
+  unsupported_media_type_refusal: "unsupported-media-type"
+  missing_identity_status: 401
+  missing_identity_refusal: "requester-not-identified"
+
+edge_refusals:
+  - code: "not-authenticated"
+    status: 401
+    headers: ["www-authenticate"]
+  - code: "not-authorised"
+    status: 403
+  - code: "route-not-found"
+    status: 404
+  - code: "method-not-allowed"
+    status: 405
+    headers: ["allow"]
+  - code: "rate-limited"
+    status: 429
+    headers: ["retry-after"]
+  - code: "upstream-unavailable"
+    status: 502
+  - code: "authentication-unavailable"
+    status: 503
+  - code: "rate-limit-unavailable"
+    status: 503
+  - code: "upstream-timeout"
+    status: 504
+
+routes:
+  - context: "ordering"
+    method: "POST"
+    path: "/ordering/orders"
+    role: "customer"
+    required_claims: ["sub", "email"]
+    idempotency_key: true
+    use_case: "UC-001"
+  - context: "ordering"
+    method: "GET"
+    path: "/ordering/orders/{order_number}"
+    role: "customer"
+    required_claims: ["sub"]
+    idempotency_key: false
+    use_case: "UC-010"
+  - context: "ordering"
+    method: "PUT"
+    path: "/ordering/orders/{order_number}/cancellation"
+    role: "customer"
+    required_claims: ["sub"]
+    idempotency_key: true
+    use_case: "UC-003"
+  - context: "ordering"
+    method: "POST"
+    path: "/ordering/orders/{order_number}/line-refunds"
+    role: "customer"
+    required_claims: ["sub"]
+    idempotency_key: true
+    use_case: "UC-009"
+  - context: "ordering"
+    method: "POST"
+    path: "/ordering/products"
+    role: "merchandiser"
+    required_claims: ["sub"]
+    idempotency_key: true
+    use_case: "UC-011"
+  - context: "ordering"
+    method: "PUT"
+    path: "/ordering/products/{code}/price"
+    role: "merchandiser"
+    required_claims: ["sub"]
+    idempotency_key: true
+    use_case: "UC-012"
+  - context: "ordering"
+    method: "PUT"
+    path: "/ordering/products/{code}/offer-status"
+    role: "merchandiser"
+    required_claims: ["sub"]
+    idempotency_key: true
+    use_case: "UC-013"
+  - context: "billing"
+    method: "POST"
+    path: "/billing/payments/{order_number}/attempts"
+    role: "customer"
+    required_claims: ["sub"]
+    idempotency_key: true
+    use_case: "UC-002"
+  - context: "shipping"
+    method: "GET"
+    path: "/shipping/picking-list"
+    role: "picker"
+    required_claims: ["sub"]
+    idempotency_key: false
+    use_case: "UC-005"
+  - context: "shipping"
+    method: "PUT"
+    path: "/shipping/shipments/{order_number}/picking-result"
+    role: "picker"
+    required_claims: ["sub"]
+    idempotency_key: true
+    use_case: "UC-006"
+  - context: "shipping"
+    method: "PUT"
+    path: "/shipping/shipments/{order_number}/dispatch"
+    role: "carrier"
+    required_claims: ["sub"]
+    idempotency_key: false
+    use_case: "UC-007"
+  - context: "shipping"
+    method: "PUT"
+    path: "/shipping/shipments/{order_number}/delivery-outcome"
+    role: "carrier"
+    required_claims: ["sub"]
+    idempotency_key: false
+    use_case: "UC-008"

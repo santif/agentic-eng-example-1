@@ -1,0 +1,9 @@
+{
+  "refusal": "order-request-invalid",
+  "violations": [
+    {
+      "violation": "weight-out-of-bounds",
+      "product_code": "PEAR-CONF"
+    }
+  ]
+}

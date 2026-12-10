@@ -1,0 +1,57 @@
+# Business Rules
+
+- [BR-BIL-001 Authorized amount](br-bil-001-authorized-amount.md) - A payment authorizes for exactly the order's maximum total.
+- [BR-BIL-002 Payment attempt window](br-bil-002-payment-attempt-window.md) - A payment attempt is permitted while the payment is open, all prior attempts are settled, and Shop time precedes the cut-off.
+- [BR-BIL-003 Lapse of open payments](br-bil-003-lapse-of-unpaid-payments.md) - An open payment awaiting payment lapses at or after the cut-off once every prior attempt settles as declined.
+- [BR-BIL-004 Captured amount](br-bil-004-captured-amount.md) - An authorized payment captures once for the order's final total, releasing the remaining authorized balance.
+- [BR-BIL-005 Capture within authorization](br-bil-005-capture-within-authorization.md) - Captured amount stays less than or equal to authorized amount.
+- [BR-BIL-006 Payment of a cancelled order](br-bil-006-payment-of-a-cancelled-order.md) - Order cancellation closes an open payment and voids an authorized payment.
+- [BR-BIL-007 Refund limit](br-bil-007-refund-limit.md) - Refunds draw exclusively from captured payments and cumulative refunded amount stays within captured amount.
+- [BR-BIL-008 Single charge and refund execution](br-bil-008-single-charge-and-refund-execution.md) - Each order results in at most one capture and each granted refund results in at most one payout, enforced via provider reconciliation.
+- [BR-GEN-001 Repeated requests](br-gen-001-repeated-requests.md) - Repeated identical requests preserve domain state and return the recorded outcome for that request, while conflicting request details under an existing request identifier are refused.
+- [BR-GEN-002 Own orders only](br-gen-002-own-orders-only.md) - Customers view and act exclusively on orders they placed.
+- [BR-NTF-001 Known recipient required before composing letters](br-ntf-001-known-recipient-required.md) - Notifications must hold outside events arriving before Order Placed and compose their letters in arrival order immediately after the awaiting-payment letter once Order Placed supplies recipient contact details.
+- [BR-NTF-002 Cancelled order notice suppression](br-ntf-002-cancelled-order-notice-suppression.md) - Once Notifications records Order Cancelled, it must suppress subsequent Payment Declined, Shipment Dispatched, and Shipment Delivered letters while continuing to compose Payment Refunded letters.
+- [BR-NTF-003 Time window wording against order cut-off](br-ntf-003-window-wording-against-cut-off.md) - A payment-declined or order-confirmed letter classifies its action window as open until order cut-off strictly before cut-off and closed at or after cut-off.
+- [BR-ORD-001 Positive product price](br-ord-001-positive-product-price.md) - Every product price is strictly positive (at least 1 cent).
+- [BR-ORD-002 At least one order line](br-ord-002-at-least-one-order-line.md) - Every order contains at least one order line.
+- [BR-ORD-003 One line per product](br-ord-003-one-line-per-product.md) - Each product appears on at most one line within an order.
+- [BR-ORD-004 Products on offer](br-ord-004-products-on-offer.md) - Order lines at placement reference exclusively products currently in status on offer.
+- [BR-ORD-005 Requested weight](br-ord-005-requested-weight.md) - Requested weight for a weighed product ranges from 50 g to 10,000 g in 50 g increments.
+- [BR-ORD-006 Requested piece count](br-ord-006-requested-piece-count.md) - Requested piece count for a unit product ranges from 1 to 50 pieces.
+- [BR-ORD-007 Order cut-off](br-ord-007-order-cut-off.md) - Order cut-off is 20:00 Shop time on the calendar day preceding the delivery date.
+- [BR-ORD-008 Placement before cut-off](br-ord-008-placement-before-cut-off.md) - Order placement occurs strictly earlier than the order's cut-off.
+- [BR-ORD-009 Agreed price](br-ord-009-agreed-price.md) - An order line's agreed price equals the product price in effect at order placement.
+- [BR-ORD-010 Exact line amount](br-ord-010-exact-line-amount.md) - Exact line amount is the exact rational product of agreed price and quantity.
+- [BR-ORD-011 Merchandise total](br-ord-011-merchandise-total.md) - Merchandise total is the sum of exact line amounts rounded half-up to whole cents.
+- [BR-ORD-012 Line amounts](br-ord-012-line-amounts.md) - Line amounts are whole cents summing to the merchandise total via largest-remainder allocation.
+- [BR-ORD-013 Minimum order value](br-ord-013-minimum-order-value.md) - Placement requires an estimated merchandise total of at least 15.00.
+- [BR-ORD-014 Delivery fee](br-ord-014-delivery-fee.md) - Delivery fee is 4.90 below 40.00 estimated merchandise total and 0.00 from 40.00 upwards, fixed at placement.
+- [BR-ORD-015 Maximum total](br-ord-015-maximum-total.md) - Maximum total is the maximum merchandise total (weighed lines at requested weight plus tolerance) plus delivery fee.
+- [BR-ORD-016 Final total](br-ord-016-final-total.md) - Final total is the final merchandise total (at picked quantities and agreed prices) plus delivery fee.
+- [BR-ORD-017 Confirmation](br-ord-017-confirmation.md) - An awaiting-payment order transitions to confirmed upon payment authorization.
+- [BR-ORD-018 Customer cancellation](br-ord-018-customer-cancellation.md) - Customer cancellation is permitted strictly prior to the order cut-off.
+- [BR-ORD-019 Automatic cancellation](br-ord-019-automatic-cancellation.md) - An order transitions to cancelled upon payment lapse or unfulfillable shipment.
+- [BR-ORD-020 Refund on failed delivery](br-ord-020-refund-on-failed-delivery.md) - Failed delivery grants a positive final-total refund for lost or damaged parcels and settles at 0.00 refund for absent recipients or 0.00 final totals.
+- [BR-ORD-021 Line refund](br-ord-021-line-refund.md) - A delivered line with positive final line amount may be refunded once within 48 hours of delivery.
+- [BR-ORD-022 Delivery address completeness](br-ord-022-delivery-address-completeness.md) - Every delivery address populates recipient name, street and number, city, and postcode with visible characters.
+- [BR-ORD-023 Product code and name form](br-ord-023-product-code-and-name.md) - Every product code and product name contains at least one visible character.
+- [BR-ORD-024 Selling method permanence](br-ord-024-selling-method-permanence.md) - A product retains its creation-time selling method permanently across every subsequent catalogue update.
+- [BR-ORD-025 Product code catalogue registry](br-ord-025-product-code-catalogue-registry.md) - Every added product carries a unique product code across the catalogue, and every price or offer-status update targets a registered product code.
+- [BR-ORD-026 Quantity measure match](br-ord-026-quantity-measure-match.md) - Every order line's requested quantity uses weight in grams for a weighed product and piece count for a unit product.
+- [BR-ORD-027 Delivery note form](br-ord-027-delivery-note-form.md) - An optional delivery note, when supplied, contains 1 to 200 Unicode code points, neither begins nor ends with an ASCII space (U+0020), and contains no Unicode control characters.
+- [BR-SHP-001 One shipment per confirmed order](br-shp-001-one-shipment-per-confirmed-order.md) - Each confirmed order receives exactly one shipment.
+- [BR-SHP-002 Picking after cut-off](br-shp-002-picking-after-cut-off.md) - Picking applies exclusively to awaiting-picking shipments at or after the order cut-off.
+- [BR-SHP-003 Weight tolerance](br-shp-003-weight-tolerance.md) - Weight tolerance is 10% of the requested weight.
+- [BR-SHP-004 Picked weight](br-shp-004-picked-weight.md) - Picked weight ranges from 0 g up to requested weight plus weight tolerance.
+- [BR-SHP-005 Picked piece count](br-shp-005-picked-piece-count.md) - Picked piece count ranges from 0 up to requested piece count.
+- [BR-SHP-006 Complete picking result](br-shp-006-complete-picking-result.md) - A picking result supplies exactly one picked quantity for every shipment line of its shipment.
+- [BR-SHP-007 Unfulfillable shipment](br-shp-007-unfulfillable-shipment.md) - A shipment whose picking result records zero on every line is classified as unfulfillable.
+- [BR-SHP-008 Dispatch of picked shipments](br-shp-008-dispatch-of-picked-shipments.md) - A shipment may transition to dispatched only when its current stage is picked.
+- [BR-SHP-009 Tracking number form](br-shp-009-tracking-number-form.md) - A tracking number contains 1 to 64 Unicode code points, contains no Unicode control characters, and holds visible characters (neither Unicode White_Space nor control) at both its first and last positions.
+- [BR-SHP-010 Tracking number permanence](br-shp-010-tracking-number-permanence.md) - A dispatched shipment must keep its assigned tracking number permanently, and each tracking number must identify at most one shipment.
+- [BR-SHP-011 One delivery outcome](br-shp-011-one-delivery-outcome.md) - A delivery outcome may be recorded only when the shipment is dispatched, at most once per shipment.
+- [BR-SHP-012 Shipment of a cancelled order](br-shp-012-shipment-of-a-cancelled-order.md) - Order cancellation transitions an awaiting-picking or picked shipment to terminal stage cancelled.
+- [BR-SHP-013 Delivery outcome timestamp](br-shp-013-delivery-outcome-timestamp.md) - A delivered outcome timestamp lies between the shipment's physical handover timestamp and current Shop time inclusive.
+- [BR-SHP-014 Dispatching carrier authority](br-shp-014-dispatching-carrier-authority.md) - Only the carrier recorded at shipment dispatch may report its delivery outcome.
+- [BR-SHP-015 Dispatch handover timestamp](br-shp-015-dispatch-handover-timestamp.md) - A shipment's physical handover timestamp lies between its picking timestamp and current Shop time inclusive.

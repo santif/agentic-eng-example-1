@@ -1,0 +1,28 @@
+[package]
+name = "ordering-presentation"
+description = "Ordering HTTP presentation layer: Axum router, DTOs, and refusal mappers matching contracts/http/ordering.openapi.yaml."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clock = { path = "../../../kit/rust/clock" }
+httpkit = { path = "../../../kit/rust/httpkit" }
+ordering-application = { path = "../ordering-application" }
+ordering-domain = { path = "../ordering-domain" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+workflow = { path = "../../../kit/rust/workflow" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

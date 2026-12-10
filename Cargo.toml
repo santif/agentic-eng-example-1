@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = [
+    "kit/tools",
+    "kit/rust/envcfg",
+    "kit/rust/clock",
+    "kit/rust/workflow",
+    "kit/rust/pgkit",
+    "kit/rust/natskit",
+    "kit/rust/rediskit",
+    "kit/rust/httpkit",
+    "kit/rust/edgekit",
+    "kit/rust/mailkit",
+    "services/crates/shop-envelope",
+    "services/crates/shop-runtime",
+    "services/crates/ordering-domain",
+    "services/crates/ordering-application",
+    "services/crates/ordering-infra",
+    "services/crates/ordering-presentation",
+    "services/crates/billing-domain",
+    "services/crates/billing-application",
+    "services/crates/billing-infra",
+    "services/crates/billing-presentation",
+    "services/crates/shipping-domain",
+    "services/crates/shipping-application",
+    "services/crates/shipping-infra",
+    "services/crates/shipping-presentation",
+    "services/crates/notifications-domain",
+    "services/crates/notifications-application",
+    "services/crates/notifications-infra",
+    "services/bins/migrator",
+    "services/bins/outbox-relay",
+    "services/bins/gateways",
+    "services/bins/ordering-api",
+    "services/bins/ordering-worker",
+    "services/bins/billing-api",
+    "services/bins/billing-worker",
+    "services/bins/billing-scheduler",
+    "services/bins/shipping-api",
+    "services/bins/shipping-worker",
+    "services/bins/notifications-worker",
+    "services/bins/notifications-mailer",
+    "services/bins/payment-provider-sim",
+    "services/bins/ops",
+    "services/bins/rule-executor",
+]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+
+[profile.dev-image]
+inherits = "dev"
+debug = false
+incremental = false

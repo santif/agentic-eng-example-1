@@ -1,0 +1,10 @@
+{
+  "refusal": "picking-result-invalid",
+  "violations": [
+    {
+      "violation": "weight-out-of-bounds",
+      "product_code": "PEAR-CONF",
+      "upper_weight_limit_grams": 550
+    }
+  ]
+}
