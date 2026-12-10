@@ -4,7 +4,7 @@ title: "AC-RACE-WORKER-CRASH-REDELIVERY Worker crash and JetStream redelivery"
 description: "Deterministic container-control race verifying zero lost events and single shipment creation when shipping-worker is killed mid-flight and restarted."
 tags: [ordering, shipping, computation, attestation, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-RACE-WORKER-CRASH-REDELIVERY
 x-spec-computation-kind: race
 ---
@@ -20,9 +20,14 @@ Attests JetStream durable delivery and idempotent reaction handling across worke
 # Parameters
 
 - Race script: `tests/races/02-worker-crash-redelivery.sh`
-- Fault injection: `docker compose kill shipping-worker && docker compose start shipping-worker`
+- Fault injection: `docker compose pause postgres`, pull delivered unacked message (`num_ack_pending=1`), `docker compose kill shipping-worker`, unpause Postgres, restart worker
 
 # Runtime
+
+- Runtime artifact: `tests/races/run.sh`
+- Runtime artifact: `tests/races/02-worker-crash-redelivery.sh`
+- Runtime artifact: `compose.yaml`
+- Runtime images: `compose`
 
 ```sh
 ./tests/races/run.sh tests/races/02-worker-crash-redelivery.sh

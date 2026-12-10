@@ -4,7 +4,7 @@ title: "AC-RULE-BILLING Billing business rules"
 description: "Deterministic verification of Billing business rules (BR-BIL-001..008) against the production Rust domain crate."
 tags: [billing, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-RULE-BILLING
 x-spec-computation-kind: rule
 ---
@@ -24,9 +24,13 @@ Attests Billing business rules against `billing-domain`:
 
 # Parameters
 
-- Context scope: `billing` (`8` rules)
+- Context scope: `billing` (`8` rules, `29` `# Examples` rows)
 
 # Runtime
+
+- Runtime artifact: `target/debug/rule-executor`
+- Runtime artifact: `services/bins/rule-executor/src`
+- Runtime artifact: `services/crates/billing-domain/src`
 
 ```sh
 cargo run --quiet --package rule-executor -- --context billing
@@ -37,5 +41,5 @@ cargo run --quiet --package rule-executor -- --context billing
 - Exit code: `0`
 - Expect json field: `context=billing`
 - Expect json field: `status=passed`
-- Expect json field: `passed=8`
 - Expect json field: `failed=0`
+- Expect json field: `cases_failed=0`

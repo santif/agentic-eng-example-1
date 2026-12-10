@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use specctl::attest::{AttestFilter, DEFAULT_RECEIPTS_DIR};
+use specctl::attest::{AttestFilter, DEFAULT_RECEIPTS_DIR, VerifyOptions};
 use specctl::config::WorkspacePaths;
 use specctl::{attest, contracts, extract, invariants, okf, profile, trace};
 
@@ -212,8 +212,11 @@ fn run() -> Result<bool> {
                     &ws,
                     &AttestFilter { kind, id },
                     &dir,
-                    strict_commit,
-                    stamp,
+                    VerifyOptions {
+                        strict_commit,
+                        stamp,
+                        allow_dirty: false,
+                    },
                 )?;
                 report_gate("attest verify", &errors)
             }
@@ -241,6 +244,38 @@ fn run() -> Result<bool> {
 
             let extract_errors = extract::check_extraction(&ws)?;
             all_ok &= report_gate("extract-check", &extract_errors)?;
+
+            let rule_filter = AttestFilter {
+                kind: Some("rule".to_owned()),
+                id: None,
+            };
+            let rule_specs = attest::load_computations(&ws, &rule_filter)?;
+            if !rule_specs.is_empty() {
+                let dirty = attest::is_git_dirty(&ws.root);
+                let (receipts_dir, cleanup_tmp) = if dirty {
+                    let tmp = ws.root.join("target").join("tmp-check-receipts");
+                    (tmp, true)
+                } else {
+                    (ws.root.join(DEFAULT_RECEIPTS_DIR), false)
+                };
+                let mut attest_errors = attest::run_computations(&ws, &rule_filter, &receipts_dir)?;
+                if attest_errors.is_empty() {
+                    attest_errors = attest::verify_receipts(
+                        &ws,
+                        &rule_filter,
+                        &receipts_dir,
+                        VerifyOptions {
+                            strict_commit: !dirty,
+                            stamp: false,
+                            allow_dirty: dirty,
+                        },
+                    )?;
+                }
+                if cleanup_tmp {
+                    let _ = std::fs::remove_dir_all(&receipts_dir);
+                }
+                all_ok &= report_gate("attest rules", &attest_errors)?;
+            }
 
             Ok(all_ok)
         }

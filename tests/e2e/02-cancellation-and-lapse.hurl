@@ -168,3 +168,79 @@ Authorization: Bearer {{picker_tok}}
 HTTP 200
 [Asserts]
 jsonpath "$.shipments" count == 0
+
+# --- Part C: BR-NTF-002 Cancelled order notice suppression verified in Mailpit ---
+# Before late events: Order A got 3 letters (awaiting, confirmed, cancelled) and Order B got 2 (awaiting, cancelled) = 5 total.
+GET {{mailpit}}/api/v1/messages
+HTTP 200
+[Asserts]
+jsonpath "$.total" == 5
+
+# Deliver late Payment Declined, Shipment Dispatched, and Shipment Delivered for cancelled Order A
+POST {{ops}}/events
+Content-Type: application/json
+{
+  "subject": "billing.payment-declined",
+  "msg_id": "sup-decl-1",
+  "payload": {
+    "event_id": "evt-sup-decl-1",
+    "event_type": "payment-declined",
+    "order_number": "{{order_a}}",
+    "occurred_at": "2026-03-03T19:59:30Z",
+    "data": {"decline_reason": "late processor decline"}
+  }
+}
+HTTP 202
+
+POST {{ops}}/events
+Content-Type: application/json
+{
+  "subject": "shipping.shipment-dispatched",
+  "msg_id": "sup-disp-1",
+  "payload": {
+    "event_id": "evt-sup-disp-1",
+    "event_type": "shipment-dispatched",
+    "order_number": "{{order_a}}",
+    "occurred_at": "2026-03-04T08:30:00Z",
+    "data": {"carrier_id": "C-1", "tracking_number": "TRACK-SUP-1", "handed_over_at": "2026-03-04T08:30:00Z"}
+  }
+}
+HTTP 202
+
+POST {{ops}}/events
+Content-Type: application/json
+{
+  "subject": "shipping.shipment-delivered",
+  "msg_id": "sup-del-1",
+  "payload": {
+    "event_id": "evt-sup-del-1",
+    "event_type": "shipment-delivered",
+    "order_number": "{{order_a}}",
+    "occurred_at": "2026-03-04T11:20:00Z",
+    "data": {"delivered_at": "2026-03-04T11:20:00Z"}
+  }
+}
+HTTP 202
+
+GET {{ops}}/settled
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.settled" == true
+
+# Zero rejected messages proves Notifications decoded all three events cleanly (not malformed)
+GET {{ops}}/events?stream=rejected
+HTTP 200
+[Asserts]
+jsonpath "$.messages" count == 0
+
+# Mailpit still holds strictly the original 5 notices — all 3 suppressed notices never arrived!
+GET {{mailpit}}/api/v1/messages
+HTTP 200
+[Asserts]
+jsonpath "$.total" == 5
+jsonpath "$.messages[*].Subject" not contains "Order O-1001 payment declined"
+jsonpath "$.messages[*].Subject" not contains "Order O-1001 dispatched"
+jsonpath "$.messages[*].Subject" not contains "Order O-1001 delivered"

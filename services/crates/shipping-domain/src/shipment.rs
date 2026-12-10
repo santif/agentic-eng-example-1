@@ -279,6 +279,31 @@ pub fn is_valid_tracking_number(value: &str) -> bool {
     value.chars().all(|c| !c.is_control())
 }
 
+/// SHP-R001 Create shipment on Order Confirmed if absent, preserving existing shipment (BR-SHP-001).
+pub fn on_order_confirmed(
+    existing: Option<&Shipment>,
+    order_number: String,
+    delivery_date: NaiveDate,
+    order_cut_off: DateTime<Utc>,
+    delivery_address: DeliveryAddress,
+    lines: Vec<ShipmentLine>,
+) -> (Shipment, bool) {
+    if let Some(ship) = existing {
+        (ship.clone(), false)
+    } else {
+        (
+            create_shipment(
+                order_number,
+                delivery_date,
+                order_cut_off,
+                delivery_address,
+                lines,
+            ),
+            true,
+        )
+    }
+}
+
 /// SHP-R001 Create shipment on Order Confirmed (BR-SHP-001).
 pub fn create_shipment(
     order_number: String,

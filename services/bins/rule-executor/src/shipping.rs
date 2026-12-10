@@ -1,0 +1,1181 @@
+//! Deterministic Shipping business rule example verification (BR-SHP-001..015, 54 rows).
+//! @implements ADR-0010, BR-SHP-001, BR-SHP-002, BR-SHP-003, BR-SHP-004, BR-SHP-005, BR-SHP-006, BR-SHP-007, BR-SHP-008, BR-SHP-009, BR-SHP-010, BR-SHP-011, BR-SHP-012, BR-SHP-013, BR-SHP-014, BR-SHP-015
+
+use shipping_domain::shipment::{
+    self, DeliveryAddress, DeliveryOutcomeInput, DeliveryOutcomeRefusal, DispatchError,
+    DispatchRefusal, EscalationKind, FailureReason, PickLineInput, PickRefusal, PickingViolation,
+    Quantity, SellingMethod, Shipment, ShipmentLine, ShipmentStage, ShippingEvent,
+};
+
+use crate::{RuleOutcome, d, ensure, rule, ts};
+
+fn addr() -> DeliveryAddress {
+    DeliveryAddress {
+        recipient_name: "Ada Lovelace".to_owned(),
+        street_and_number: "12 High St".to_owned(),
+        city: "London".to_owned(),
+        postcode: "SW1A 1AA".to_owned(),
+    }
+}
+
+fn three_line_shipment() -> Shipment {
+    shipment::create_shipment(
+        "O-1001".to_owned(),
+        d("2026-03-04"),
+        ts("2026-03-03T20:00:00Z"),
+        addr(),
+        vec![
+            ShipmentLine {
+                product_code: "PEAR-CONF".to_owned(),
+                product_name: "Conference pears".to_owned(),
+                selling_method: SellingMethod::Weighed,
+                requested_quantity: Quantity::Grams(500),
+                picked_quantity: None,
+            },
+            ShipmentLine {
+                product_code: "APPL-GALA".to_owned(),
+                product_name: "Gala apples".to_owned(),
+                selling_method: SellingMethod::Weighed,
+                requested_quantity: Quantity::Grams(500),
+                picked_quantity: None,
+            },
+            ShipmentLine {
+                product_code: "OIL-OLIV-1L".to_owned(),
+                product_name: "Olive oil, 1 litre".to_owned(),
+                selling_method: SellingMethod::Unit,
+                requested_quantity: Quantity::Pieces(2),
+                picked_quantity: None,
+            },
+        ],
+    )
+}
+
+fn two_line_weighed_shipment() -> Shipment {
+    shipment::create_shipment(
+        "O-1001".to_owned(),
+        d("2026-03-04"),
+        ts("2026-03-03T20:00:00Z"),
+        addr(),
+        vec![
+            ShipmentLine {
+                product_code: "PEAR-CONF".to_owned(),
+                product_name: "Conference pears".to_owned(),
+                selling_method: SellingMethod::Weighed,
+                requested_quantity: Quantity::Grams(500),
+                picked_quantity: None,
+            },
+            ShipmentLine {
+                product_code: "APPL-GALA".to_owned(),
+                product_name: "Gala apples".to_owned(),
+                selling_method: SellingMethod::Weighed,
+                requested_quantity: Quantity::Grams(500),
+                picked_quantity: None,
+            },
+        ],
+    )
+}
+
+fn picked_shipment() -> Shipment {
+    let s = three_line_shipment();
+    shipment::pick(
+        Some(&s),
+        &[
+            PickLineInput {
+                product_code: "PEAR-CONF".to_owned(),
+                picked_quantity: Quantity::Grams(540),
+            },
+            PickLineInput {
+                product_code: "APPL-GALA".to_owned(),
+                picked_quantity: Quantity::Grams(0),
+            },
+            PickLineInput {
+                product_code: "OIL-OLIV-1L".to_owned(),
+                picked_quantity: Quantity::Pieces(2),
+            },
+        ],
+        ts("2026-03-04T07:40:00Z"),
+    )
+    .expect("pick")
+    .0
+}
+
+fn dispatched_shipment(recorded_at: &str) -> Shipment {
+    let p = picked_shipment();
+    shipment::dispatch(
+        Some(&p),
+        "C-1",
+        "TRACK-22",
+        ts("2026-03-04T08:30:00Z"),
+        false,
+        ts(recorded_at),
+    )
+    .expect("dispatch")
+    .0
+}
+
+fn weighed_line(grams: i32) -> ShipmentLine {
+    ShipmentLine {
+        product_code: "PEAR-CONF".to_owned(),
+        product_name: "Pears".to_owned(),
+        selling_method: SellingMethod::Weighed,
+        requested_quantity: Quantity::Grams(grams),
+        picked_quantity: None,
+    }
+}
+
+pub(crate) fn run_rules() -> Vec<RuleOutcome> {
+    vec![
+        // BR-SHP-001: 2 rows
+        rule("BR-SHP-001", |r| {
+            r.row(1, || {
+                let (s, created) = shipment::on_order_confirmed(
+                    None,
+                    "O-1001".to_owned(),
+                    d("2026-03-04"),
+                    ts("2026-03-03T20:00:00Z"),
+                    addr(),
+                    three_line_shipment().lines,
+                );
+                ensure!(
+                    created && s.stage == ShipmentStage::AwaitingPicking && s.version == 1,
+                    "initial OrderConfirmed creates shipment in AwaitingPicking"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let existing = picked_shipment();
+                let (preserved, created) = shipment::on_order_confirmed(
+                    Some(&existing),
+                    "O-1001".to_owned(),
+                    d("2026-03-04"),
+                    ts("2026-03-03T20:00:00Z"),
+                    addr(),
+                    three_line_shipment().lines,
+                );
+                ensure!(
+                    !created
+                        && preserved == existing
+                        && matches!(preserved.stage, ShipmentStage::Picked { .. }),
+                    "existing shipment in any stage must be preserved"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-002: 3 rows
+        rule("BR-SHP-002", |r| {
+            let valid_picks = || {
+                vec![
+                    PickLineInput {
+                        product_code: "PEAR-CONF".to_owned(),
+                        picked_quantity: Quantity::Grams(500),
+                    },
+                    PickLineInput {
+                        product_code: "APPL-GALA".to_owned(),
+                        picked_quantity: Quantity::Grams(500),
+                    },
+                    PickLineInput {
+                        product_code: "OIL-OLIV-1L".to_owned(),
+                        picked_quantity: Quantity::Pieces(2),
+                    },
+                ]
+            };
+            r.row(1, || {
+                let s = three_line_shipment();
+                ensure!(
+                    matches!(
+                        shipment::pick(Some(&s), &valid_picks(), ts("2026-03-03T19:59:00Z")),
+                        Err(PickRefusal::OrderCutOffNotReached(_))
+                    ),
+                    "19:59 < 20:00 must refuse picking"
+                );
+                ensure!(
+                    shipment::picking_list(&[s], ts("2026-03-03T19:59:00Z")).is_empty(),
+                    "picking list before cut-off must exclude shipment"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let s = three_line_shipment();
+                ensure!(
+                    shipment::picking_list(std::slice::from_ref(&s), ts("2026-03-03T20:00:00Z"))
+                        .len()
+                        == 1,
+                    "picking list at 20:00 includes shipment"
+                );
+                ensure!(
+                    shipment::pick(Some(&s), &valid_picks(), ts("2026-03-03T20:00:00Z")).is_ok(),
+                    "at exact cut-off 20:00 must allow picking"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let (can, _) =
+                    shipment::cancel_shipment(&three_line_shipment(), ts("2026-03-03T19:00:00Z"));
+                ensure!(
+                    shipment::pick(Some(&can), &valid_picks(), ts("2026-03-04T07:40:00Z"))
+                        == Err(PickRefusal::ShipmentNotAwaitingPicking("cancelled")),
+                    "cancelled shipment past cut-off must refuse picking"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-003: 3 rows
+        rule("BR-SHP-003", |r| {
+            r.row(1, || {
+                ensure!(
+                    weighed_line(50).upper_weight_limit_grams() == Some(55),
+                    "50g -> tol 5g, upper 55g"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                ensure!(
+                    weighed_line(500).upper_weight_limit_grams() == Some(550),
+                    "500g -> tol 50g, upper 550g"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                ensure!(
+                    weighed_line(10_000).upper_weight_limit_grams() == Some(11_000),
+                    "10000g -> tol 1000g, upper 11000g"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-004: 3 rows
+        rule("BR-SHP-004", |r| {
+            let one_weighed = || {
+                shipment::create_shipment(
+                    "O-W".to_owned(),
+                    d("2026-03-04"),
+                    ts("2026-03-03T20:00:00Z"),
+                    addr(),
+                    vec![weighed_line(500)],
+                )
+            };
+            r.row(1, || {
+                let s = one_weighed();
+                for g in [0, 430, 500, 540, 550] {
+                    ensure!(
+                        shipment::pick(
+                            Some(&s),
+                            &[PickLineInput {
+                                product_code: "PEAR-CONF".to_owned(),
+                                picked_quantity: Quantity::Grams(g),
+                            }],
+                            ts("2026-03-04T07:40:00Z"),
+                        )
+                        .is_ok(),
+                        format!("{g}g must be allowed for 500g requested (upper 550g)")
+                    );
+                }
+                Ok(())
+            });
+            r.row(2, || {
+                let s = one_weighed();
+                ensure!(
+                    shipment::pick(
+                        Some(&s),
+                        &[PickLineInput {
+                            product_code: "PEAR-CONF".to_owned(),
+                            picked_quantity: Quantity::Grams(551),
+                        }],
+                        ts("2026-03-04T07:40:00Z"),
+                    ) == Err(PickRefusal::PickingResultInvalid(vec![
+                        PickingViolation::WeightOutOfBounds {
+                            product_code: "PEAR-CONF".to_owned(),
+                            upper_weight_limit_grams: 550,
+                        }
+                    ])),
+                    "551g exceeds 550g upper limit"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let s = one_weighed();
+                ensure!(
+                    shipment::pick(
+                        Some(&s),
+                        &[PickLineInput {
+                            product_code: "PEAR-CONF".to_owned(),
+                            picked_quantity: Quantity::Pieces(2),
+                        }],
+                        ts("2026-03-04T07:40:00Z"),
+                    ) == Err(PickRefusal::PickingResultInvalid(vec![
+                        PickingViolation::WeightRequired {
+                            product_code: "PEAR-CONF".to_owned(),
+                            upper_weight_limit_grams: 550,
+                        }
+                    ])),
+                    "pieces on weighed line must be refused"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-005: 3 rows
+        rule("BR-SHP-005", |r| {
+            let one_unit = || {
+                shipment::create_shipment(
+                    "O-U".to_owned(),
+                    d("2026-03-04"),
+                    ts("2026-03-03T20:00:00Z"),
+                    addr(),
+                    vec![ShipmentLine {
+                        product_code: "OIL-OLIV-1L".to_owned(),
+                        product_name: "Olive oil".to_owned(),
+                        selling_method: SellingMethod::Unit,
+                        requested_quantity: Quantity::Pieces(2),
+                        picked_quantity: None,
+                    }],
+                )
+            };
+            r.row(1, || {
+                let s = one_unit();
+                for p in [0, 1, 2] {
+                    ensure!(
+                        shipment::pick(
+                            Some(&s),
+                            &[PickLineInput {
+                                product_code: "OIL-OLIV-1L".to_owned(),
+                                picked_quantity: Quantity::Pieces(p),
+                            }],
+                            ts("2026-03-04T07:40:00Z"),
+                        )
+                        .is_ok(),
+                        format!("{p} pieces must be allowed for 2 requested")
+                    );
+                }
+                Ok(())
+            });
+            r.row(2, || {
+                let s = one_unit();
+                ensure!(
+                    shipment::pick(
+                        Some(&s),
+                        &[PickLineInput {
+                            product_code: "OIL-OLIV-1L".to_owned(),
+                            picked_quantity: Quantity::Pieces(3),
+                        }],
+                        ts("2026-03-04T07:40:00Z"),
+                    ) == Err(PickRefusal::PickingResultInvalid(vec![
+                        PickingViolation::PieceCountOutOfBounds {
+                            product_code: "OIL-OLIV-1L".to_owned(),
+                            requested_pieces: 2,
+                        }
+                    ])),
+                    "3 pieces exceeds requested 2 pieces"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let s = one_unit();
+                ensure!(
+                    shipment::pick(
+                        Some(&s),
+                        &[PickLineInput {
+                            product_code: "OIL-OLIV-1L".to_owned(),
+                            picked_quantity: Quantity::Grams(500),
+                        }],
+                        ts("2026-03-04T07:40:00Z"),
+                    ) == Err(PickRefusal::PickingResultInvalid(vec![
+                        PickingViolation::PieceCountRequired {
+                            product_code: "OIL-OLIV-1L".to_owned(),
+                            requested_pieces: 2,
+                        }
+                    ])),
+                    "grams on unit line must be refused"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-006: 4 rows
+        rule("BR-SHP-006", |r| {
+            r.row(1, || {
+                let s = two_line_weighed_shipment();
+                ensure!(
+                    shipment::pick(
+                        Some(&s),
+                        &[
+                            PickLineInput {
+                                product_code: "PEAR-CONF".to_owned(),
+                                picked_quantity: Quantity::Grams(540),
+                            },
+                            PickLineInput {
+                                product_code: "APPL-GALA".to_owned(),
+                                picked_quantity: Quantity::Grams(0),
+                            },
+                        ],
+                        ts("2026-03-04T07:40:00Z"),
+                    )
+                    .is_ok(),
+                    "exact 1-to-1 lines allowed"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let s = two_line_weighed_shipment();
+                ensure!(
+                    shipment::pick(
+                        Some(&s),
+                        &[PickLineInput {
+                            product_code: "PEAR-CONF".to_owned(),
+                            picked_quantity: Quantity::Grams(540),
+                        }],
+                        ts("2026-03-04T07:40:00Z"),
+                    ) == Err(PickRefusal::PickingResultInvalid(vec![
+                        PickingViolation::LineNotCovered("APPL-GALA".to_owned())
+                    ])),
+                    "missing APPL-GALA refused"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let s = two_line_weighed_shipment();
+                ensure!(
+                    shipment::pick(
+                        Some(&s),
+                        &[
+                            PickLineInput {
+                                product_code: "PEAR-CONF".to_owned(),
+                                picked_quantity: Quantity::Grams(540),
+                            },
+                            PickLineInput {
+                                product_code: "PEAR-CONF".to_owned(),
+                                picked_quantity: Quantity::Grams(500),
+                            },
+                            PickLineInput {
+                                product_code: "APPL-GALA".to_owned(),
+                                picked_quantity: Quantity::Grams(0),
+                            },
+                        ],
+                        ts("2026-03-04T07:40:00Z"),
+                    ) == Err(PickRefusal::PickingResultInvalid(vec![
+                        PickingViolation::LineRepeated("PEAR-CONF".to_owned())
+                    ])),
+                    "duplicate PEAR-CONF refused"
+                );
+                Ok(())
+            });
+            r.row(4, || {
+                let s = two_line_weighed_shipment();
+                ensure!(
+                    shipment::pick(
+                        Some(&s),
+                        &[
+                            PickLineInput {
+                                product_code: "PEAR-CONF".to_owned(),
+                                picked_quantity: Quantity::Grams(540),
+                            },
+                            PickLineInput {
+                                product_code: "APPL-GALA".to_owned(),
+                                picked_quantity: Quantity::Grams(0),
+                            },
+                            PickLineInput {
+                                product_code: "OIL-OLIV-1L".to_owned(),
+                                picked_quantity: Quantity::Pieces(1),
+                            },
+                        ],
+                        ts("2026-03-04T07:40:00Z"),
+                    ) == Err(PickRefusal::PickingResultInvalid(vec![
+                        PickingViolation::LineNotOnShipment("OIL-OLIV-1L".to_owned())
+                    ])),
+                    "extra OIL-OLIV-1L refused"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-007: 2 rows
+        rule("BR-SHP-007", |r| {
+            r.row(1, || {
+                let s = three_line_shipment();
+                let (picked, evt) = shipment::pick(
+                    Some(&s),
+                    &[
+                        PickLineInput {
+                            product_code: "PEAR-CONF".to_owned(),
+                            picked_quantity: Quantity::Grams(540),
+                        },
+                        PickLineInput {
+                            product_code: "APPL-GALA".to_owned(),
+                            picked_quantity: Quantity::Grams(0),
+                        },
+                        PickLineInput {
+                            product_code: "OIL-OLIV-1L".to_owned(),
+                            picked_quantity: Quantity::Pieces(2),
+                        },
+                    ],
+                    ts("2026-03-04T07:40:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                ensure!(
+                    matches!(picked.stage, ShipmentStage::Picked { .. })
+                        && matches!(evt, Some(ShippingEvent::ShipmentPicked { .. })),
+                    "partial non-zero pick -> Picked + ShipmentPicked"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let s = three_line_shipment();
+                let (unf, evt) = shipment::pick(
+                    Some(&s),
+                    &[
+                        PickLineInput {
+                            product_code: "PEAR-CONF".to_owned(),
+                            picked_quantity: Quantity::Grams(0),
+                        },
+                        PickLineInput {
+                            product_code: "APPL-GALA".to_owned(),
+                            picked_quantity: Quantity::Grams(0),
+                        },
+                        PickLineInput {
+                            product_code: "OIL-OLIV-1L".to_owned(),
+                            picked_quantity: Quantity::Pieces(0),
+                        },
+                    ],
+                    ts("2026-03-04T07:40:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                ensure!(
+                    matches!(unf.stage, ShipmentStage::Unfulfillable { .. })
+                        && matches!(evt, Some(ShippingEvent::ShipmentUnfulfillable { .. })),
+                    "all-zero pick -> Unfulfillable + ShipmentUnfulfillable"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-008: 4 rows
+        rule("BR-SHP-008", |r| {
+            r.row(1, || {
+                let p = picked_shipment();
+                let (disp, evt) = shipment::dispatch(
+                    Some(&p),
+                    "C-1",
+                    "TRACK-22",
+                    ts("2026-03-04T08:30:00Z"),
+                    false,
+                    ts("2026-03-04T08:30:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                ensure!(
+                    matches!(disp.stage, ShipmentStage::Dispatched { .. })
+                        && matches!(evt, Some(ShippingEvent::ShipmentDispatched { .. })),
+                    "picked -> Dispatched allowed"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let aw = three_line_shipment();
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&aw),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T08:30:00Z"),
+                            false,
+                            ts("2026-03-04T08:30:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::ShipmentNotPicked("awaiting-picking"),
+                            ..
+                        })
+                    ),
+                    "awaiting-picking refused"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let (can, _) =
+                    shipment::cancel_shipment(&picked_shipment(), ts("2026-03-04T08:00:00Z"));
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&can),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T08:30:00Z"),
+                            false,
+                            ts("2026-03-04T08:30:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::ShipmentCancelled,
+                            ..
+                        })
+                    ),
+                    "cancelled refused"
+                );
+                Ok(())
+            });
+            r.row(4, || {
+                let s = three_line_shipment();
+                let (unf, _) = shipment::pick(
+                    Some(&s),
+                    &[
+                        PickLineInput {
+                            product_code: "PEAR-CONF".to_owned(),
+                            picked_quantity: Quantity::Grams(0),
+                        },
+                        PickLineInput {
+                            product_code: "APPL-GALA".to_owned(),
+                            picked_quantity: Quantity::Grams(0),
+                        },
+                        PickLineInput {
+                            product_code: "OIL-OLIV-1L".to_owned(),
+                            picked_quantity: Quantity::Pieces(0),
+                        },
+                    ],
+                    ts("2026-03-04T07:40:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&unf),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T08:30:00Z"),
+                            false,
+                            ts("2026-03-04T08:30:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::ShipmentNotPicked("unfulfillable"),
+                            ..
+                        })
+                    ),
+                    "unfulfillable refused"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-009: 5 rows
+        rule("BR-SHP-009", |r| {
+            r.row(1, || {
+                ensure!(
+                    shipment::is_valid_tracking_number("TRACK-22"),
+                    "TRACK-22 valid"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                ensure!(!shipment::is_valid_tracking_number(""), "empty refused");
+                Ok(())
+            });
+            r.row(3, || {
+                ensure!(
+                    !shipment::is_valid_tracking_number(" TRACK-22"),
+                    "leading space refused"
+                );
+                Ok(())
+            });
+            r.row(4, || {
+                ensure!(
+                    !shipment::is_valid_tracking_number("TRACK-22 "),
+                    "trailing space refused"
+                );
+                Ok(())
+            });
+            r.row(5, || {
+                let too_long = "A".repeat(65);
+                ensure!(
+                    !shipment::is_valid_tracking_number(&too_long),
+                    "65 chars refused"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-010: 5 rows
+        rule("BR-SHP-010", |r| {
+            r.row(1, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                let (same, evt) = shipment::dispatch(
+                    Some(&disp),
+                    "C-1",
+                    "TRACK-22",
+                    ts("2026-03-04T08:30:00Z"),
+                    false,
+                    ts("2026-03-04T08:35:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                ensure!(
+                    same == disp && evt.is_none(),
+                    "identical repeat returns original acceptance"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&disp),
+                            "C-1",
+                            "TRACK-23",
+                            ts("2026-03-04T08:30:00Z"),
+                            false,
+                            ts("2026-03-04T08:35:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::DispatchConflict,
+                            ..
+                        })
+                    ),
+                    "different tracking number -> DispatchConflict"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&disp),
+                            "C-2",
+                            "TRACK-22",
+                            ts("2026-03-04T08:30:00Z"),
+                            false,
+                            ts("2026-03-04T08:35:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::DispatchConflict,
+                            ..
+                        })
+                    ),
+                    "different carrier -> DispatchConflict"
+                );
+                Ok(())
+            });
+            r.row(4, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&disp),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T08:45:00Z"),
+                            false,
+                            ts("2026-03-04T08:50:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::DispatchConflict,
+                            ..
+                        })
+                    ),
+                    "different handover timestamp -> DispatchConflict"
+                );
+                Ok(())
+            });
+            r.row(5, || {
+                let p2 = picked_shipment();
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&p2),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T08:30:00Z"),
+                            true,
+                            ts("2026-03-04T08:30:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::TrackingNumberTaken,
+                            ..
+                        })
+                    ),
+                    "tracking number already bound to another shipment -> TrackingNumberTaken"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-011: 4 rows
+        rule("BR-SHP-011", |r| {
+            r.row(1, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                let (del, evt) = shipment::report_delivery_outcome(
+                    Some(&disp),
+                    "C-1",
+                    DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                    ts("2026-03-04T11:20:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                ensure!(
+                    matches!(del.stage, ShipmentStage::Delivered { .. })
+                        && matches!(evt, Some(ShippingEvent::ShipmentDelivered { .. })),
+                    "dispatched -> delivered allowed"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                let (del, _) = shipment::report_delivery_outcome(
+                    Some(&disp),
+                    "C-1",
+                    DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                    ts("2026-03-04T11:20:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                let (same, evt) = shipment::report_delivery_outcome(
+                    Some(&del),
+                    "C-1",
+                    DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                    ts("2026-03-04T11:25:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                ensure!(
+                    same == del && evt.is_none(),
+                    "identical delivered report returns original acceptance"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                let (del, _) = shipment::report_delivery_outcome(
+                    Some(&disp),
+                    "C-1",
+                    DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                    ts("2026-03-04T11:20:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                ensure!(
+                    shipment::report_delivery_outcome(
+                        Some(&del),
+                        "C-1",
+                        DeliveryOutcomeInput::Failed(FailureReason::ParcelLost),
+                        ts("2026-03-04T11:25:00Z"),
+                    ) == Err(DeliveryOutcomeRefusal::DeliveryOutcomeConflict),
+                    "conflicting outcome after delivered -> DeliveryOutcomeConflict"
+                );
+                Ok(())
+            });
+            r.row(4, || {
+                let p = picked_shipment();
+                ensure!(
+                    shipment::report_delivery_outcome(
+                        Some(&p),
+                        "C-1",
+                        DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                        ts("2026-03-04T11:20:00Z"),
+                    ) == Err(DeliveryOutcomeRefusal::ShipmentNotDispatched("picked")),
+                    "delivery outcome on picked stage -> ShipmentNotDispatched"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-012: 4 rows
+        rule("BR-SHP-012", |r| {
+            r.row(1, || {
+                let (can, esc) =
+                    shipment::cancel_shipment(&three_line_shipment(), ts("2026-03-03T19:00:00Z"));
+                ensure!(
+                    matches!(can.stage, ShipmentStage::Cancelled { .. }) && esc.is_none(),
+                    "awaiting picking -> cancelled"
+                );
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&can),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T08:30:00Z"),
+                            false,
+                            ts("2026-03-04T08:30:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::ShipmentCancelled,
+                            ..
+                        })
+                    ),
+                    "cancelled shipment cannot be dispatched"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let (can, esc) =
+                    shipment::cancel_shipment(&picked_shipment(), ts("2026-03-04T08:00:00Z"));
+                ensure!(
+                    matches!(can.stage, ShipmentStage::Cancelled { .. }) && esc.is_none(),
+                    "picked -> cancelled"
+                );
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&can),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T08:30:00Z"),
+                            false,
+                            ts("2026-03-04T08:30:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::ShipmentCancelled,
+                            ..
+                        })
+                    ),
+                    "cancelled (was picked) shipment refuses dispatch"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let (unf, _) = shipment::pick(
+                    Some(&three_line_shipment()),
+                    &[
+                        PickLineInput {
+                            product_code: "PEAR-CONF".to_owned(),
+                            picked_quantity: Quantity::Grams(0),
+                        },
+                        PickLineInput {
+                            product_code: "APPL-GALA".to_owned(),
+                            picked_quantity: Quantity::Grams(0),
+                        },
+                        PickLineInput {
+                            product_code: "OIL-OLIV-1L".to_owned(),
+                            picked_quantity: Quantity::Pieces(0),
+                        },
+                    ],
+                    ts("2026-03-04T07:40:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                let (can, _) =
+                    shipment::cancel_shipment(&three_line_shipment(), ts("2026-03-03T19:00:00Z"));
+                for term in [unf, can] {
+                    let (preserved, esc) =
+                        shipment::cancel_shipment(&term, ts("2026-03-04T08:00:00Z"));
+                    ensure!(
+                        preserved == term && esc.is_none(),
+                        "unfulfillable / cancelled preserved on cancel"
+                    );
+                }
+                Ok(())
+            });
+            r.row(4, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                let (del, _) = shipment::report_delivery_outcome(
+                    Some(&disp),
+                    "C-1",
+                    DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                    ts("2026-03-04T11:20:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                let (fail, _) = shipment::report_delivery_outcome(
+                    Some(&disp),
+                    "C-1",
+                    DeliveryOutcomeInput::Failed(FailureReason::ParcelLost),
+                    ts("2026-03-04T11:20:00Z"),
+                )
+                .map_err(|e| format!("{e:?}"))?;
+                for post in [disp, del, fail] {
+                    let (preserved, esc) =
+                        shipment::cancel_shipment(&post, ts("2026-03-04T12:00:00Z"));
+                    ensure!(
+                        preserved == post
+                            && esc
+                                .is_some_and(|e| e.kind == EscalationKind::CancelledAfterHandover),
+                        "post-handover cancel preserves stage and escalates"
+                    );
+                }
+                Ok(())
+            });
+        }),
+        // BR-SHP-013: 5 rows
+        rule("BR-SHP-013", |r| {
+            r.row(1, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    shipment::report_delivery_outcome(
+                        Some(&disp),
+                        "C-1",
+                        DeliveryOutcomeInput::Delivered(ts("2026-03-04T08:30:00Z")),
+                        ts("2026-03-04T08:30:00Z"),
+                    )
+                    .is_ok(),
+                    "exact lower boundary 08:30 <= 08:30 <= 08:30 allowed"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    shipment::report_delivery_outcome(
+                        Some(&disp),
+                        "C-1",
+                        DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                        ts("2026-03-04T11:20:00Z"),
+                    )
+                    .is_ok(),
+                    "08:30 <= 11:20 <= 11:20 allowed"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let disp = dispatched_shipment("2026-03-04T12:00:00Z");
+                ensure!(
+                    shipment::report_delivery_outcome(
+                        Some(&disp),
+                        "C-1",
+                        DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                        ts("2026-03-04T12:05:00Z"),
+                    )
+                    .is_ok(),
+                    "delayed carrier confirmation 08:30 <= 11:20 <= 12:05 allowed"
+                );
+                Ok(())
+            });
+            r.row(4, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    matches!(
+                        shipment::report_delivery_outcome(
+                            Some(&disp),
+                            "C-1",
+                            DeliveryOutcomeInput::Delivered(ts("2026-03-04T08:29:00Z")),
+                            ts("2026-03-04T11:20:00Z"),
+                        ),
+                        Err(DeliveryOutcomeRefusal::DeliveryTimestampOutOfBounds { .. })
+                    ),
+                    "08:29 < handover 08:30 refused"
+                );
+                Ok(())
+            });
+            r.row(5, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    matches!(
+                        shipment::report_delivery_outcome(
+                            Some(&disp),
+                            "C-1",
+                            DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:25:00Z")),
+                            ts("2026-03-04T11:20:00Z"),
+                        ),
+                        Err(DeliveryOutcomeRefusal::DeliveryTimestampOutOfBounds { .. })
+                    ),
+                    "11:25 > now 11:20 refused"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-014: 2 rows
+        rule("BR-SHP-014", |r| {
+            r.row(1, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    shipment::report_delivery_outcome(
+                        Some(&disp),
+                        "C-1",
+                        DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                        ts("2026-03-04T11:20:00Z"),
+                    )
+                    .is_ok(),
+                    "dispatching carrier C-1 allowed"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let disp = dispatched_shipment("2026-03-04T08:30:00Z");
+                ensure!(
+                    shipment::report_delivery_outcome(
+                        Some(&disp),
+                        "C-2",
+                        DeliveryOutcomeInput::Delivered(ts("2026-03-04T11:20:00Z")),
+                        ts("2026-03-04T11:20:00Z"),
+                    ) == Err(DeliveryOutcomeRefusal::NotTheDispatchingCarrier),
+                    "other carrier C-2 refused"
+                );
+                Ok(())
+            });
+        }),
+        // BR-SHP-015: 5 rows
+        rule("BR-SHP-015", |r| {
+            r.row(1, || {
+                let p = picked_shipment();
+                ensure!(
+                    shipment::dispatch(
+                        Some(&p),
+                        "C-1",
+                        "TRACK-22",
+                        ts("2026-03-04T07:40:00Z"),
+                        false,
+                        ts("2026-03-04T07:40:00Z"),
+                    )
+                    .is_ok(),
+                    "exact lower boundary 07:40 <= 07:40 <= 07:40 allowed"
+                );
+                Ok(())
+            });
+            r.row(2, || {
+                let p = picked_shipment();
+                ensure!(
+                    shipment::dispatch(
+                        Some(&p),
+                        "C-1",
+                        "TRACK-22",
+                        ts("2026-03-04T08:30:00Z"),
+                        false,
+                        ts("2026-03-04T08:30:00Z"),
+                    )
+                    .is_ok(),
+                    "07:40 <= 08:30 <= 08:30 allowed"
+                );
+                Ok(())
+            });
+            r.row(3, || {
+                let p = picked_shipment();
+                ensure!(
+                    shipment::dispatch(
+                        Some(&p),
+                        "C-1",
+                        "TRACK-22",
+                        ts("2026-03-04T08:30:00Z"),
+                        false,
+                        ts("2026-03-04T12:00:00Z"),
+                    )
+                    .is_ok(),
+                    "delayed confirmation 07:40 <= 08:30 <= 12:00 allowed"
+                );
+                Ok(())
+            });
+            r.row(4, || {
+                let p = picked_shipment();
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&p),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T07:39:00Z"),
+                            false,
+                            ts("2026-03-04T08:30:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::HandoverTimestampOutOfBounds { .. },
+                            ..
+                        })
+                    ),
+                    "07:39 < picked 07:40 refused"
+                );
+                Ok(())
+            });
+            r.row(5, || {
+                let p = picked_shipment();
+                ensure!(
+                    matches!(
+                        shipment::dispatch(
+                            Some(&p),
+                            "C-1",
+                            "TRACK-22",
+                            ts("2026-03-04T08:35:00Z"),
+                            false,
+                            ts("2026-03-04T08:30:00Z"),
+                        ),
+                        Err(DispatchError {
+                            refusal: DispatchRefusal::HandoverTimestampOutOfBounds { .. },
+                            ..
+                        })
+                    ),
+                    "08:35 > now 08:30 refused"
+                );
+                Ok(())
+            });
+        }),
+    ]
+}

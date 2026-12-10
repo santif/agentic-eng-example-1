@@ -4,7 +4,7 @@ title: "AC-RULE-SHIPPING Shipping business rules"
 description: "Deterministic verification of Shipping business rules (BR-SHP-001..015) against the production Rust domain crate."
 tags: [shipping, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-RULE-SHIPPING
 x-spec-computation-kind: rule
 ---
@@ -31,9 +31,13 @@ Attests Shipping business rules against `shipping-domain`:
 
 # Parameters
 
-- Context scope: `shipping` (`15` rules)
+- Context scope: `shipping` (`15` rules, `54` `# Examples` rows)
 
 # Runtime
+
+- Runtime artifact: `target/debug/rule-executor`
+- Runtime artifact: `services/bins/rule-executor/src`
+- Runtime artifact: `services/crates/shipping-domain/src`
 
 ```sh
 cargo run --quiet --package rule-executor -- --context shipping
@@ -44,5 +48,5 @@ cargo run --quiet --package rule-executor -- --context shipping
 - Exit code: `0`
 - Expect json field: `context=shipping`
 - Expect json field: `status=passed`
-- Expect json field: `passed=15`
 - Expect json field: `failed=0`
+- Expect json field: `cases_failed=0`

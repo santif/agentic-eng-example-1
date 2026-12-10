@@ -10,6 +10,7 @@ flock 9
 
 cleanup() {
   # Always guarantee no container is left paused or stopped after any race test
+  docker compose unpause postgres ordering-worker billing-worker shipping-worker notifications-worker >/dev/null 2>&1 || true
   docker compose unpause >/dev/null 2>&1 || true
   docker compose start ordering-worker billing-worker shipping-worker notifications-worker payment-provider-sim >/dev/null 2>&1 || true
 }

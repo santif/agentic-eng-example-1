@@ -293,14 +293,16 @@ where
                     lines,
                     ..
                 } => {
-                    if tx.load_shipment(order_number).await?.is_none() {
-                        let ship = shipment::create_shipment(
-                            order_number.clone(),
-                            *delivery_date,
-                            *order_cut_off,
-                            delivery_address.clone(),
-                            lines.clone(),
-                        );
+                    let existing = tx.load_shipment(order_number).await?;
+                    let (ship, created) = shipment::on_order_confirmed(
+                        existing.as_ref(),
+                        order_number.clone(),
+                        *delivery_date,
+                        *order_cut_off,
+                        delivery_address.clone(),
+                        lines.clone(),
+                    );
+                    if created {
                         tx.insert_shipment(&ship).await?;
                     }
                 }

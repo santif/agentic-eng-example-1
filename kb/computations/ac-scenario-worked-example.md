@@ -4,7 +4,7 @@ title: "AC-SCENARIO-WORKED-EXAMPLE Worked example order journey"
 description: "Deterministic end-to-end Hurl scenario verifying the complete worked-example order journey across gateways, workers, provider simulator, and Mailpit."
 tags: [ordering, billing, shipping, notifications, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-SCENARIO-WORKED-EXAMPLE
 x-spec-computation-kind: scenario
 ---
@@ -22,6 +22,11 @@ Attests the end-to-end [worked example](../overview/worked-example.md) across:
 - Clock control: frozen via `ops` (`PUT /clock`)
 
 # Runtime
+
+- Runtime artifact: `tests/e2e/run.sh`
+- Runtime artifact: `tests/e2e/01-worked-example-happy-path.hurl`
+- Runtime artifact: `compose.yaml`
+- Runtime images: `compose`
 
 ```sh
 ./tests/e2e/run.sh tests/e2e/01-worked-example-happy-path.hurl

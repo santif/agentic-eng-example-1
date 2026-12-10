@@ -4,7 +4,7 @@ title: "AC-SCENARIO-CANCELLATION-LAPSE Cancellation and unpaid lapse"
 description: "Deterministic Hurl scenario verifying pre-cut-off customer cancellation with voiding/notice suppression and post-cut-off automated payment lapse."
 tags: [ordering, billing, shipping, notifications, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-SCENARIO-CANCELLATION-LAPSE
 x-spec-computation-kind: scenario
 ---
@@ -22,6 +22,11 @@ Attests cancellation and payment lapse flows across:
 - Clock control: frozen via `ops` (`PUT /clock`)
 
 # Runtime
+
+- Runtime artifact: `tests/e2e/run.sh`
+- Runtime artifact: `tests/e2e/02-cancellation-and-lapse.hurl`
+- Runtime artifact: `compose.yaml`
+- Runtime images: `compose`
 
 ```sh
 ./tests/e2e/run.sh tests/e2e/02-cancellation-and-lapse.hurl

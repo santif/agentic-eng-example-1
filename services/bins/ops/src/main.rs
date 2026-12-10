@@ -27,7 +27,7 @@ mod dev_ops {
     use async_nats::jetstream;
     use axum::Router;
     use axum::body::Bytes;
-    use axum::extract::{Query, State};
+    use axum::extract::{Path, Query, State};
     use axum::http::StatusCode;
     use axum::response::Response;
     use axum::routing::{get, post};
@@ -100,6 +100,7 @@ mod dev_ops {
             .route("/clock", get(get_clock).put(put_clock).delete(delete_clock))
             .route("/tokens", post(mint_token))
             .route("/events", get(list_events).post(publish_event))
+            .route("/consumers/{name}", get(inspect_consumer))
             .route("/settled", get(check_settled))
             .route("/reset", post(reset_stack))
             .with_state(state);
@@ -357,6 +358,53 @@ mod dev_ops {
                 &json!({ "error": e.to_string() }),
             ),
         }
+    }
+
+    async fn inspect_consumer(
+        State(state): State<Arc<OpsState>>,
+        Path(name): Path<String>,
+    ) -> Response {
+        let stream = match state.js.get_stream(shop_envelope::EVENTS_STREAM).await {
+            Ok(s) => s,
+            Err(e) => {
+                return httpkit::json_value(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    &json!({ "error": e.to_string() }),
+                );
+            }
+        };
+        let mut consumer: jetstream::consumer::PullConsumer = match stream.get_consumer(&name).await
+        {
+            Ok(c) => c,
+            Err(e) => {
+                return httpkit::json_value(
+                    StatusCode::NOT_FOUND,
+                    &json!({ "error": e.to_string() }),
+                );
+            }
+        };
+        let info = match consumer.info().await {
+            Ok(i) => i,
+            Err(e) => {
+                return httpkit::json_value(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    &json!({ "error": e.to_string() }),
+                );
+            }
+        };
+        httpkit::json_value(
+            StatusCode::OK,
+            &json!({
+                "name": info.name,
+                "num_pending": info.num_pending,
+                "num_ack_pending": info.num_ack_pending,
+                "num_redelivered": info.num_redelivered,
+                "delivered_consumer_seq": info.delivered.consumer_sequence,
+                "delivered_stream_seq": info.delivered.stream_sequence,
+                "ack_floor_consumer_seq": info.ack_floor.consumer_sequence,
+                "ack_floor_stream_seq": info.ack_floor.stream_sequence,
+            }),
+        )
     }
 
     #[derive(Debug, Deserialize)]

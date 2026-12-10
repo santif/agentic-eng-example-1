@@ -9,6 +9,7 @@ x-common-env: &common-env
   RUST_LOG: ${RUST_LOG:-info}
   DATABASE_URL: postgres://shop:shop@postgres:5432/shop
   NATS_URL: nats://nats:4222
+  BUS_ACK_WAIT_MS: ${BUS_ACK_WAIT_MS:-4000}
   DEV_CLOCK_ENABLED: "true"
 
 networks:

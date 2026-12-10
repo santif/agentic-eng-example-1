@@ -1,8 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use specctl::attest::AttestFilter;
+use specctl::attest::{AttestFilter, VerifyOptions};
 use specctl::config::WorkspacePaths;
 use specctl::{attest, contracts, extract, invariants, okf, profile, trace};
 
@@ -1416,11 +1417,43 @@ require_restart_policy = true
 }
 
 #[test]
-fn attest_run_verify_stamps_process_actor_and_invalidates_on_kb_edit() {
+fn attest_run_verify_enforces_rows_artifacts_clean_tree_and_stamp_scope() {
     let tmp = TempWorkspace::new("attest-check");
     seed_valid_workspace(&tmp);
 
-    // Add computations index & an Attested Computation doc linked from kb/index.md
+    // Add a second example row to BR-ALP-001 so we test multi-row matching + missing-row failure
+    tmp.write(
+        "kb/rules/br-alp-001-positive-count.md",
+        r#"---
+type: Business Rule
+title: "BR-ALP-001 Positive count"
+description: "Every ticket count must be at least one."
+tags: [alpha, behavioral, value, intake]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+x-spec-id: BR-ALP-001
+x-spec-rule-kind: behavioral
+x-spec-rule-scope: value
+---
+
+# Statement
+
+Every ticket count must be at least one.
+
+# Examples
+
+| Count | Outcome |
+| :---- | :---- |
+| `1` | accepted |
+| `0` | refused |
+
+# Applies in
+
+- [UC-001](../use-cases/uc-001-submit-ticket.md)
+- [BET-R001](../reactions/beta.md)
+"#,
+    );
+
     tmp.write(
         "kb/index.md",
         r#"---
@@ -1443,14 +1476,22 @@ description: "Synthetic OKF v0.3 bundle for integration tests."
     );
     tmp.write(
         "kb/computations/index.md",
-        "# Attested Computations\n\n- [AC-RULE-ALPHA](ac-rule-alpha.md) - Deterministic verification of Alpha rules.\n",
+        "# Attested Computations\n\n- [AC-RULE-ALPHA](ac-rule-alpha.md) - Deterministic verification of Alpha rules.\n- [AC-SCENARIO-ALPHA](ac-scenario-alpha.md) - Deterministic scenario for Alpha intake.\n",
+    );
+    tmp.write(
+        "scripts/run-rules.sh",
+        "#!/bin/sh\nprintf '{\"context\":\"alpha\",\"passed\":1,\"failed\":0,\"cases_executed\":2,\"cases_passed\":2,\"cases_failed\":0,\"status\":\"passed\",\"rules\":[{\"id\":\"BR-ALP-001\",\"cases_executed\":2,\"cases_passed\":2,\"cases_failed\":0,\"status\":\"passed\",\"cases\":[{\"id\":\"BR-ALP-001#1\",\"status\":\"passed\"},{\"id\":\"BR-ALP-001#2\",\"status\":\"passed\"}]}]}\\n'\n",
+    );
+    tmp.write(
+        "scripts/run-scenario.sh",
+        "#!/bin/sh\nprintf 'SCENARIO_OK\\n'\n",
     );
     tmp.write(
         "kb/computations/ac-rule-alpha.md",
         r#"---
 type: Attested Computation
 title: "AC-RULE-ALPHA Positive count rule verification"
-description: "Deterministic computation verifying BR-ALP-001 boundary cases."
+description: "Deterministic verification of Alpha rules."
 tags: [alpha, computation, attestation]
 status: draft
 generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
@@ -1468,8 +1509,10 @@ Attests [BR-ALP-001](../rules/br-alp-001-positive-count.md).
 
 # Runtime
 
+- Runtime artifact: `scripts/run-rules.sh`
+
 ```sh
-printf '{"status":"passed","failed":0}\n'
+sh scripts/run-rules.sh
 ```
 
 # Verification
@@ -1479,51 +1522,186 @@ printf '{"status":"passed","failed":0}\n'
 - Expect json field: `failed=0`
 "#,
     );
+    tmp.write(
+        "kb/computations/ac-scenario-alpha.md",
+        r#"---
+type: Attested Computation
+title: "AC-SCENARIO-ALPHA Intake scenario"
+description: "Deterministic scenario for Alpha intake."
+tags: [alpha, computation, attestation]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+x-spec-id: AC-SCENARIO-ALPHA
+x-spec-computation-kind: scenario
+---
+
+# Specification
+
+Attests [UC-001](../use-cases/uc-001-submit-ticket.md).
+
+# Parameters
+
+- Script: `scripts/run-scenario.sh`
+
+# Runtime
+
+- Runtime artifact: `scripts/run-scenario.sh`
+
+```sh
+sh scripts/run-scenario.sh
+```
+
+# Verification
+
+- Exit code: `0`
+- Expect stdout contains: `SCENARIO_OK`
+"#,
+    );
+    tmp.write(".gitignore", "/target\n");
+
+    // Initialize a real git repo to exercise git_dirty enforcement
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(tmp.path())
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
 
     let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
     let receipts_dir = tmp.path().join("target/receipts");
+
+    // 1. Running on a DIRTY git working tree records git_dirty=true -> attest verify MUST fail!
+    let dirty_run_errs =
+        attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir).expect("dirty run");
+    assert!(
+        dirty_run_errs.is_empty(),
+        "unexpected dirty run errors: {dirty_run_errs:?}"
+    );
+    let dirty_verify_errs = attest::verify_receipts(
+        &ws,
+        &AttestFilter::default(),
+        &receipts_dir,
+        VerifyOptions::default(),
+    )
+    .expect("dirty verify");
+    assert!(
+        dirty_verify_errs
+            .iter()
+            .any(|e| e.contains("dirty working tree")),
+        "expected dirty working tree rejection, got: {dirty_verify_errs:?}"
+    );
+
+    // 2. Commit everything -> clean tree -> attest run + verify --stamp succeeds!
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "initial"]);
+
     let run_errs =
-        attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir).expect("attest run");
+        attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir).expect("clean run");
     assert!(run_errs.is_empty(), "unexpected run errors: {run_errs:?}");
 
-    // Verify receipts AND stamp verified with process:specctl-attester
-    let verify_errs =
-        attest::verify_receipts(&ws, &AttestFilter::default(), &receipts_dir, false, true)
-            .expect("attest verify");
+    let verify_errs = attest::verify_receipts(
+        &ws,
+        &AttestFilter::default(),
+        &receipts_dir,
+        VerifyOptions {
+            strict_commit: true,
+            stamp: true,
+            allow_dirty: false,
+        },
+    )
+    .expect("clean verify + stamp");
     assert!(
         verify_errs.is_empty(),
         "unexpected verify errors: {verify_errs:?}"
     );
 
-    // Confirm verified entry was stamped with process:specctl-attester and status stayed draft
+    // 3. Verify --stamp scope:
+    //    - Rule doc + AC-RULE doc stamped with process:specctl-attester (status stays draft)
+    //    - AC-SCENARIO doc stamped, but referenced UC-001 NOT stamped!
     let stamped_rule = fs::read_to_string(tmp.path().join("kb/rules/br-alp-001-positive-count.md"))
         .expect("read stamped rule");
     assert!(stamped_rule.contains("process:specctl-attester"));
     assert!(stamped_rule.contains("status: draft"));
 
-    // Stamping `verified:` must NOT self-invalidate the receipt on subsequent verification
-    let post_stamp_errs =
-        attest::verify_receipts(&ws, &AttestFilter::default(), &receipts_dir, false, false)
-            .expect("attest verify after stamp");
+    let stamped_scenario =
+        fs::read_to_string(tmp.path().join("kb/computations/ac-scenario-alpha.md"))
+            .expect("read stamped scenario");
+    assert!(stamped_scenario.contains("process:specctl-attester"));
+
+    let unstamped_uc = fs::read_to_string(tmp.path().join("kb/use-cases/uc-001-submit-ticket.md"))
+        .expect("read uc");
+    assert!(
+        !unstamped_uc.contains("verified:"),
+        "scenario attestation must stamp ONLY computation doc, not referenced use cases"
+    );
+
+    // 4. Stamping `verified:` must NOT self-invalidate receipts
+    let post_stamp_errs = attest::verify_receipts(
+        &ws,
+        &AttestFilter::default(),
+        &receipts_dir,
+        VerifyOptions {
+            strict_commit: true,
+            stamp: false,
+            allow_dirty: false,
+        },
+    )
+    .expect("verify after stamp");
     assert!(
         post_stamp_errs.is_empty(),
         "stamping verified must not self-invalidate receipt: {post_stamp_errs:?}"
     );
 
-    // Mutating the attested rule invalidates the receipt hash immediately!
-    let mutated = format!("{stamped_rule}\n<!-- substantive change -->\n");
-    fs::write(
-        tmp.path().join("kb/rules/br-alp-001-positive-count.md"),
-        mutated,
+    // 5. Modifying a runtime artifact (script/executor) invalidates attest verify immediately!
+    tmp.write(
+        "scripts/run-scenario.sh",
+        "#!/bin/sh\n# changed\nprintf 'SCENARIO_OK\\n'\n",
+    );
+    let art_errs = attest::verify_receipts(
+        &ws,
+        &AttestFilter {
+            kind: Some("scenario".to_owned()),
+            id: None,
+        },
+        &receipts_dir,
+        VerifyOptions::default(),
     )
-    .expect("mutate rule");
-    let stale_errs =
-        attest::verify_receipts(&ws, &AttestFilter::default(), &receipts_dir, false, false)
-            .expect("attest verify after mutation");
+    .expect("verify after artifact change");
     assert!(
-        stale_errs
+        art_errs
             .iter()
-            .any(|e| e.contains("was modified since receipt") && e.contains("br-alp-001")),
-        "expected stale hash error after KB edit, got: {stale_errs:?}"
+            .any(|e| e.contains("runtime artifact") && e.contains("scripts/run-scenario.sh")),
+        "expected runtime artifact mismatch, got: {art_errs:?}"
+    );
+
+    // 6. Missing a KB # Examples row in executor output MUST fail both run and verify!
+    tmp.write(
+        "scripts/run-rules.sh",
+        "#!/bin/sh\nprintf '{\"context\":\"alpha\",\"passed\":1,\"failed\":0,\"cases_executed\":1,\"cases_passed\":1,\"cases_failed\":0,\"status\":\"passed\",\"rules\":[{\"id\":\"BR-ALP-001\",\"cases_executed\":1,\"cases_passed\":1,\"cases_failed\":0,\"status\":\"passed\",\"cases\":[{\"id\":\"BR-ALP-001#1\",\"status\":\"passed\"}]}]}\\n'\n",
+    );
+    let missing_row_errs = attest::run_computations(
+        &ws,
+        &AttestFilter {
+            kind: Some("rule".to_owned()),
+            id: None,
+        },
+        &receipts_dir,
+    )
+    .expect("run with missing row");
+    assert!(
+        missing_row_errs
+            .iter()
+            .any(|e| e.contains("missing KB # Examples case(s)") && e.contains("BR-ALP-001#2")),
+        "expected missing example row failure, got: {missing_row_errs:?}"
     );
 }

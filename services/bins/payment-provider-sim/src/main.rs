@@ -138,6 +138,10 @@ enum ScriptStep {
     Conflict {
         #[serde(default = "default_conflict_err")]
         error: String,
+        #[serde(default)]
+        existing_status: Option<String>,
+        #[serde(default)]
+        decline_reason: Option<String>,
     },
 }
 
@@ -362,7 +366,27 @@ async fn put_instruction(
                 StatusCode::from_u16(http_status).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY);
             httpkit::json_value(code, &json!({ "error": error }))
         }
-        ScriptStep::Conflict { error } => {
+        ScriptStep::Conflict {
+            error,
+            existing_status,
+            decline_reason,
+        } => {
+            if let Some(status) = existing_status {
+                inner.instructions.insert(
+                    identifier.clone(),
+                    StoredInstruction {
+                        identifier,
+                        request: req,
+                        status,
+                        decline_reason,
+                        put_count: 1,
+                        inquire_count: 0,
+                        pending_settle_status: None,
+                        pending_decline_reason: None,
+                        pending_after_inquiries: None,
+                    },
+                );
+            }
             httpkit::json_value(StatusCode::CONFLICT, &json!({ "error": error }))
         }
         ScriptStep::LateArrival {

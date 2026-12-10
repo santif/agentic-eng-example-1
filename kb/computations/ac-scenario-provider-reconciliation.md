@@ -4,7 +4,7 @@ title: "AC-SCENARIO-PROVIDER-RECONCILIATION Payment provider timeout reconciliat
 description: "Deterministic Hurl scenario scripting provider 503 unavailability and verifying scheduler inquiry reconciliation without duplicate charges."
 tags: [billing, ordering, computation, attestation, payment]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-SCENARIO-PROVIDER-RECONCILIATION
 x-spec-computation-kind: scenario
 ---
@@ -22,6 +22,11 @@ Attests payment provider failure and scheduler reconciliation semantics across:
 - Suite file: `tests/e2e/05-provider-timeout-reconciliation.hurl`
 
 # Runtime
+
+- Runtime artifact: `tests/e2e/run.sh`
+- Runtime artifact: `tests/e2e/05-provider-timeout-reconciliation.hurl`
+- Runtime artifact: `compose.yaml`
+- Runtime images: `compose`
 
 ```sh
 ./tests/e2e/run.sh tests/e2e/05-provider-timeout-reconciliation.hurl

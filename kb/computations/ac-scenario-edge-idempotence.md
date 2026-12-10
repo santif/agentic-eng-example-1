@@ -4,7 +4,7 @@ title: "AC-SCENARIO-EDGE-IDEMPOTENCE Edge security, idempotence, and catalogue"
 description: "Deterministic Hurl scenario verifying gateway JWT/role enforcement, header sanitization, Idempotency-Key replay/conflict, malformed input refusals, and catalogue updates."
 tags: [ordering, billing, shipping, computation, attestation, edge, idempotence]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-SCENARIO-EDGE-IDEMPOTENCE
 x-spec-computation-kind: scenario
 ---
@@ -22,6 +22,11 @@ Attests edge security, idempotence, ownership, and catalogue operations across:
 - Suite file: `tests/e2e/04-edge-security-idempotence-and-refusals.hurl`
 
 # Runtime
+
+- Runtime artifact: `tests/e2e/run.sh`
+- Runtime artifact: `tests/e2e/04-edge-security-idempotence-and-refusals.hurl`
+- Runtime artifact: `compose.yaml`
+- Runtime images: `compose`
 
 ```sh
 ./tests/e2e/run.sh tests/e2e/04-edge-security-idempotence-and-refusals.hurl

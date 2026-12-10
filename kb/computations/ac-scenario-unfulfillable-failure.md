@@ -4,7 +4,7 @@ title: "AC-SCENARIO-UNFULFILLABLE-FAILURE Unfulfillable picking and delivery fai
 description: "Deterministic Hurl scenario verifying all-zero unfulfillable picking cancellation and delivery failures with and without automatic delivery refunds."
 tags: [ordering, billing, shipping, notifications, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-SCENARIO-UNFULFILLABLE-FAILURE
 x-spec-computation-kind: scenario
 ---
@@ -22,6 +22,11 @@ Attests unfulfillable shipment and failed delivery flows across:
 - Clock control: frozen via `ops` (`PUT /clock`)
 
 # Runtime
+
+- Runtime artifact: `tests/e2e/run.sh`
+- Runtime artifact: `tests/e2e/03-unfulfillable-and-delivery-failure.hurl`
+- Runtime artifact: `compose.yaml`
+- Runtime images: `compose`
 
 ```sh
 ./tests/e2e/run.sh tests/e2e/03-unfulfillable-and-delivery-failure.hurl

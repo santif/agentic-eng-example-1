@@ -4,7 +4,7 @@ title: "AC-RULE-ORDERING Ordering and general business rules"
 description: "Deterministic verification of general and Ordering business rules (BR-GEN-001..002, BR-ORD-001..026) against the production Rust domain crate."
 tags: [ordering, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-RULE-ORDERING
 x-spec-computation-kind: rule
 ---
@@ -44,9 +44,16 @@ Attests general and Ordering business rules against `ordering-domain` and `workf
 
 # Parameters
 
-- Context scope: `ordering` (`28` rules)
+- Context scope: `ordering` (`28` rules, `93` `# Examples` rows)
 
 # Runtime
+
+- Runtime artifact: `target/debug/rule-executor`
+- Runtime artifact: `services/bins/rule-executor/src`
+- Runtime artifact: `services/crates/ordering-domain/src`
+- Runtime artifact: `services/crates/billing-domain/src`
+- Runtime artifact: `services/crates/shipping-domain/src`
+- Runtime artifact: `kit/rust/workflow/src`
 
 ```sh
 cargo run --quiet --package rule-executor -- --context ordering
@@ -57,5 +64,5 @@ cargo run --quiet --package rule-executor -- --context ordering
 - Exit code: `0`
 - Expect json field: `context=ordering`
 - Expect json field: `status=passed`
-- Expect json field: `passed=28`
 - Expect json field: `failed=0`
+- Expect json field: `cases_failed=0`

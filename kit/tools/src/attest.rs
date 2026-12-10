@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use walkdir::WalkDir;
 
 use crate::config::WorkspacePaths;
 use crate::frontmatter::FieldValue;
@@ -18,13 +19,24 @@ pub const DEFAULT_RECEIPTS_DIR: &str = "target/receipts";
 pub const ATTESTER_ACTOR: &str = "process:specctl-attester";
 
 #[derive(Debug, Clone)]
+pub struct ExpectedRuleCases {
+    pub rule_id: String,
+    pub rel_path: String,
+    pub expected_case_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct ComputationSpec {
     pub id: String,
     pub kind: String,
     pub rel_path: String,
     pub abs_path: PathBuf,
     pub subject_paths: Vec<String>,
+    pub expected_rules: Vec<ExpectedRuleCases>,
     pub runtime_command: String,
+    pub runtime_artifacts: Vec<String>,
+    pub runtime_images_compose: bool,
+    pub runtime_images: Vec<String>,
     pub expect_stdout_contains: Vec<String>,
     pub expect_json_fields: Vec<(String, String)>,
 }
@@ -37,8 +49,11 @@ pub struct AttestationReceipt {
     pub computation_doc: String,
     pub computation_doc_sha256: String,
     pub subject_hashes: BTreeMap<String, String>,
+    pub runtime_artifacts: BTreeMap<String, String>,
+    pub container_images: BTreeMap<String, String>,
     pub runtime_command: String,
     pub git_commit: String,
+    pub git_dirty: bool,
     pub executed_at: String,
     pub exit_code: i32,
     pub stdout_sha256: String,
@@ -52,18 +67,67 @@ pub struct AttestFilter {
     pub id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VerifyOptions {
+    pub strict_commit: bool,
+    pub stamp: bool,
+    pub allow_dirty: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RuleExecutionReport {
+    #[allow(dead_code)]
+    context: Option<String>,
+    passed: usize,
+    failed: usize,
+    cases_executed: usize,
+    cases_passed: usize,
+    cases_failed: usize,
+    status: String,
+    rules: Vec<RuleExecutionOutcome>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RuleExecutionOutcome {
+    id: String,
+    cases_executed: usize,
+    cases_passed: usize,
+    cases_failed: usize,
+    status: String,
+    cases: Vec<RuleCaseOutcome>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RuleCaseOutcome {
+    id: String,
+    status: String,
+    #[allow(dead_code)]
+    error: Option<String>,
+}
+
 /// Discovers all `Attested Computation` documents in `kb/` matching `filter`.
 pub fn load_computations(
     ws: &WorkspacePaths,
     filter: &AttestFilter,
 ) -> Result<Vec<ComputationSpec>> {
     let scan = okf::check_bundle(ws, &[])?;
+    let mut doc_by_rel: BTreeMap<String, &KnowledgeDoc> = BTreeMap::new();
+    for kd in &scan.knowledge_docs {
+        let rel = kd
+            .abs_path
+            .strip_prefix(&ws.root)
+            .unwrap_or(&kd.abs_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        doc_by_rel.insert(rel, kd);
+    }
+
     let mut specs = Vec::new();
     for kd in &scan.knowledge_docs {
         if kd.doc.get_scalar("type").map(|s| s.value.as_str()) != Some("Attested Computation") {
             continue;
         }
-        let spec = parse_computation_doc(ws, kd)?;
+        let spec = parse_computation_doc(ws, kd, &doc_by_rel)?;
         if let Some(ref k) = filter.kind
             && &spec.kind != k
         {
@@ -78,6 +142,21 @@ pub fn load_computations(
     }
     specs.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(specs)
+}
+
+/// Returns `true` when `root` is inside a git repository with uncommitted tracked or untracked changes.
+pub fn is_git_dirty(root: &Path) -> bool {
+    let Ok(output) = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(root)
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    !String::from_utf8_lossy(&output.stdout).trim().is_empty()
 }
 
 /// Executes selected `Attested Computation` runtimes and emits deterministic OKF §10 receipts
@@ -99,10 +178,11 @@ pub fn run_computations(
     })?;
 
     let git_commit = current_git_commit(&ws.root);
+    let git_dirty = is_git_dirty(&ws.root);
     let mut errors = Vec::new();
 
     for spec in &specs {
-        let doc_sha256 = sha256_file(&spec.abs_path)?;
+        let doc_sha256 = sha256_kb_file(&spec.abs_path)?;
         let subject_hashes = hash_subjects(&ws.root, &spec.subject_paths)?;
 
         let output = Command::new("sh")
@@ -122,6 +202,25 @@ pub fn run_computations(
         let stdout_sha256 = sha256_bytes(stdout.as_bytes());
 
         let mut pred_errors = Vec::new();
+        let runtime_artifacts = match hash_runtime_artifacts(&ws.root, &spec.runtime_artifacts) {
+            Ok(map) => map,
+            Err(err) => {
+                pred_errors.push(format!("attest run '{}': {err:#}", spec.id));
+                BTreeMap::new()
+            }
+        };
+        let container_images = match resolve_container_images(
+            &ws.root,
+            spec.runtime_images_compose,
+            &spec.runtime_images,
+        ) {
+            Ok(map) => map,
+            Err(err) => {
+                pred_errors.push(format!("attest run '{}': {err:#}", spec.id));
+                BTreeMap::new()
+            }
+        };
+
         if exit_code != 0 {
             pred_errors.push(format!(
                 "computation '{}' exited with status {exit_code}: {}",
@@ -130,6 +229,9 @@ pub fn run_computations(
             ));
         } else {
             evaluate_verification_predicates(spec, &stdout, &mut pred_errors);
+            if spec.kind == "rule" {
+                let _ = evaluate_rule_example_cases(spec, &stdout, &mut pred_errors);
+            }
         }
 
         let verification_passed = pred_errors.is_empty();
@@ -140,8 +242,11 @@ pub fn run_computations(
             computation_doc: spec.rel_path.clone(),
             computation_doc_sha256: doc_sha256,
             subject_hashes,
+            runtime_artifacts,
+            container_images,
             runtime_command: spec.runtime_command.clone(),
             git_commit: git_commit.clone(),
+            git_dirty,
             executed_at: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
             exit_code,
             stdout_sha256,
@@ -168,16 +273,24 @@ pub fn run_computations(
     Ok(errors)
 }
 
-/// Deterministic, non-LLM attester: validates receipt schema, computation & subject KB file
-/// SHA-256 bindings, command equality, output integrity, and verification predicates.
-/// When `stamp == true` and all receipts verify, stamps `verified: { by: "process:specctl-attester", at: ... }`.
+/// Deterministic, non-LLM attester: validates receipt schema, clean git tree, computation & subject
+/// KB document SHA-256 bindings, runtime artifact & container image SHA-256 bindings, command
+/// equality, output integrity, verification predicates, and (for `rule` computations) 1-to-1
+/// coverage of every `# Examples` row currently in `kb/rules/*.md`.
+///
+/// When `opts.stamp == true` and all receipts verify:
+/// - For `kind == "rule"`: stamps the computation doc AND each referenced Business Rule doc only if
+///   100% of its `# Examples` rows executed and passed.
+/// - For `kind != "rule"` (`scenario`, `race`, ...): stamps ONLY the computation document itself.
 pub fn verify_receipts(
     ws: &WorkspacePaths,
     filter: &AttestFilter,
     receipts_dir: &Path,
-    strict_commit: bool,
-    stamp: bool,
+    opts: VerifyOptions,
 ) -> Result<Vec<String>> {
+    if opts.stamp && opts.allow_dirty {
+        bail!("attest verify: --stamp cannot be combined with allow_dirty");
+    }
     let specs = load_computations(ws, filter)?;
     if specs.is_empty() {
         bail!("no matching Attested Computation documents found in kb/");
@@ -247,9 +360,15 @@ pub fn verify_receipts(
                 spec.id, receipt.exit_code, receipt.verification_passed
             ));
         }
+        if !opts.allow_dirty && receipt.git_dirty {
+            comp_errors.push(format!(
+                "attest verify: '{}' receipt was generated from a dirty working tree (git_dirty=true); commit changes and re-run attest run",
+                spec.id
+            ));
+        }
 
         // Verify computation doc SHA-256 binding
-        let current_doc_hash = sha256_file(&spec.abs_path)?;
+        let current_doc_hash = sha256_kb_file(&spec.abs_path)?;
         if receipt.computation_doc_sha256 != current_doc_hash {
             comp_errors.push(format!(
                 "attest verify: '{}' computation document {} was modified since receipt (stale hash)",
@@ -259,31 +378,79 @@ pub fn verify_receipts(
 
         // Verify all subject KB document SHA-256 bindings
         let current_subjects = hash_subjects(&ws.root, &spec.subject_paths)?;
-        if receipt.subject_hashes != current_subjects {
-            for (path, cur_hash) in &current_subjects {
-                match receipt.subject_hashes.get(path) {
-                    None => comp_errors.push(format!(
-                        "attest verify: '{}' subject {} missing from receipt bindings",
-                        spec.id, path
-                    )),
-                    Some(rec_hash) if rec_hash != cur_hash => comp_errors.push(format!(
-                        "attest verify: '{}' subject {} was modified since receipt (stale hash)",
-                        spec.id, path
-                    )),
-                    _ => {}
+        compare_hash_maps(
+            &spec.id,
+            "subject",
+            &receipt.subject_hashes,
+            &current_subjects,
+            &mut comp_errors,
+        );
+
+        // Verify runtime artifact SHA-256 bindings (executor binary/source, scripts, etc.)
+        match hash_runtime_artifacts(&ws.root, &spec.runtime_artifacts) {
+            Ok(current_artifacts) => {
+                if current_artifacts.is_empty() {
+                    comp_errors.push(format!(
+                        "attest verify: '{}' declares no runtime artifacts to bind",
+                        spec.id
+                    ));
+                } else {
+                    compare_hash_maps(
+                        &spec.id,
+                        "runtime artifact",
+                        &receipt.runtime_artifacts,
+                        &current_artifacts,
+                        &mut comp_errors,
+                    );
                 }
             }
-            for rec_path in receipt.subject_hashes.keys() {
-                if !current_subjects.contains_key(rec_path) {
-                    comp_errors.push(format!(
-                        "attest verify: '{}' receipt contains obsolete subject {}",
-                        spec.id, rec_path
-                    ));
-                }
+            Err(err) => {
+                comp_errors.push(format!(
+                    "attest verify: '{}' runtime artifact check failed: {err:#}",
+                    spec.id
+                ));
             }
         }
 
-        // Verify stdout integrity and re-evaluate deterministic verification predicates
+        // Verify container image digest bindings (e2e scenarios & container-control races)
+        if spec.runtime_images_compose || !spec.runtime_images.is_empty() {
+            match resolve_container_images(
+                &ws.root,
+                spec.runtime_images_compose,
+                &spec.runtime_images,
+            ) {
+                Ok(current_images) => {
+                    if current_images.is_empty() {
+                        comp_errors.push(format!(
+                            "attest verify: '{}' resolved zero container images",
+                            spec.id
+                        ));
+                    } else {
+                        compare_hash_maps(
+                            &spec.id,
+                            "container image",
+                            &receipt.container_images,
+                            &current_images,
+                            &mut comp_errors,
+                        );
+                    }
+                }
+                Err(err) => {
+                    comp_errors.push(format!(
+                        "attest verify: '{}' container image check failed: {err:#}",
+                        spec.id
+                    ));
+                }
+            }
+        } else if !receipt.container_images.is_empty() {
+            comp_errors.push(format!(
+                "attest verify: '{}' receipt contains unexpected container image bindings",
+                spec.id
+            ));
+        }
+
+        // Verify stdout integrity, deterministic predicates, and per-row KB rule coverage
+        let mut fully_verified_rule_paths = Vec::new();
         let computed_stdout_hash = sha256_bytes(receipt.stdout.as_bytes());
         if receipt.stdout_sha256 != computed_stdout_hash {
             comp_errors.push(format!(
@@ -292,9 +459,13 @@ pub fn verify_receipts(
             ));
         } else {
             evaluate_verification_predicates(spec, &receipt.stdout, &mut comp_errors);
+            if spec.kind == "rule" {
+                fully_verified_rule_paths =
+                    evaluate_rule_example_cases(spec, &receipt.stdout, &mut comp_errors);
+            }
         }
 
-        if strict_commit && receipt.git_commit != head_commit {
+        if opts.strict_commit && receipt.git_commit != head_commit {
             comp_errors.push(format!(
                 "attest verify: '{}' receipt git_commit '{}' != HEAD '{}'",
                 spec.id, receipt.git_commit, head_commit
@@ -303,15 +474,17 @@ pub fn verify_receipts(
 
         if comp_errors.is_empty() {
             verified_paths.insert(PathBuf::from(&spec.rel_path));
-            for subj in &spec.subject_paths {
-                verified_paths.insert(PathBuf::from(subj));
+            if spec.kind == "rule" {
+                for rule_rel in fully_verified_rule_paths {
+                    verified_paths.insert(PathBuf::from(rule_rel));
+                }
             }
         } else {
             errors.extend(comp_errors);
         }
     }
 
-    if errors.is_empty() && stamp && !verified_paths.is_empty() {
+    if errors.is_empty() && opts.stamp && !verified_paths.is_empty() {
         let targets: Vec<PathBuf> = verified_paths.into_iter().collect();
         okf::stamp_targets(ws, ATTESTER_ACTOR, None, None, false, &targets)?;
     }
@@ -319,7 +492,269 @@ pub fn verify_receipts(
     Ok(errors)
 }
 
-fn parse_computation_doc(ws: &WorkspacePaths, kd: &KnowledgeDoc) -> Result<ComputationSpec> {
+fn compare_hash_maps(
+    comp_id: &str,
+    label: &str,
+    recorded: &BTreeMap<String, String>,
+    current: &BTreeMap<String, String>,
+    errors: &mut Vec<String>,
+) {
+    if recorded == current {
+        return;
+    }
+    for (key, cur_hash) in current {
+        match recorded.get(key) {
+            None => errors.push(format!(
+                "attest verify: '{comp_id}' {label} '{key}' missing from receipt bindings"
+            )),
+            Some(rec_hash) if rec_hash != cur_hash => errors.push(format!(
+                "attest verify: '{comp_id}' {label} '{key}' changed since receipt (recorded={rec_hash}, current={cur_hash})"
+            )),
+            _ => {}
+        }
+    }
+    for rec_key in recorded.keys() {
+        if !current.contains_key(rec_key) {
+            errors.push(format!(
+                "attest verify: '{comp_id}' receipt contains obsolete {label} '{rec_key}'"
+            ));
+        }
+    }
+}
+
+/// Validates that a `rule` computation's JSON stdout executed and passed EVERY `# Examples` row
+/// currently present in every Business Rule document referenced by `# Specification`.
+/// Returns the relative paths of rules whose full row set executed and passed.
+fn evaluate_rule_example_cases(
+    spec: &ComputationSpec,
+    stdout: &str,
+    errors: &mut Vec<String>,
+) -> Vec<String> {
+    if spec.expected_rules.is_empty() {
+        errors.push(format!(
+            "attest: '{}' (kind=rule) references zero Business Rule documents in '# Specification'",
+            spec.id
+        ));
+        return Vec::new();
+    }
+
+    let report: RuleExecutionReport = match serde_json::from_str(stdout) {
+        Ok(r) => r,
+        Err(err) => {
+            errors.push(format!(
+                "attest: '{}' rule executor stdout does not match structured per-case report schema: {err}",
+                spec.id
+            ));
+            return Vec::new();
+        }
+    };
+
+    if report.status != "passed" || report.failed != 0 || report.cases_failed != 0 {
+        errors.push(format!(
+            "attest: '{}' rule execution report indicates failure (status={}, failed={}, cases_failed={})",
+            spec.id, report.status, report.failed, report.cases_failed
+        ));
+    }
+
+    let mut actual_by_id: BTreeMap<&str, &RuleExecutionOutcome> = BTreeMap::new();
+    let mut sum_cases_executed = 0usize;
+    let mut sum_cases_passed = 0usize;
+    let mut sum_cases_failed = 0usize;
+    for r in &report.rules {
+        if actual_by_id.insert(r.id.as_str(), r).is_some() {
+            errors.push(format!(
+                "attest: '{}' duplicate rule entry '{}' in execution report",
+                spec.id, r.id
+            ));
+        }
+        sum_cases_executed += r.cases_executed;
+        sum_cases_passed += r.cases_passed;
+        sum_cases_failed += r.cases_failed;
+    }
+
+    if report.passed + report.failed != report.rules.len() {
+        errors.push(format!(
+            "attest: '{}' rule count mismatch (passed={} + failed={} != rules.len()={})",
+            spec.id,
+            report.passed,
+            report.failed,
+            report.rules.len()
+        ));
+    }
+    if report.cases_executed != sum_cases_executed
+        || report.cases_passed != sum_cases_passed
+        || report.cases_failed != sum_cases_failed
+    {
+        errors.push(format!(
+            "attest: '{}' top-level case totals do not equal sum of executed rule cases",
+            spec.id
+        ));
+    }
+
+    let expected_rule_ids: BTreeSet<&str> = spec
+        .expected_rules
+        .iter()
+        .map(|er| er.rule_id.as_str())
+        .collect();
+    for actual_id in actual_by_id.keys() {
+        if !expected_rule_ids.contains(actual_id) {
+            errors.push(format!(
+                "attest: '{}' executed unexpected rule '{actual_id}' not listed in '# Specification'",
+                spec.id
+            ));
+        }
+    }
+
+    let mut fully_verified_paths = Vec::new();
+    for expected in &spec.expected_rules {
+        if expected.expected_case_ids.is_empty() {
+            errors.push(format!(
+                "attest: '{}' Business Rule '{}' ({}) has zero '# Examples' rows in KB",
+                spec.id, expected.rule_id, expected.rel_path
+            ));
+            continue;
+        }
+        let Some(actual) = actual_by_id.get(expected.rule_id.as_str()) else {
+            errors.push(format!(
+                "attest: '{}' missing rule '{}' in execution report",
+                spec.id, expected.rule_id
+            ));
+            continue;
+        };
+
+        let mut rule_ok = true;
+        if actual.status != "passed" || actual.cases_failed != 0 {
+            errors.push(format!(
+                "attest: '{}' rule '{}' did not pass (status={}, cases_failed={})",
+                spec.id, expected.rule_id, actual.status, actual.cases_failed
+            ));
+            rule_ok = false;
+        }
+        if actual.cases.len() != actual.cases_executed {
+            errors.push(format!(
+                "attest: '{}' rule '{}' cases_executed ({}) != cases.len() ({})",
+                spec.id,
+                expected.rule_id,
+                actual.cases_executed,
+                actual.cases.len()
+            ));
+            rule_ok = false;
+        }
+        let counted_passed = actual.cases.iter().filter(|c| c.status == "passed").count();
+        if counted_passed != actual.cases_passed || counted_passed != actual.cases.len() {
+            errors.push(format!(
+                "attest: '{}' rule '{}' cases_passed ({}) does not match all passed cases ({}/{})",
+                spec.id,
+                expected.rule_id,
+                actual.cases_passed,
+                counted_passed,
+                actual.cases.len()
+            ));
+            rule_ok = false;
+        }
+
+        let mut actual_ids = BTreeSet::new();
+        for c in &actual.cases {
+            if !actual_ids.insert(c.id.clone()) {
+                errors.push(format!(
+                    "attest: '{}' rule '{}' duplicate case ID '{}'",
+                    spec.id, expected.rule_id, c.id
+                ));
+                rule_ok = false;
+            }
+            if c.status != "passed" {
+                errors.push(format!(
+                    "attest: '{}' case '{}' failed (status={})",
+                    spec.id, c.id, c.status
+                ));
+                rule_ok = false;
+            }
+        }
+
+        let expected_ids: BTreeSet<String> = expected.expected_case_ids.iter().cloned().collect();
+        let missing: Vec<&String> = expected_ids.difference(&actual_ids).collect();
+        let extra: Vec<&String> = actual_ids.difference(&expected_ids).collect();
+        if !missing.is_empty() {
+            errors.push(format!(
+                "attest: '{}' rule '{}' missing KB # Examples case(s): {:?}",
+                spec.id, expected.rule_id, missing
+            ));
+            rule_ok = false;
+        }
+        if !extra.is_empty() {
+            errors.push(format!(
+                "attest: '{}' rule '{}' contains extra case(s) not matching KB # Examples rows: {:?}",
+                spec.id, expected.rule_id, extra
+            ));
+            rule_ok = false;
+        }
+
+        if rule_ok {
+            fully_verified_paths.push(expected.rel_path.clone());
+        }
+    }
+
+    fully_verified_paths
+}
+
+/// Counts Markdown table data rows in the `# Examples` section of a Business Rule document.
+pub fn count_example_table_rows(body: &str, body_start_line: usize) -> usize {
+    let sections = markdown::extract_sections(body, body_start_line);
+    let Some(ex_sec) = sections
+        .iter()
+        .find(|s| s.level == 1 && s.title == "Examples")
+    else {
+        return 0;
+    };
+
+    let table_lines: Vec<&str> = ex_sec
+        .content
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with('|') && l.ends_with('|'))
+        .collect();
+
+    let mut rows = 0usize;
+    let mut i = 0usize;
+    while i < table_lines.len() {
+        if i + 1 < table_lines.len() && is_markdown_table_separator(table_lines[i + 1]) {
+            i += 2;
+            while i < table_lines.len() {
+                if i + 1 < table_lines.len() && is_markdown_table_separator(table_lines[i + 1]) {
+                    break;
+                }
+                rows += 1;
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    rows
+}
+
+fn is_markdown_table_separator(line: &str) -> bool {
+    let trimmed = line.trim();
+    if !(trimmed.starts_with('|') && trimmed.ends_with('|')) {
+        return false;
+    }
+    let inner = &trimmed[1..trimmed.len() - 1];
+    let mut has_dash = false;
+    for ch in inner.chars() {
+        match ch {
+            '-' => has_dash = true,
+            ':' | '|' | ' ' | '\t' => {}
+            _ => return false,
+        }
+    }
+    has_dash
+}
+
+fn parse_computation_doc(
+    ws: &WorkspacePaths,
+    kd: &KnowledgeDoc,
+    doc_by_rel: &BTreeMap<String, &KnowledgeDoc>,
+) -> Result<ComputationSpec> {
     let ext_prefix = &ws.profile.profile.extension_prefix;
     let id_key = format!("{ext_prefix}id");
     let kind_key = format!("{ext_prefix}computation-kind");
@@ -381,7 +816,37 @@ fn parse_computation_doc(ws: &WorkspacePaths, kd: &KnowledgeDoc) -> Result<Compu
         }
     }
 
-    // 2. Extract sanctioned command under `# Runtime`
+    // For `kind == "rule"`, derive expected `<RULE_ID>#<row>` case IDs directly from KB `# Examples`
+    let mut expected_rules = Vec::new();
+    if kind == "rule" {
+        for subj_rel in &subject_set {
+            if let Some(subj_kd) = doc_by_rel.get(subj_rel)
+                && subj_kd.doc.get_scalar("type").map(|s| s.value.as_str()) == Some("Business Rule")
+                && let Some(rule_id) = subj_kd.doc.fields.iter().find_map(|f| {
+                    if f.key == id_key
+                        && let FieldValue::Scalar(ref s) = f.value
+                    {
+                        return Some(s.value.clone());
+                    }
+                    None
+                })
+            {
+                let row_count =
+                    count_example_table_rows(&subj_kd.doc.body, subj_kd.doc.body_start_line);
+                let expected_case_ids = (1..=row_count)
+                    .map(|idx| format!("{rule_id}#{idx}"))
+                    .collect();
+                expected_rules.push(ExpectedRuleCases {
+                    rule_id,
+                    rel_path: subj_rel.clone(),
+                    expected_case_ids,
+                });
+            }
+        }
+        expected_rules.sort_by(|a, b| a.rule_id.cmp(&b.rule_id));
+    }
+
+    // 2. Extract sanctioned command and runtime artifact / container image declarations under `# Runtime`
     let runtime_sec = sections
         .iter()
         .find(|s| s.level == 1 && s.title == "Runtime")
@@ -392,6 +857,8 @@ fn parse_computation_doc(ws: &WorkspacePaths, kd: &KnowledgeDoc) -> Result<Compu
             kd.rel_path
         )
     })?;
+    let (runtime_artifacts, runtime_images_compose, runtime_images) =
+        extract_runtime_bindings(&runtime_sec.content);
 
     // 3. Extract verification expectations under `# Verification`
     let verify_sec = sections
@@ -427,10 +894,54 @@ fn parse_computation_doc(ws: &WorkspacePaths, kd: &KnowledgeDoc) -> Result<Compu
         rel_path: kb_rel,
         abs_path: kd.abs_path.clone(),
         subject_paths: subject_set.into_iter().collect(),
+        expected_rules,
         runtime_command,
+        runtime_artifacts,
+        runtime_images_compose,
+        runtime_images,
         expect_stdout_contains,
         expect_json_fields,
     })
+}
+
+fn extract_runtime_bindings(content: &str) -> (Vec<String>, bool, Vec<String>) {
+    let mut artifacts = Vec::new();
+    let mut images_compose = false;
+    let mut images = Vec::new();
+    let mut in_fence = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let clean = trimmed.trim_start_matches('-').trim();
+        if let Some(rest) = clean.strip_prefix("Runtime artifact:")
+            && let Some(path) = extract_backticked(rest)
+        {
+            artifacts.push(path);
+        } else if let Some(rest) = clean.strip_prefix("Runtime images:")
+            && let Some(mode) = extract_backticked(rest)
+        {
+            if mode == "compose" {
+                images_compose = true;
+            } else {
+                images.push(mode);
+            }
+        } else if let Some(rest) = clean.strip_prefix("Runtime image:")
+            && let Some(img) = extract_backticked(rest)
+        {
+            images.push(img);
+        }
+    }
+    artifacts.sort();
+    artifacts.dedup();
+    images.sort();
+    images.dedup();
+    (artifacts, images_compose, images)
 }
 
 fn extract_runtime_command(content: &str) -> Option<String> {
@@ -524,12 +1035,116 @@ fn hash_subjects(root: &Path, subjects: &[String]) -> Result<BTreeMap<String, St
     let mut map = BTreeMap::new();
     for rel in subjects {
         let abs = root.join(rel);
-        map.insert(rel.clone(), sha256_file(&abs)?);
+        map.insert(rel.clone(), sha256_kb_file(&abs)?);
     }
     Ok(map)
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
+fn hash_runtime_artifacts(root: &Path, artifacts: &[String]) -> Result<BTreeMap<String, String>> {
+    let mut map = BTreeMap::new();
+    for rel in artifacts {
+        let abs = root.join(rel);
+        if abs.is_file() {
+            let bytes = fs::read(&abs)
+                .with_context(|| format!("failed to read runtime artifact {}", abs.display()))?;
+            map.insert(rel.clone(), sha256_bytes(&bytes));
+        } else if abs.is_dir() {
+            map.insert(rel.clone(), sha256_directory(&abs)?);
+        } else {
+            bail!(
+                "declared runtime artifact '{}' does not exist at {}",
+                rel,
+                abs.display()
+            );
+        }
+    }
+    Ok(map)
+}
+
+fn sha256_directory(dir: &Path) -> Result<String> {
+    let mut files: Vec<PathBuf> = WalkDir::new(dir)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+        .collect();
+    files.sort();
+    let mut hasher = Sha256::new();
+    for file in files {
+        let rel = file
+            .strip_prefix(dir)
+            .unwrap_or(&file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        let bytes = fs::read(&file)
+            .with_context(|| format!("failed to read directory entry {}", file.display()))?;
+        hasher.update((bytes.len() as u64).to_be_bytes());
+        hasher.update(&bytes);
+        hasher.update(b"\n");
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+fn resolve_container_images(
+    root: &Path,
+    include_compose: bool,
+    explicit_images: &[String],
+) -> Result<BTreeMap<String, String>> {
+    if !include_compose && explicit_images.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut image_names: BTreeSet<String> = explicit_images.iter().cloned().collect();
+    if include_compose {
+        let out = Command::new("docker")
+            .args(["compose", "config", "--images"])
+            .current_dir(root)
+            .output()
+            .context("failed to run 'docker compose config --images'")?;
+        if !out.status.success() {
+            bail!(
+                "docker compose config --images failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let name = line.trim();
+            if !name.is_empty() {
+                image_names.insert(name.to_owned());
+            }
+        }
+    }
+
+    let mut digests = BTreeMap::new();
+    for img in image_names {
+        let out = Command::new("docker")
+            .args(["image", "inspect", "--format", "{{.Id}}", &img])
+            .current_dir(root)
+            .output()
+            .with_context(|| format!("failed to run 'docker image inspect {img}'"))?;
+        if !out.status.success() {
+            bail!(
+                "container image '{img}' not found locally: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if id.is_empty() {
+            bail!("container image '{img}' returned empty digest");
+        }
+        digests.insert(img, id);
+    }
+    Ok(digests)
+}
+
+fn sha256_kb_file(path: &Path) -> Result<String> {
     let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
     if path.extension().and_then(|e| e.to_str()) == Some("md")
         && let Ok(text) = std::str::from_utf8(&bytes)

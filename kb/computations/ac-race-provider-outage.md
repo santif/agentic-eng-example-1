@@ -4,7 +4,7 @@ title: "AC-RACE-PROVIDER-OUTAGE Payment provider outage during capture"
 description: "Deterministic container-control race pausing payment-provider-sim during capture and verifying scheduler recovery to a single capture."
 tags: [billing, ordering, shipping, computation, attestation, payment]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T16:50:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
 x-spec-id: AC-RACE-PROVIDER-OUTAGE
 x-spec-computation-kind: race
 ---
@@ -23,6 +23,11 @@ Attests capture settlement convergence across live payment provider outage and r
 - Fault injection: `docker compose stop payment-provider-sim && docker compose start payment-provider-sim`
 
 # Runtime
+
+- Runtime artifact: `tests/races/run.sh`
+- Runtime artifact: `tests/races/03-provider-outage-and-recovery.sh`
+- Runtime artifact: `compose.yaml`
+- Runtime images: `compose`
 
 ```sh
 ./tests/races/run.sh tests/races/03-provider-outage-and-recovery.sh
