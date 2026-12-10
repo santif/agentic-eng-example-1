@@ -1,0 +1,55 @@
+---
+type: Design Guide
+title: "Edge security and external adapter contracts"
+description: "This guide specifies gateway authentication, uniform malformed-input refusals, payment provider protocol semantics, and mail delivery guarantees."
+tags: [ordering, billing, shipping, notifications, design, edge, payment, notification]
+status: draft
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+---
+
+# Overview
+
+Edge gateways and external system adapters form the anti-corruption boundaries of the production system. Their normative route/role policies live in `contracts/edge.yaml` and refusal shapes in `contracts/refusals.yaml` ([ADR-0005](../decisions/adr-0005-gateway-edge-authentication.md), [ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)).
+
+# Edge gateways and authentication
+
+Every HTTP-facing context (`Ordering`, `Billing`, `Shipping`) is exposed exclusively through its dedicated gateway (`<context>-gateway`); backend API containers bind only on the internal network.
+
+- **JWT verification:** Gateways accept `authorization: Bearer <JWT>` signed under the single configured algorithm (`HS256`, `RS256`, or `ES256`), requiring `exp`, validating `nbf` when present, validating `iss`/`aud` when configured, and matching the route's required role (`customer`, `merchandiser`, `picker`, `carrier`) plus mandatory claims (`email` for [UC-001](../use-cases/uc-001-place-an-order.md)).
+- **Header sanitization and injection:** Gateways strip any incoming identity headers (`x-customer-id`, `x-customer-email`, `x-merchandiser-id`, `x-picker-id`, `x-carrier-id`) before injecting verified values from `sub` and `email`.
+- **Rate limiting:** Sliding-window per-caller (`sub`) counter stored in Redis (`kit/rust/rediskit`) with configurable fail-open/fail-closed behavior.
+- **Uniform edge and malformed-input refusals:**
+  - `401 not-authenticated` (missing/invalid/expired token), `403 not-authorised` (missing role or required claim), `404 route-not-found`, `405 method-not-allowed`, `429 rate-limited`, `502 upstream-unavailable`, `503 authentication-unavailable` / `rate-limit-unavailable`, `504 upstream-timeout`.
+  - Both Gleam (`design/`) and Rust (`services/`) return uniform `400 {"refusal":"request-unreadable"}` on malformed JSON bodies and `415` on non-JSON media types.
+  - Backend APIs still require identity headers and return `401 {"refusal":"requester-not-identified"}` if reached directly without them.
+
+# Payment provider adapter semantics
+
+Billing communicates with the external [payment provider](../concepts/payment-provider.md) through a protocol built around **permanent instruction identifiers** ([BR-BIL-008](../rules/br-bil-008-single-charge-and-refund-execution.md)):
+
+- **Operations:** `PUT /instructions/{identifier}` (`authorize`, `capture`, `release`, `pay-out`) and `GET /instructions/{identifier}` (reconciliation inquiry).
+- **Idempotence guarantee:** Executing the same instruction identifier with identical parameters changes nothing and returns the first outcome; conflicting parameters for an existing identifier return `409 instruction-conflict`.
+- **Four-way outcome taxonomy:** Every provider call maps deterministically to:
+  1. `Accepted` — provider confirmed execution (`200 status=accepted`).
+  2. `Declined(reason)` — provider rejected an authorization (`200 status=declined`).
+  3. `Unknown` (`Pending`) — provider accepted for asynchronous settlement (`202`) or timed out; Billing persists the unsettled instruction and `billing-scheduler` reconciles via `GET /instructions/{identifier}` before ever re-issuing.
+  4. `Unavailable` — provider unreachable (`503` / transport failure) without confirmation; safe to retry.
+
+# Mail delivery adapter semantics
+
+Notifications separates **composing & recording letters** from **transport delivery**:
+
+- `notifications-worker` persists each composed [notification letter](../concepts/notification-letter.md) atomically inside `notifications.emails` in the same transaction as the [recipient](../concepts/recipient.md) update and `handled_events` record.
+- `notifications-mailer` acquires the PostgreSQL advisory lock `notifications-mailer`, reads pending letters oldest-first, and delivers via `lettre` (SMTP with configurable TLS, or `log` transport).
+- **Delivery guarantees:**
+  - **At-least-once delivery** with a deterministic `Message-ID` derived from the recorded letter identifier so retries are deduplicated downstream.
+  - **Per-order ordering:** Pending e-mails for the same order are delivered in exact recording order; if an e-mail fails transiently, later e-mails for that order wait rather than overtaking it.
+  - **Failure classification:** Transient SMTP/network errors retry with exponential backoff up to `MAILER_MAX_ATTEMPTS`; permanent rejections or exhausted attempts are marked visibly as failed without blocking unrelated orders.
+
+# Development control plane (`dev-clock`)
+
+In development and automated verification builds (`--features ops/dev-clock`):
+
+- `ops` provides `GET/PUT/DELETE /clock` (supporting `"stopped": true` frozen instants shared via a NATS KV bucket), `POST /tokens`, `GET/POST /events`, `GET /settled`, and `POST /reset` (multi-pass clean slate including external simulator and Mailpit reset hooks).
+- `payment-provider-sim` implements the exact payment provider protocol in memory with scriptable control endpoints (`PUT /scripts/...`, `GET /instructed`, `POST /reset`).
+- Production `release` builds compile without `dev-clock`, excluding both the mutable clock and `ops`.
