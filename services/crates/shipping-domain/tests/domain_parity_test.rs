@@ -1173,12 +1173,14 @@ fn picking_validation_unfulfillable_and_conflict() {
     let ordered_ids: Vec<&str> = ordered.iter().map(|x| x.order_number.as_str()).collect();
     assert_eq!(ordered_ids, vec!["O-MAR3", "O-1001", "O-MAR5"]);
 
-    assert_eq!(
-        shipment::pick(Some(&s), &[pick_in("   ", Quantity::Grams(500))], after_co,),
-        Err(PickRefusal::PickingResultUnreadable(vec![
-            PickingProblem::ProductCodeBlank { line_position: 1 }
-        ]))
-    );
+    for blank in ["   ", "\u{00A0}"] {
+        assert_eq!(
+            shipment::pick(Some(&s), &[pick_in(blank, Quantity::Grams(500))], after_co,),
+            Err(PickRefusal::PickingResultUnreadable(vec![
+                PickingProblem::ProductCodeBlank { line_position: 1 }
+            ]))
+        );
+    }
 
     assert_eq!(
         shipment::pick(

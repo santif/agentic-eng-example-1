@@ -7,6 +7,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/order
 import gleam/set.{type Set}
 import gleam/string
+import textkit/visibility
 import timekit/calendar.{type Date}
 import timekit/timestamp.{type Timestamp}
 
@@ -219,74 +220,19 @@ pub fn upper_weight_limit_grams(line: ShipmentLine) -> Option(Int) {
   }
 }
 
-/// Returns True iff `n` is a Unicode `White_Space` code point (matching Rust's `char::is_whitespace()`).
-fn is_unicode_whitespace(n: Int) -> Bool {
-  case n {
-    0x0009
-    | 0x000A
-    | 0x000B
-    | 0x000C
-    | 0x000D
-    | 0x0020
-    | 0x0085
-    | 0x00A0
-    | 0x1680
-    | 0x2000
-    | 0x2001
-    | 0x2002
-    | 0x2003
-    | 0x2004
-    | 0x2005
-    | 0x2006
-    | 0x2007
-    | 0x2008
-    | 0x2009
-    | 0x200A
-    | 0x2028
-    | 0x2029
-    | 0x202F
-    | 0x205F
-    | 0x3000 -> True
-    _ -> False
-  }
-}
-
-/// Returns True iff `n` is a Unicode control character (C0, DEL, or C1; matching Rust's `char::is_control()`).
-fn is_unicode_control(n: Int) -> Bool {
-  n < 0x0020 || n == 0x007F || { n >= 0x0080 && n <= 0x009F }
-}
-
 /// Validates tracking number form (BR-SHP-009):
 /// 1..=64 Unicode code points (scalar values), no Unicode control characters
 /// (U+0000..=U+001F, U+007F, U+0080..=U+009F), and visible characters (neither
 /// Unicode White_Space nor control) at both first and last positions.
-/// Uses explicit Unicode White_Space code points so Gleam matches Rust's `str::trim()` identically.
 pub fn is_valid_tracking_number(value: String) -> Bool {
   let cps = string.to_utf_codepoints(value)
   let len = list.length(cps)
-  case len >= 1 && len <= 64 {
-    False -> False
-    True -> {
-      let first_ok = case list.first(cps) {
-        Ok(cp) -> {
-          let n = string.utf_codepoint_to_int(cp)
-          !is_unicode_whitespace(n) && !is_unicode_control(n)
-        }
-        Error(Nil) -> False
-      }
-      let last_ok = case list.last(cps) {
-        Ok(cp) -> {
-          let n = string.utf_codepoint_to_int(cp)
-          !is_unicode_whitespace(n) && !is_unicode_control(n)
-        }
-        Error(Nil) -> False
-      }
-      first_ok
-      && last_ok
-      && list.all(cps, fn(cp) {
-        !is_unicode_control(string.utf_codepoint_to_int(cp))
-      })
-    }
+  case len >= 1 && len <= 64, list.first(cps), list.last(cps) {
+    True, Ok(first), Ok(last) ->
+      visibility.is_visible(first)
+      && visibility.is_visible(last)
+      && !list.any(cps, visibility.is_control)
+    _, _, _ -> False
   }
 }
 
@@ -340,7 +286,7 @@ pub fn check_picking_readability(
     |> list.index_map(fn(line, idx) { #(idx + 1, line) })
     |> list.filter_map(fn(pair) {
       let #(pos, line) = pair
-      case string.is_empty(string.trim(line.product_code)) {
+      case visibility.is_blank(line.product_code) {
         True -> Ok(ProductCodeBlank(pos))
         False -> Error(Nil)
       }

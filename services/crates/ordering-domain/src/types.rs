@@ -217,8 +217,10 @@ pub struct HistoryEntry {
     pub occurred_at: DateTime<Utc>,
 }
 
+/// Returns true iff the value contains at least one visible character: neither Unicode
+/// `White_Space` nor a Unicode control character (BR-ORD-022, BR-ORD-023).
 pub fn has_visible_chars(value: &str) -> bool {
-    !value.trim().is_empty()
+    value.chars().any(|c| !c.is_whitespace() && !c.is_control())
 }
 
 /// Validates BR-ORD-005: `50 g ..= 10,000 g` in `50 g` increments.

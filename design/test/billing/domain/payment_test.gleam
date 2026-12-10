@@ -25,6 +25,8 @@ pub fn attempt_window_valid_until_and_404_expiry_test() {
     == Error(PaymentPending)
   assert payment.initiate_attempt(Some(p), "CUST-1", "   ", t0, 60)
     == Error(PaymentMethodBlank)
+  assert payment.initiate_attempt(Some(p), "CUST-1", "\u{00A0}", t0, 60)
+    == Error(PaymentMethodBlank)
   assert payment.initiate_attempt(Some(p), "CUST-1", "pm-1", cut_off, 60)
     == Error(PaymentCutOffReached(cut_off))
 

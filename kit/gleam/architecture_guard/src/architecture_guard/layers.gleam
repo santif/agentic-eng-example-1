@@ -40,6 +40,7 @@ fn allowed(config: LayerConfig, module: String, imported: String) -> Bool {
   let is_time_pure =
     imported == "timekit/timestamp" || imported == "timekit/calendar"
   let is_time_any = string.starts_with(imported, "timekit/")
+  let is_text = string.starts_with(imported, "textkit/")
   let is_workflow = string.starts_with(imported, "workflow/")
   let is_memstore = string.starts_with(imported, "memstore/")
   let is_httpkit = string.starts_with(imported, "httpkit/")
@@ -57,6 +58,7 @@ fn allowed(config: LayerConfig, module: String, imported: String) -> Bool {
       && {
         is_stdlib_pure
         || is_time_pure
+        || is_text
         || imported == "workflow/validation"
         || within(ctx <> "/domain")
       }
@@ -65,6 +67,7 @@ fn allowed(config: LayerConfig, module: String, imported: String) -> Bool {
       && {
         is_stdlib_pure
         || is_time_any
+        || is_text
         || is_workflow
         || within(ctx <> "/domain")
         || within(ctx <> "/application")

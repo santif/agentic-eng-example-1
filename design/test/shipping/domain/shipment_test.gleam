@@ -96,6 +96,12 @@ pub fn picking_validation_unfulfillable_and_conflict_test() {
   // Blank product_code -> 400 picking-result-unreadable
   assert shipment.pick(Some(s), [PickLineInput("   ", Grams(500))], after_co)
     == Error(PickingResultUnreadable([ProductCodeBlank(1)]))
+  assert shipment.pick(
+      Some(s),
+      [PickLineInput("\u{00A0}", Grams(500))],
+      after_co,
+    )
+    == Error(PickingResultUnreadable([ProductCodeBlank(1)]))
 
   // Before cut-off refused
   assert shipment.pick(

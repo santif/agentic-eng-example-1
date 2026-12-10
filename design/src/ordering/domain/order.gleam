@@ -18,6 +18,7 @@ import ordering/domain/types.{
   RecipientAbsent, RefundGranted, RefundPaid, RefundRecord, RequestedGrams,
   RequestedPieces, ShipmentUnfulfillable, Unit, Weighed,
 }
+import textkit/visibility
 import timekit/calendar.{type Date}
 import timekit/timestamp.{type Timestamp}
 
@@ -203,12 +204,7 @@ pub fn is_valid_delivery_note(value: String) -> Bool {
         Ok(cp) -> string.utf_codepoint_to_int(cp) != 32
         Error(Nil) -> False
       }
-      first_ok
-      && last_ok
-      && list.all(cps, fn(cp) {
-        let n = string.utf_codepoint_to_int(cp)
-        n >= 32 && n != 127 && !{ n >= 128 && n <= 159 }
-      })
+      first_ok && last_ok && !list.any(cps, visibility.is_control)
     }
   }
 }

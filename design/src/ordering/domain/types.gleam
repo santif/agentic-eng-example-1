@@ -2,7 +2,7 @@
 //// @implements BR-ORD-001, BR-ORD-005, BR-ORD-006, BR-ORD-022, BR-ORD-023, BR-ORD-024, BR-ORD-026
 
 import gleam/option.{type Option}
-import gleam/string
+import textkit/visibility
 import timekit/timestamp.{type Timestamp}
 
 pub type SellingMethod {
@@ -104,8 +104,10 @@ pub type HistoryEntry {
   HistoryEntry(event: String, occurred_at: Timestamp)
 }
 
+/// Returns True iff the value contains at least one visible character: neither Unicode
+/// `White_Space` nor a Unicode control character (BR-ORD-022, BR-ORD-023).
 pub fn has_visible_chars(value: String) -> Bool {
-  !string.is_empty(string.trim(value))
+  visibility.has_visible(value)
 }
 
 pub fn parse_selling_method(raw: String) -> Result(SellingMethod, Nil) {

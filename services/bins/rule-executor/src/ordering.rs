@@ -33,6 +33,15 @@ fn addr() -> DeliveryAddress {
     }
 }
 
+fn address_filled_with(value: &str) -> DeliveryAddress {
+    DeliveryAddress {
+        recipient_name: value.to_owned(),
+        street_and_number: value.to_owned(),
+        city: value.to_owned(),
+        postcode: value.to_owned(),
+    }
+}
+
 fn cat() -> HashMap<String, Product> {
     let p = |code: &str, name: &str, method: SellingMethod, price: i64| {
         (
@@ -1545,7 +1554,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 Ok(())
             });
         }),
-        // BR-ORD-022: 2 rows
+        // BR-ORD-022: 5 rows
         rule("BR-ORD-022", |r| {
             r.row(
                 1,
@@ -1585,8 +1594,29 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 }
                 Ok(())
             });
+            r.row(3, r#"| `"\u{00A0}\u{3000}"` (only Unicode `White_Space`) in any field | refused (field requires at least one visible character) |"#, || {
+                ensure!(
+                    types::blank_address_fields(&address_filled_with("\u{00A0}\u{3000}")).len() == 4,
+                    "White_Space-only address fields must be refused"
+                );
+                Ok(())
+            });
+            r.row(4, r#"| `"\u{0007}"` (only a control character) in any field | refused (field requires at least one visible character) |"#, || {
+                ensure!(
+                    types::blank_address_fields(&address_filled_with("\u{0007}")).len() == 4,
+                    "control-only address fields must be refused"
+                );
+                Ok(())
+            });
+            r.row(5, r#"| `"\u{00A0}London"` (Unicode `White_Space` beside visible characters) in any field | allowed |"#, || {
+                ensure!(
+                    types::blank_address_fields(&address_filled_with("\u{00A0}London")).is_empty(),
+                    "White_Space beside visible characters allowed"
+                );
+                Ok(())
+            });
         }),
-        // BR-ORD-023: 3 rows
+        // BR-ORD-023: 5 rows
         rule("BR-ORD-023", |r| {
             r.row(
                 1,
@@ -1622,6 +1652,26 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                         == Err(CatalogueRefusal::ProductNameBlank),
                     "blank product name refused"
                 );
+                Ok(())
+            });
+            r.row(4, r#"| `"\u{00A0}"` (only Unicode `White_Space`) or `"\u{0007}"` (only a control character) | `"Conference pears"` | refused (product code requires at least one visible character) |"#, || {
+                for invisible in ["\u{00A0}", "\u{0007}"] {
+                    ensure!(
+                        catalogue::add_product(None, invisible, "Conference pears", "weighed", 201)
+                            == Err(CatalogueRefusal::ProductCodeBlank),
+                        "invisible product code refused"
+                    );
+                }
+                Ok(())
+            });
+            r.row(5, r#"| `"PLUM-RED"` | `"\u{00A0}"` (only Unicode `White_Space`) or `"\u{0007}"` (only a control character) | refused (product name requires at least one visible character) |"#, || {
+                for invisible in ["\u{00A0}", "\u{0007}"] {
+                    ensure!(
+                        catalogue::add_product(None, "PLUM-RED", invisible, "weighed", 201)
+                            == Err(CatalogueRefusal::ProductNameBlank),
+                        "invisible product name refused"
+                    );
+                }
                 Ok(())
             });
         }),

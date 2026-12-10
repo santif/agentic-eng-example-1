@@ -1,4 +1,4 @@
-//// One domain test per `# Examples` row across BR-ORD-001 through BR-ORD-027 (97 rows).
+//// One domain test per `# Examples` row across BR-ORD-001 through BR-ORD-027 (102 rows).
 
 import gleam/dict
 import gleam/list
@@ -940,7 +940,7 @@ pub fn br_ord_021_row_6_past_48h_boundary_friday_1121_refused_test() {
     ))
 }
 
-// --- BR-ORD-022 (2 rows) ---
+// --- BR-ORD-022 (5 rows) ---
 
 pub fn br_ord_022_row_1_complete_delivery_address_allowed_test() {
   assert types.blank_address_fields(valid_addr()) == []
@@ -966,7 +966,25 @@ pub fn br_ord_022_row_2_blank_or_whitespace_address_fields_refused_test() {
     )
 }
 
-// --- BR-ORD-023 (3 rows) ---
+pub fn br_ord_022_row_3_white_space_only_address_fields_refused_test() {
+  assert types.blank_address_fields(address_filled_with("\u{00A0}\u{3000}"))
+    == ["recipient_name", "street_and_number", "city", "postcode"]
+}
+
+pub fn br_ord_022_row_4_control_only_address_fields_refused_test() {
+  assert types.blank_address_fields(address_filled_with("\u{0007}"))
+    == ["recipient_name", "street_and_number", "city", "postcode"]
+}
+
+pub fn br_ord_022_row_5_white_space_beside_visible_characters_allowed_test() {
+  assert types.blank_address_fields(address_filled_with("\u{00A0}London")) == []
+}
+
+fn address_filled_with(value: String) -> DeliveryAddress {
+  DeliveryAddress(value, value, value, value)
+}
+
+// --- BR-ORD-023 (5 rows) ---
 
 pub fn br_ord_023_row_1_valid_code_and_name_allowed_test() {
   let assert Ok(_) =
@@ -983,6 +1001,26 @@ pub fn br_ord_023_row_2_blank_product_code_refused_test() {
 pub fn br_ord_023_row_3_blank_product_name_refused_test() {
   assert catalogue.add_product(None, "PLUM-RED", "   ", "weighed", 201)
     == Error(ProductNameBlank)
+}
+
+pub fn br_ord_023_row_4_invisible_product_code_refused_test() {
+  list.each(["\u{00A0}", "\u{0007}"], fn(invisible) {
+    assert catalogue.add_product(
+        None,
+        invisible,
+        "Conference pears",
+        "weighed",
+        201,
+      )
+      == Error(ProductCodeBlank)
+  })
+}
+
+pub fn br_ord_023_row_5_invisible_product_name_refused_test() {
+  list.each(["\u{00A0}", "\u{0007}"], fn(invisible) {
+    assert catalogue.add_product(None, "PLUM-RED", invisible, "weighed", 201)
+      == Error(ProductNameBlank)
+  })
 }
 
 // --- BR-ORD-024 (4 rows) ---

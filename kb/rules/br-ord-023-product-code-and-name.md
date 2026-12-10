@@ -4,11 +4,7 @@ title: "BR-ORD-023 Product code and name form"
 description: "Every product code and product name contains at least one visible character."
 tags: [ordering, catalogue]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
-verified:
-  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:11:30Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T23:02:01Z" }
 x-spec-id: BR-ORD-023
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: value
@@ -16,7 +12,7 @@ x-spec-rule-scope: value
 
 # Statement
 
-Every [product code](../concepts/product-code.md) and product name submitted when adding a [product](../concepts/product.md) must contain at least one visible character.
+Every [product code](../concepts/product-code.md) and product name submitted when adding a [product](../concepts/product.md) must contain at least one visible character (neither Unicode `White_Space` nor a Unicode control character).
 
 # Explanation
 
@@ -29,6 +25,8 @@ Catalogue-wide uniqueness of product codes and existence checks on catalogue upd
 | `"PEAR-CONF"` | `"Conference pears"` | allowed |
 | `""` or `"   "` | `"Conference pears"` | refused (product code requires at least one visible character) |
 | `"PLUM-RED"` | `"   "` | refused (product name requires at least one visible character) |
+| `"\u{00A0}"` (only Unicode `White_Space`) or `"\u{0007}"` (only a control character) | `"Conference pears"` | refused (product code requires at least one visible character) |
+| `"PLUM-RED"` | `"\u{00A0}"` (only Unicode `White_Space`) or `"\u{0007}"` (only a control character) | refused (product name requires at least one visible character) |
 
 # Enforcement
 

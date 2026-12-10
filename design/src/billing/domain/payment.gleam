@@ -4,7 +4,7 @@
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/string
+import textkit/visibility
 import timekit/timestamp.{type Timestamp}
 
 pub const default_provider_request_ttl_seconds = 60
@@ -242,7 +242,7 @@ pub fn initiate_attempt(
   now: Timestamp,
   ttl_seconds: Int,
 ) -> Result(#(Payment, ProviderInstruction), AttemptRefusal) {
-  case string.is_empty(string.trim(payment_method)) {
+  case visibility.is_blank(payment_method) {
     True -> Error(PaymentMethodBlank)
     False ->
       case payment_opt {

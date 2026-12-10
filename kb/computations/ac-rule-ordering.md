@@ -4,7 +4,7 @@ title: "AC-RULE-ORDERING Ordering and general business rules"
 description: "Deterministic verification of general and Ordering business rules (BR-GEN-001..002, BR-ORD-001..027) against the production Rust domain crate."
 tags: [ordering, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T22:10:00Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T23:02:01Z" }
 x-spec-id: AC-RULE-ORDERING
 x-spec-computation-kind: rule
 ---
@@ -45,7 +45,7 @@ Attests general and Ordering business rules against `ordering-domain` and `workf
 
 # Parameters
 
-- Context scope: `ordering` (`29` rules, `105` `# Examples` rows)
+- Context scope: `ordering` (`29` rules, `110` `# Examples` rows)
 
 # Runtime
 

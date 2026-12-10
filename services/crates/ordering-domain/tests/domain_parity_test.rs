@@ -1284,7 +1284,7 @@ fn br_ord_021_row_6_past_48h_boundary_friday_1121_refused() {
     );
 }
 
-// --- BR-ORD-022 (2 rows) ---
+// --- BR-ORD-022 (5 rows) ---
 
 #[test]
 fn br_ord_022_row_1_complete_delivery_address_allowed() {
@@ -1318,7 +1318,37 @@ fn br_ord_022_row_2_blank_or_whitespace_address_fields_refused() {
     );
 }
 
-// --- BR-ORD-023 (3 rows) ---
+#[test]
+fn br_ord_022_row_3_white_space_only_address_fields_refused() {
+    assert_eq!(
+        types::blank_address_fields(&address_filled_with("\u{00A0}\u{3000}")),
+        ["recipient_name", "street_and_number", "city", "postcode"]
+    );
+}
+
+#[test]
+fn br_ord_022_row_4_control_only_address_fields_refused() {
+    assert_eq!(
+        types::blank_address_fields(&address_filled_with("\u{0007}")),
+        ["recipient_name", "street_and_number", "city", "postcode"]
+    );
+}
+
+#[test]
+fn br_ord_022_row_5_white_space_beside_visible_characters_allowed() {
+    assert!(types::blank_address_fields(&address_filled_with("\u{00A0}London")).is_empty());
+}
+
+fn address_filled_with(value: &str) -> DeliveryAddress {
+    DeliveryAddress {
+        recipient_name: value.to_owned(),
+        street_and_number: value.to_owned(),
+        city: value.to_owned(),
+        postcode: value.to_owned(),
+    }
+}
+
+// --- BR-ORD-023 (5 rows) ---
 
 #[test]
 fn br_ord_023_row_1_valid_code_and_name_allowed() {
@@ -1343,6 +1373,26 @@ fn br_ord_023_row_3_blank_product_name_refused() {
         catalogue::add_product(None, "PLUM-RED", "   ", "weighed", 201),
         Err(CatalogueRefusal::ProductNameBlank)
     );
+}
+
+#[test]
+fn br_ord_023_row_4_invisible_product_code_refused() {
+    for invisible in ["\u{00A0}", "\u{0007}"] {
+        assert_eq!(
+            catalogue::add_product(None, invisible, "Conference pears", "weighed", 201),
+            Err(CatalogueRefusal::ProductCodeBlank)
+        );
+    }
+}
+
+#[test]
+fn br_ord_023_row_5_invisible_product_name_refused() {
+    for invisible in ["\u{00A0}", "\u{0007}"] {
+        assert_eq!(
+            catalogue::add_product(None, "PLUM-RED", invisible, "weighed", 201),
+            Err(CatalogueRefusal::ProductNameBlank)
+        );
+    }
 }
 
 // --- BR-ORD-024 (4 rows) ---

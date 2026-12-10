@@ -848,6 +848,10 @@ fn attempt_window_valid_until_and_404_expiry() {
         Err(AttemptRefusal::PaymentMethodBlank)
     );
     assert_eq!(
+        payment::initiate_attempt(Some(&p), "CUST-1", "\u{00A0}", t0, 60),
+        Err(AttemptRefusal::PaymentMethodBlank)
+    );
+    assert_eq!(
         payment::initiate_attempt(Some(&p), "CUST-1", "pm-1", cut_off, 60),
         Err(AttemptRefusal::OrderCutOffReached(cut_off))
     );
