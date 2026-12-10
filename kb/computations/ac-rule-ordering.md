@@ -1,14 +1,10 @@
 ---
 type: Attested Computation
 title: "AC-RULE-ORDERING Ordering and general business rules"
-description: "Deterministic verification of general and Ordering business rules (BR-GEN-001..002, BR-ORD-001..026) against the production Rust domain crate."
+description: "Deterministic verification of general and Ordering business rules (BR-GEN-001..002, BR-ORD-001..027) against the production Rust domain crate."
 tags: [ordering, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
-verified:
-  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:11:30Z" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T22:10:00Z" }
 x-spec-id: AC-RULE-ORDERING
 x-spec-computation-kind: rule
 ---
@@ -45,10 +41,11 @@ Attests general and Ordering business rules against `ordering-domain` and `workf
 - [BR-ORD-024](../rules/br-ord-024-selling-method-permanence.md)
 - [BR-ORD-025](../rules/br-ord-025-product-code-catalogue-registry.md)
 - [BR-ORD-026](../rules/br-ord-026-quantity-measure-match.md)
+- [BR-ORD-027](../rules/br-ord-027-delivery-note-form.md)
 
 # Parameters
 
-- Context scope: `ordering` (`28` rules, `93` `# Examples` rows)
+- Context scope: `ordering` (`29` rules, `105` `# Examples` rows)
 
 # Runtime
 

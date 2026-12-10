@@ -1,6 +1,6 @@
 //! Deterministic Ordering & General business rule example verification
-//! (BR-GEN-001..002 + BR-ORD-001..026, 93 rows).
-//! @implements ADR-0010, BR-GEN-001, BR-GEN-002, BR-ORD-001, BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-005, BR-ORD-006, BR-ORD-007, BR-ORD-008, BR-ORD-009, BR-ORD-010, BR-ORD-011, BR-ORD-012, BR-ORD-013, BR-ORD-014, BR-ORD-015, BR-ORD-016, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-ORD-022, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-ORD-026
+//! (BR-GEN-001..002 + BR-ORD-001..027, 105 rows).
+//! @implements ADR-0010, BR-GEN-001, BR-GEN-002, BR-ORD-001, BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-005, BR-ORD-006, BR-ORD-007, BR-ORD-008, BR-ORD-009, BR-ORD-010, BR-ORD-011, BR-ORD-012, BR-ORD-013, BR-ORD-014, BR-ORD-015, BR-ORD-016, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-ORD-022, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-ORD-026, BR-ORD-027
 
 use std::collections::HashMap;
 
@@ -1808,6 +1808,191 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
+        }),
+        // BR-ORD-027: 12 rows
+        rule("BR-ORD-027", |r| {
+            let place_with_note = |note: Option<String>| {
+                order::place(
+                    "O-1".to_owned(),
+                    "CUST-1".to_owned(),
+                    "ada@example.com".to_owned(),
+                    d("2026-03-04"),
+                    addr(),
+                    note,
+                    &[line("OIL-OLIV-1L", RequestedQuantity::Pieces(2))],
+                    &cat(),
+                    ts("2026-03-02T10:15:00Z"),
+                )
+            };
+            r.row(1, "| omitted (no delivery note) | allowed |", || {
+                let res = place_with_note(None);
+                ensure!(
+                    matches!(res, Ok((ref o, _)) if o.delivery_note.is_none()),
+                    "omitted delivery note allowed"
+                );
+                Ok(())
+            });
+            r.row(
+                2,
+                "| `\"Leave by the back gate\"` (`22` code points) | allowed |",
+                || {
+                    let note = "Leave by the back gate";
+                    ensure!(
+                        order::is_valid_delivery_note(note)
+                            && matches!(
+                                place_with_note(Some(note.to_owned())),
+                                Ok((ref o, _)) if o.delivery_note.as_deref() == Some(note)
+                            ),
+                        "22-code-point delivery note allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(3, "| `\"A\"` (`1` code point) | allowed |", || {
+                ensure!(
+                    order::is_valid_delivery_note("A")
+                        && place_with_note(Some("A".to_owned())).is_ok(),
+                    "1-code-point delivery note allowed"
+                );
+                Ok(())
+            });
+            r.row(
+                4,
+                "| `198` ASCII `'a'` + `\"e\\u{0301}\"` (`200` Unicode code points, `199` graphemes) | allowed |",
+                || {
+                    let note = format!("{}e\u{0301}", "a".repeat(198));
+                    ensure!(
+                        note.chars().count() == 200
+                            && order::is_valid_delivery_note(&note)
+                            && place_with_note(Some(note)).is_ok(),
+                        "200 Unicode code points allowed"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                5,
+                "| `199` ASCII `'a'` + `\"e\\u{0301}\"` (`201` Unicode code points, `200` graphemes) | refused (length exceeds `200` code points) |",
+                || {
+                    let note = format!("{}e\u{0301}", "a".repeat(199));
+                    ensure!(
+                        note.chars().count() == 201
+                            && !order::is_valid_delivery_note(&note)
+                            && place_with_note(Some(note))
+                                == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                                    PlacementViolation::DeliveryNoteInvalid
+                                ])),
+                        "201 Unicode code points refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                6,
+                "| `\"\"` (`0` code points) | refused (length below `1` code point) |",
+                || {
+                    ensure!(
+                        !order::is_valid_delivery_note("")
+                            && place_with_note(Some(String::new()))
+                                == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                                    PlacementViolation::DeliveryNoteInvalid
+                                ])),
+                        "empty delivery note refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                7,
+                "| `\" Leave by the back gate\"` (leading `U+0020`) | refused (leading `U+0020` space) |",
+                || {
+                    ensure!(
+                        !order::is_valid_delivery_note(" Leave by the back gate")
+                            && place_with_note(Some(" Leave by the back gate".to_owned()))
+                                == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                                    PlacementViolation::DeliveryNoteInvalid
+                                ])),
+                        "leading U+0020 space refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                8,
+                "| `\"Leave by the back gate \"` (trailing `U+0020`) | refused (trailing `U+0020` space) |",
+                || {
+                    ensure!(
+                        !order::is_valid_delivery_note("Leave by the back gate ")
+                            && place_with_note(Some("Leave by the back gate ".to_owned()))
+                                == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                                    PlacementViolation::DeliveryNoteInvalid
+                                ])),
+                        "trailing U+0020 space refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                9,
+                "| `\"\\u{00A0}Ring bell\\u{00A0}\"` (leading and trailing `U+00A0`, neither `U+0020` nor control) | allowed |",
+                || {
+                    let note = "\u{00A0}Ring bell\u{00A0}";
+                    ensure!(
+                        order::is_valid_delivery_note(note)
+                            && matches!(
+                                place_with_note(Some(note.to_owned())),
+                                Ok((ref o, _)) if o.delivery_note.as_deref() == Some(note)
+                            ),
+                        "leading and trailing U+00A0 allowed without trim"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                10,
+                "| `\"Line 1\\nLine 2\"` (contains C0 control `U+000A`) | refused (control character) |",
+                || {
+                    ensure!(
+                        !order::is_valid_delivery_note("Line 1\nLine 2")
+                            && place_with_note(Some("Line 1\nLine 2".to_owned()))
+                                == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                                    PlacementViolation::DeliveryNoteInvalid
+                                ])),
+                        "C0 control U+000A refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                11,
+                "| `\"Ring\\u{007F}bell\"` (contains DEL control `U+007F`) | refused (control character) |",
+                || {
+                    ensure!(
+                        !order::is_valid_delivery_note("Ring\u{007F}bell")
+                            && place_with_note(Some("Ring\u{007F}bell".to_owned()))
+                                == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                                    PlacementViolation::DeliveryNoteInvalid
+                                ])),
+                        "DEL control U+007F refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                12,
+                "| `\"Ring\\u{0085}bell\"` (contains C1 control `U+0085`) | refused (control character) |",
+                || {
+                    ensure!(
+                        !order::is_valid_delivery_note("Ring\u{0085}bell")
+                            && place_with_note(Some("Ring\u{0085}bell".to_owned()))
+                                == Err(PlacementRefusal::OrderRequestInvalid(vec![
+                                    PlacementViolation::DeliveryNoteInvalid
+                                ])),
+                        "C1 control U+0085 refused"
+                    );
+                    Ok(())
+                },
+            );
         }),
     ]
 }

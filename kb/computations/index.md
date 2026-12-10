@@ -4,7 +4,7 @@ Deterministic OKF v0.3 Attested Computations executed against the production Rus
 
 ## Rule computations
 
-- [AC-RULE-ORDERING](ac-rule-ordering.md) - Deterministic verification of general and Ordering business rules (BR-GEN-001..002, BR-ORD-001..026) against the production Rust domain crate.
+- [AC-RULE-ORDERING](ac-rule-ordering.md) - Deterministic verification of general and Ordering business rules (BR-GEN-001..002, BR-ORD-001..027) against the production Rust domain crate.
 - [AC-RULE-BILLING](ac-rule-billing.md) - Deterministic verification of Billing business rules (BR-BIL-001..008) against the production Rust domain crate.
 - [AC-RULE-SHIPPING](ac-rule-shipping.md) - Deterministic verification of Shipping business rules (BR-SHP-001..015) against the production Rust domain crate.
 - [AC-RULE-NOTIFICATIONS](ac-rule-notifications.md) - Deterministic verification of Notifications business rules (BR-NTF-001..003) against the production Rust domain crate.
@@ -16,6 +16,7 @@ Deterministic OKF v0.3 Attested Computations executed against the production Rus
 - [AC-SCENARIO-UNFULFILLABLE-FAILURE](ac-scenario-unfulfillable-failure.md) - Deterministic Hurl scenario verifying all-zero unfulfillable picking cancellation and delivery failures with and without automatic delivery refunds.
 - [AC-SCENARIO-EDGE-IDEMPOTENCE](ac-scenario-edge-idempotence.md) - Deterministic Hurl scenario verifying gateway JWT/role enforcement, header sanitization, Idempotency-Key replay/conflict, malformed input refusals, and catalogue updates.
 - [AC-SCENARIO-PROVIDER-RECONCILIATION](ac-scenario-provider-reconciliation.md) - Deterministic Hurl scenario scripting provider 503 unavailability and verifying scheduler inquiry reconciliation without duplicate charges.
+- [AC-SCENARIO-DELIVERY-NOTE](ac-scenario-delivery-note.md) - Deterministic Hurl scenario verifying optional delivery note validation (BR-ORD-027), null-equals-omitted idempotence (BR-GEN-001), Unicode code-point and NBSP persistence across PostgreSQL, Order Confirmed propagation to Shipping, and picking list display (UC-005).
 
 ## Race and fault computations
 
