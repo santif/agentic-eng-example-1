@@ -4,7 +4,7 @@ title: "Billing reactions"
 description: "This catalog specifies the four asynchronous event reactions owned by Billing, covering BIL-R001 through BIL-R004."
 tags: [billing, reaction]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
 ---
 
 # Overview
@@ -85,7 +85,8 @@ Evaluated strictly in top-to-bottom priority order:
 | 3 | `captured`, `refunded amount + pending payout amounts + refund amount <= captured amount` | Record pending payout instruction identified by `refund reference` (strictly disjoint from paid refund references) and instruct provider to pay the granted amount under permanent instruction identifier equal to `refund reference` (reconciling via status inquiry on timeout); upon provider settlement, move `refund reference` from pending to paid and increment [refunded amount](../concepts/payment.md#refunded-amount). | [Payment Refunded](../events/billing.md#payment-refunded) |
 | 4 | `captured`, `refunded amount + pending payout amounts + refund amount > captured amount` | Refuse payout ([BR-BIL-007](../rules/br-bil-007-refund-limit.md)); preserve payment state and escalate to manual staff operations. | — |
 | 5 | `authorized` (capture in progress) | Hold granted refund (one entry per `refund reference`) on the payment for execution once [BIL-R003](#bil-r003-capture-payment) capture settles with the provider. | — |
-| 6 | `authorized` (awaiting capture), `open`, `lapsed`, `closed`, `voided` (contingency) | Refuse payout ([BR-BIL-007](../rules/br-bil-007-refund-limit.md)); preserve payment state. | — |
+| 6 | `authorized` (awaiting capture — e.g., after an escalated capture refusal) | Refuse payout ([BR-BIL-007](../rules/br-bil-007-refund-limit.md)); preserve payment state and escalate to manual staff operations so the granted refund never stalls silently. | — |
+| 7 | `open`, `lapsed`, `closed`, `voided` (contingency) | Refuse payout ([BR-BIL-007](../rules/br-bil-007-refund-limit.md)); preserve payment state and escalate to manual staff operations. | — |
 
 - **Rules applied:** [BR-BIL-007](../rules/br-bil-007-refund-limit.md), [BR-BIL-008](../rules/br-bil-008-single-charge-and-refund-execution.md)
 - **Requirements:** [FR-BIL-004](../requirements/billing.md), [FR-BIL-008](../requirements/billing.md), [FR-GEN-008](../requirements/general.md#contexts-and-announcements), [FR-GEN-009](../requirements/general.md#contexts-and-announcements), [FR-GEN-011](../requirements/general.md#contexts-and-announcements)

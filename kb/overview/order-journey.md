@@ -4,7 +4,7 @@ title: "Order journey"
 description: "This overview specifies cross-context event routing, lifecycle stage transitions for all subjects, cross-context timing scenarios, cut-off boundaries, and consistency guarantees."
 tags: [ordering, billing, shipping, lifecycle]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
 ---
 
 # Nominal execution sequence
@@ -66,7 +66,7 @@ sequenceDiagram
 | [Payment Refunded](../events/billing.md#payment-refunded) | Billing | Ordering | [ORD-R009](../reactions/ordering.md#ord-r009-record-refund-payout) | Transitions refund to `paid` and recomputes cumulative refunded total from unique paid refunds |
 | [Payment Refunded](../events/billing.md#payment-refunded) | Billing | Notifications | [FR-NTF-009](../requirements/notifications.md) | Sends refund payout notice |
 
-Every cross-context coordination path passes through Ordering; Billing and Shipping exchange events exclusively with Ordering.
+Every decision coordination path passes through Ordering (Billing and Shipping never exchange events with each other), while [Notifications](../contexts/notifications.md) consumes events published by Ordering, Billing, and Shipping without announcing events of its own.
 
 # Lifecycle stage tables
 

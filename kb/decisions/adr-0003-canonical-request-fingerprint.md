@@ -4,7 +4,7 @@ title: "ADR-0003 Canonical SHA-256 request fingerprint for idempotence"
 description: "Enforce BR-GEN-001 request equality by storing a SHA-256 fingerprint of canonical request details alongside outcome metadata rather than raw JSON bodies."
 tags: [ordering, billing, shipping, decision, idempotence, persistence]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
 x-spec-id: ADR-0003
 ---
 
@@ -14,10 +14,10 @@ x-spec-id: ADR-0003
 
 # Decision
 
-Compute a deterministic SHA-256 hex `fingerprint` over the canonical domain representation of every idempotent command's request details (sorted line lists, normalized codes, exact integer amounts/quantities) in both `design/` and `services/`. Store `(requester, identifier, kind, fingerprint, subject, outcome, reference, recorded_at)` in the context's `requests` table and rebuild responses from stored domain rows on identical retries.
+Compute a deterministic SHA-256 hex `fingerprint` over the canonical domain representation of every idempotent command's request details in both `design/` and `services/`. The canonical representation preserves list order wherever element position affects domain outcomes — specifically order `lines` in [UC-001](../use-cases/uc-001-place-an-order.md), because [BR-ORD-012](../rules/br-ord-012-line-amounts.md) breaks equal largest-remainder cent ties by ordinal position — and sorts only order-insensitive collections (such as picking-result entries keyed by product code in [UC-006](../use-cases/uc-006-pick-a-shipment.md)). Store `(requester, identifier, kind, fingerprint, subject, outcome, reference, recorded_at)` in the context's `requests` table and rebuild responses from stored domain rows on identical retries.
 
 # Consequences
 
 - Idempotence checking requires zero JSON columns and behaves identically in Gleam and Rust.
-- Semantically identical requests with differing JSON whitespace or line order produce identical fingerprints.
-- Conflicting retries fail deterministically with `409 request-identifier-conflict`.
+- Semantically identical requests with differing JSON whitespace produce identical fingerprints, while reordering lines in [UC-001](../use-cases/uc-001-place-an-order.md) is rightly treated as a distinct request (`409 request-identifier-conflict`).
+- Reordering product entries in [UC-006](../use-cases/uc-006-pick-a-shipment.md) produces an identical fingerprint because line lookup is keyed by product code.

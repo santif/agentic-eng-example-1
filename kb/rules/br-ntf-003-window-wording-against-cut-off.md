@@ -4,7 +4,7 @@ title: "BR-NTF-003 Time window wording against order cut-off"
 description: "A payment-declined or order-confirmed letter classifies its action window as open until order cut-off strictly before cut-off and closed at or after cut-off."
 tags: [notifications, definitional, classification, notification, time]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
 x-spec-id: BR-NTF-003
 x-spec-rule-kind: definitional
 x-spec-rule-scope: classification
@@ -20,11 +20,15 @@ An in-flight payment attempt started before cut-off may settle (`Payment Decline
 
 # Examples
 
-| Retained `order cut-off` | Event occurrence timestamp | Classified window |
+March 2026 falls in `Europe/London` GMT (`UTC+0`), whereas July 2026 falls in BST (`UTC+1`, so `20:00` Shop time equals `19:00:00Z`):
+
+| Retained `order cut-off` (UTC) | Event occurrence timestamp (UTC) | Classified window |
 | :---- | :---- | :---- |
 | `2026-03-03T20:00:00Z` | `2026-03-03T19:59:59Z` | `open until 2026-03-03T20:00:00Z` |
 | `2026-03-03T20:00:00Z` | `2026-03-03T20:00:00Z` | `closed` |
 | `2026-03-03T20:00:00Z` | `2026-03-03T20:01:00Z` | `closed` |
+| `2026-07-03T19:00:00Z` | `2026-07-03T18:59:59Z` | `open until 2026-07-03T19:00:00Z` |
+| `2026-07-03T19:00:00Z` | `2026-07-03T19:00:00Z` | `closed` |
 
 # Consequences
 
@@ -36,5 +40,6 @@ Evaluated deterministically inside Notifications' pure decision function using t
 
 # Applies in
 
+- [NTF-R001](../reactions/notifications.md#ntf-r001-record-recipient-and-awaiting-payment-letter)
 - [NTF-R002](../reactions/notifications.md#ntf-r002-compose-payment-declined-letter)
 - [NTF-R003](../reactions/notifications.md#ntf-r003-compose-order-confirmed-letter)

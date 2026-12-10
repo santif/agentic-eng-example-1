@@ -4,7 +4,7 @@ title: "DMMF modeling guide"
 description: "This guide maps the classified OKF v0.3 taxonomy to Domain Modeling Made Functional constructs and links every resolved architectural decision."
 tags: [ordering, billing, shipping, notifications, design, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
 ---
 
 # Overview
@@ -53,3 +53,4 @@ This guide maps the classified OKF v0.3 artifacts of this knowledge bundle to th
 - **Tracking view, catalogue placement, and lapse sweep:** [ADR-0008](../decisions/adr-0008-tracking-view-and-catalogue-placement.md)
 - **Weight tolerance computation, pre-opening refusal, and escalations:** [ADR-0009](../decisions/adr-0009-weight-tolerance-and-escalation-handling.md)
 - **Deterministic attested computations:** [ADR-0010](../decisions/adr-0010-deterministic-attested-computations.md)
+- **Shop time zone, DST, and UTC wire format:** [ADR-0011](../decisions/adr-0011-shop-time-zone-and-wire-timestamps.md)

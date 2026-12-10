@@ -4,7 +4,7 @@ title: "Notifications reactions"
 description: "This catalog specifies the nine asynchronous event reactions owned by Notifications, covering NTF-R001 through NTF-R009."
 tags: [notifications, reaction, notification]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
 ---
 
 # Overview
@@ -26,7 +26,7 @@ generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
 | `unknown` (with waiting outside news) | Transition to `active` with contact tuple; record `awaiting payment` letter followed by one letter for each waiting outside news item in arrival order. | — |
 | `active` or `of cancelled order` (repeated delivery) | Preserve recipient; record no additional letter. | — |
 
-- **Rules applied:** [BR-NTF-001](../rules/br-ntf-001-known-recipient-required.md)
+- **Rules applied:** [BR-NTF-001](../rules/br-ntf-001-known-recipient-required.md), [BR-NTF-003](../rules/br-ntf-003-window-wording-against-cut-off.md)
 - **Requirements:** [FR-NTF-001](../requirements/notifications.md), [FR-GEN-008](../requirements/general.md#contexts-and-announcements), [FR-GEN-011](../requirements/general.md#contexts-and-announcements)
 - **Idempotence:** Repeated `Order Placed` events produce at most one `awaiting payment` letter.
 

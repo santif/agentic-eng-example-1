@@ -4,12 +4,10 @@ target
 .agents
 kb
 design
-contracts
 tests
 kit/gleam
 kit/skills
 kit/kb-profile
-kit/tools
 *.md
 Makefile
 mise.toml

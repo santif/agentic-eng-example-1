@@ -477,7 +477,7 @@ fn extract_check_catches_forbidden_terms_and_workspace_inheritance() {
     seed_valid_workspace(&tmp);
     tmp.write(
         "kit/leaked.txt",
-        "This mentions secret_widget by mistake.\n",
+        "This mentions secret-widget by mistake.\n",
     );
     tmp.write(
         "kit/rust/demo/Cargo.toml",
@@ -488,10 +488,94 @@ fn extract_check_catches_forbidden_terms_and_workspace_inheritance() {
     let errors = extract::check_extraction(&ws).expect("extract check");
     assert!(
         errors.iter().any(|e| e.contains("secret_widget")),
-        "expected purity violation, got: {errors:?}"
+        "expected normalized purity violation, got: {errors:?}"
     );
     assert!(
         errors.iter().any(|e| e.contains("must be self-contained")),
         "expected workspace inheritance violation, got: {errors:?}"
+    );
+}
+
+#[test]
+fn profile_check_catches_orphan_rules_tbd_examples_undefined_req_rules_and_one_sided_frs() {
+    let tmp = TempWorkspace::new("hardened");
+    seed_valid_workspace(&tmp);
+
+    tmp.write(
+        "kb/rules/br-alp-002-orphan.md",
+        r#"---
+type: Business Rule
+title: "BR-ALP-002 Orphan rule"
+description: "Synthetic orphan rule with placeholder examples."
+tags: [alpha, behavioral, value, intake]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+x-spec-id: BR-ALP-002
+x-spec-rule-kind: behavioral
+x-spec-rule-scope: value
+---
+
+# Statement
+
+Every sample item must follow this rule.
+
+# Examples
+
+TBD
+
+# Applies in
+
+None yet.
+"#,
+    );
+    tmp.write(
+        "kb/rules/index.md",
+        r#"# Business Rules
+
+- [BR-ALP-001 Positive count](br-alp-001-positive-count.md) - Every ticket count must be at least one.
+- [BR-ALP-002 Orphan rule](br-alp-002-orphan.md) - Synthetic orphan rule with placeholder examples.
+"#,
+    );
+
+    tmp.write(
+        "kb/requirements/alpha.md",
+        r#"---
+type: Requirement Set
+title: "Alpha requirements"
+description: "Functional requirements of Alpha."
+tags: [alpha, requirement, intake]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+---
+
+# Requirements
+
+| ID | Statement | Operations | Rules |
+| :---- | :---- | :---- | :---- |
+| FR-ALP-001 | Submitters can record tickets with positive counts. | BET-R001 | BR-ALP-999 |
+"#,
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let prof = profile::check_profile(&ws).expect("profile check");
+
+    assert!(
+        prof.iter()
+            .any(|e| e.contains("BR-ALP-002") && e.contains("no operations")),
+        "expected orphan rule error, got: {prof:?}"
+    );
+    assert!(
+        prof.iter()
+            .any(|e| e.contains("br-alp-002-orphan.md") && e.contains("# Examples")),
+        "expected TBD # Examples error, got: {prof:?}"
+    );
+    assert!(
+        prof.iter().any(|e| e.contains("BR-ALP-999")),
+        "expected undefined rule in requirement error, got: {prof:?}"
+    );
+    assert!(
+        prof.iter()
+            .any(|e| e.contains("UC-001") && e.contains("FR-ALP-001")),
+        "expected reverse FR traceability error, got: {prof:?}"
     );
 }

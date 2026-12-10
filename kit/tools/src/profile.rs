@@ -55,11 +55,13 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
     let adr_re = Regex::new(r"^ADR-[0-9]{4}$").expect("valid regex");
     let ac_re = Regex::new(r"^AC-(RULE|SCENARIO|RACE)-[A-Z0-9-]+$").expect("valid regex");
 
-    // Traceability maps for bidirectional checks
+    // Traceability maps for full bidirectional checks
     let mut rule_applies_in: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut op_rules_applied: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut op_requirements: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut req_to_ops: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut req_to_rules: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut wildcard_frs: BTreeSet<String> = BTreeSet::new();
     let mut defined_rules: BTreeSet<String> = BTreeSet::new();
     let mut defined_ops: BTreeSet<String> = BTreeSet::new();
     let mut defined_frs: BTreeSet<String> = BTreeSet::new();
@@ -69,7 +71,7 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
         let doc = &kd.doc;
 
         let Some(doc_type) = doc.get_scalar("type").map(|s| s.value.as_str()) else {
-            continue; // already flagged by okf check
+            continue;
         };
 
         // 1. Directory -> document type mapping
@@ -106,7 +108,6 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
             }
         }
 
-        // Required extensions for this type
         if let Some(req_exts) = profile.required_extensions.get(doc_type) {
             for ext in req_exts {
                 if doc.get(ext).is_none() {
@@ -132,8 +133,8 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
             && !valid_owner_contexts.contains(oc)
         {
             errors.push(format!(
-                    "{rel}: invalid {ext_prefix}owner-context '{oc}' (allowed: {valid_owner_contexts:?})"
-                ));
+                "{rel}: invalid {ext_prefix}owner-context '{oc}' (allowed: {valid_owner_contexts:?})"
+            ));
         }
         if let Some(rk) = ext_val("rule-kind")
             && !profile.taxonomy.rule_kinds.iter().any(|v| v == rk)
@@ -222,17 +223,15 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
                     }
                     defined_ops.insert(id.to_owned());
                 }
-                "Architecture Decision" => {
-                    if !adr_re.is_match(id) {
-                        errors.push(format!(
-                            "{rel}: invalid Architecture Decision id '{id}' (expected ADR-<NNNN>)"
-                        ));
-                    }
+                "Architecture Decision" if !adr_re.is_match(id) => {
+                    errors.push(format!(
+                        "{rel}: invalid Architecture Decision id '{id}' (expected ADR-<NNNN>)"
+                    ));
                 }
                 "Attested Computation" if !ac_re.is_match(id) => {
                     errors.push(format!(
-                            "{rel}: invalid Attested Computation id '{id}' (expected AC-(RULE|SCENARIO|RACE)-<ID>)"
-                        ));
+                        "{rel}: invalid Attested Computation id '{id}' (expected AC-(RULE|SCENARIO|RACE)-<ID>)"
+                    ));
                 }
                 _ => {}
             }
@@ -297,21 +296,16 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
             }
         }
 
-        // Business Rule # Examples must have concrete content
+        // Business Rule # Examples must include a concrete Markdown table with at least one non-placeholder data row
         if doc_type == "Business Rule"
             && let Some(ex) = sections
                 .iter()
                 .find(|s| s.level == 1 && s.title == "Examples")
+            && !has_concrete_example_table(&ex.content)
         {
-            let has_content = ex
-                .content
-                .lines()
-                .any(|l| !l.trim().is_empty() && !l.trim().starts_with("<!--"));
-            if !has_content {
-                errors.push(format!(
-                    "{rel}: '# Examples' must include at least one concrete boundary example"
-                ));
-            }
+            errors.push(format!(
+                "{rel}: '# Examples' must include a Markdown table with at least one concrete non-placeholder example row"
+            ));
         }
 
         // 8. Collect bidirectional traceability links
@@ -326,10 +320,26 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
             &mut op_rules_applied,
             &mut op_requirements,
             &mut req_to_ops,
+            &mut req_to_rules,
+            &mut wildcard_frs,
         );
     }
 
     // 9. Verify bidirectional traceability across the bundle
+
+    // 9a. Every Business Rule must apply in at least one operation
+    for br_id in &defined_rules {
+        let has_ops = rule_applies_in
+            .get(br_id)
+            .is_some_and(|ops| !ops.is_empty());
+        if !has_ops {
+            errors.push(format!(
+                "traceability: rule '{br_id}' lists no operations under '# Applies in'"
+            ));
+        }
+    }
+
+    // 9b. Operation `# Rules applied` <-> Rule `# Applies in`
     for (op_id, rules) in &op_rules_applied {
         for br_id in rules {
             if !defined_rules.contains(br_id) {
@@ -368,6 +378,18 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
         }
     }
 
+    // 9c. Requirement Set cited rules must all exist
+    for (fr_id, rules) in &req_to_rules {
+        for br_id in rules {
+            if !defined_rules.contains(br_id) {
+                errors.push(format!(
+                    "traceability: requirement '{fr_id}' cites undefined rule '{br_id}'"
+                ));
+            }
+        }
+    }
+
+    // 9d. Requirement Set <-> Operation `# Requirements` (both directions)
     for (fr_id, ops) in &req_to_ops {
         for op_id in ops {
             if !defined_ops.contains(op_id) {
@@ -393,11 +415,55 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
                 errors.push(format!(
                     "traceability: operation '{op_id}' cites undefined requirement '{fr_id}'"
                 ));
+                continue;
+            }
+            if wildcard_frs.contains(fr_id) {
+                continue;
+            }
+            let forward = req_to_ops.get(fr_id).is_some_and(|ops| ops.contains(op_id));
+            if !forward {
+                errors.push(format!(
+                    "traceability: operation '{op_id}' cites requirement '{fr_id}', but '{fr_id}' does not cite '{op_id}'"
+                ));
             }
         }
     }
 
     Ok(errors)
+}
+
+fn has_concrete_example_table(content: &str) -> bool {
+    let sep_re = Regex::new(r"^\|[\s:|-]+\|$").expect("valid regex");
+    let mut seen_separator = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') || !trimmed.ends_with('|') {
+            continue;
+        }
+        if sep_re.is_match(trimmed) {
+            seen_separator = true;
+            continue;
+        }
+        if seen_separator {
+            let cells: Vec<&str> = trimmed
+                .trim_matches('|')
+                .split('|')
+                .map(str::trim)
+                .collect();
+            let has_real_value = cells.iter().any(|c| {
+                let lc = c.trim_matches('`').to_lowercase();
+                !lc.is_empty()
+                    && !matches!(
+                        lc.as_str(),
+                        "tbd" | "todo" | "fixme" | "n/a" | "..." | "-" | "—"
+                    )
+            });
+            if has_real_value {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -412,6 +478,8 @@ fn collect_traceability(
     op_rules_applied: &mut BTreeMap<String, BTreeSet<String>>,
     op_requirements: &mut BTreeMap<String, BTreeSet<String>>,
     req_to_ops: &mut BTreeMap<String, BTreeSet<String>>,
+    req_to_rules: &mut BTreeMap<String, BTreeSet<String>>,
+    wildcard_frs: &mut BTreeSet<String>,
 ) {
     let br_find = Regex::new(r"\bBR-[A-Z]{2,5}-[0-9]{3,}\b").expect("valid regex");
     let uc_find = Regex::new(r"\bUC-[0-9]{3,}\b").expect("valid regex");
@@ -493,7 +561,6 @@ fn collect_traceability(
                     let reaction_id = cap[0].to_owned();
                     defined_ops.insert(reaction_id.clone());
 
-                    // Look for lines/subsections naming "Rules applied" and "Requirements"
                     let mut rules = BTreeSet::new();
                     let mut frs = BTreeSet::new();
                     for line in sec.content.lines() {
@@ -513,13 +580,43 @@ fn collect_traceability(
         "Requirement Set" => {
             for line in kd.doc.body.lines() {
                 let trimmed = line.trim();
-                if let Some(m) = fr_find.find(trimmed) {
-                    // Table row `| FR-... |` or bullet `- FR-...`
-                    if trimmed.starts_with('|') || trimmed.starts_with("- ") {
-                        let fr_id = m.as_str().to_owned();
-                        defined_frs.insert(fr_id.clone());
-                        let ops = extract_ops(trimmed);
-                        req_to_ops.entry(fr_id).or_default().extend(ops);
+                if let Some(m) = fr_find.find(trimmed)
+                    && (trimmed.starts_with('|') || trimmed.starts_with("- "))
+                {
+                    let fr_id = m.as_str().to_owned();
+                    defined_frs.insert(fr_id.clone());
+
+                    if trimmed.starts_with('|') {
+                        let cols: Vec<&str> = trimmed
+                            .trim_matches('|')
+                            .split('|')
+                            .map(str::trim)
+                            .collect();
+                        // Standard 4-column requirement table: | Id | Statement | Operations | Rules |
+                        let ops_col = cols.get(2).copied().unwrap_or(trimmed);
+                        let rules_col = cols.get(3).copied().unwrap_or("");
+                        let ops_lower = ops_col.to_lowercase();
+                        if ops_lower.starts_with("all") {
+                            wildcard_frs.insert(fr_id.clone());
+                        } else {
+                            req_to_ops
+                                .entry(fr_id.clone())
+                                .or_default()
+                                .extend(extract_ops(ops_col));
+                        }
+                        req_to_rules
+                            .entry(fr_id)
+                            .or_default()
+                            .extend(extract_brs(rules_col));
+                    } else {
+                        req_to_ops
+                            .entry(fr_id.clone())
+                            .or_default()
+                            .extend(extract_ops(trimmed));
+                        req_to_rules
+                            .entry(fr_id)
+                            .or_default()
+                            .extend(extract_brs(trimmed));
                     }
                 }
             }

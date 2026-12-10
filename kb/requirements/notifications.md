@@ -4,7 +4,7 @@ title: "Notifications requirements"
 description: "This requirement set specifies the nine customer notification requirements owned by Notifications, covering order placement through refund payout."
 tags: [notifications, requirement, notification]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
 ---
 
 # Requirements
@@ -13,7 +13,7 @@ generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
 
 | Id | The system must | Use cases / Reactions | Rules |
 | :---- | :---- | :---- | :---- |
-| FR-NTF-001 | notify the customer upon [Order Placed](../events/ordering.md#order-placed) that the order awaits payment, stating estimated total, maximum total, and order cut-off | [NTF-R001](../reactions/notifications.md#ntf-r001-record-recipient-and-awaiting-payment-letter) | [BR-NTF-001](../rules/br-ntf-001-known-recipient-required.md) |
+| FR-NTF-001 | notify the customer upon [Order Placed](../events/ordering.md#order-placed) that the order awaits payment, stating estimated total, maximum total, and order cut-off (and flush any waiting outside events) | [NTF-R001](../reactions/notifications.md#ntf-r001-record-recipient-and-awaiting-payment-letter) | [BR-NTF-001](../rules/br-ntf-001-known-recipient-required.md), [BR-NTF-003](../rules/br-ntf-003-window-wording-against-cut-off.md) |
 | FR-NTF-002 | notify the customer upon [Payment Declined](../events/billing.md#payment-declined) with the [decline reason](../concepts/payment-attempt.md#decline-reason) and payment window status while the order stays active prior to cancellation | [NTF-R002](../reactions/notifications.md#ntf-r002-compose-payment-declined-letter) | [BR-NTF-001](../rules/br-ntf-001-known-recipient-required.md), [BR-NTF-002](../rules/br-ntf-002-cancelled-order-notice-suppression.md), [BR-NTF-003](../rules/br-ntf-003-window-wording-against-cut-off.md) |
 | FR-NTF-003 | notify the customer upon [Order Confirmed](../events/ordering.md#order-confirmed) with the cancellation deadline or closed-window status | [NTF-R003](../reactions/notifications.md#ntf-r003-compose-order-confirmed-letter) | [BR-NTF-003](../rules/br-ntf-003-window-wording-against-cut-off.md) |
 | FR-NTF-004 | notify the customer upon [Order Cancelled](../events/ordering.md#order-cancelled) with the [cancellation reason](../concepts/order.md#cancellation-reason) and `0.00` charge confirmation, superseding any earlier shipping notice | [NTF-R004](../reactions/notifications.md#ntf-r004-record-cancellation-and-compose-cancelled-letter) | [BR-NTF-002](../rules/br-ntf-002-cancelled-order-notice-suppression.md) |
