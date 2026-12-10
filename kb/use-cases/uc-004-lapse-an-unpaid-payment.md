@@ -4,7 +4,7 @@ title: "UC-004 Lapse an open payment"
 description: "At or after order cut-off, Billing lapses open payments whose attempts are settled, triggering order cancellation."
 tags: [billing, scheduled-action, payment, time]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T12:05:00-03:00" }
 x-spec-id: UC-004
 x-spec-operation-kind: scheduled-action
 x-spec-trigger: time
@@ -41,9 +41,9 @@ Target [payment](../concepts/payment.md) exists in [Billing](../contexts/billing
 
 # Extensions
 
-- **1a. An attempt stands in `awaiting reply` at cut-off on an open payment awaiting payment (distinct from holding a pending cancellation).** Billing defers lapse until that attempt settles via provider status inquiry:
-  - On `authorized`: Billing transitions the attempt and payment to `authorized` and announces [Payment Authorized](../events/billing.md#payment-authorized).
-  - On `declined`: Billing transitions the attempt to `declined`, announces [Payment Declined](../events/billing.md#payment-declined), and proceeds to step 2 (transitioning to `lapsed` and announcing [Payment Lapsed](../events/billing.md#payment-lapsed)).
+- **1a. An attempt stands in `awaiting reply` at cut-off on an open payment awaiting payment (distinct from holding a pending cancellation).** Billing defers lapse until that attempt settles via provider status inquiry (or, on `404 instruction-unknown`, after `now >= valid_until + clock_skew_margin` per [ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)):
+  - On `authorized` (even when settled after `order cut-off`, because the attempt was initiated strictly prior to cut-off and no cancellation is pending): Billing transitions the attempt and payment to `authorized` and announces [Payment Authorized](../events/billing.md#payment-authorized).
+  - On `declined` (including post-`valid_until + clock_skew_margin` `404` settled as `"provider unavailable"`): Billing transitions the attempt to `declined`, announces [Payment Declined](../events/billing.md#payment-declined), and proceeds to step 2 (transitioning to `lapsed` and announcing [Payment Lapsed](../events/billing.md#payment-lapsed)).
 - **1b. Payment holds a pending cancellation from [BIL-R002](../reactions/billing.md#bil-r002-handle-order-cancellation), stands in `authorized`, `captured`, `lapsed`, `closed`, or `voided`, or `now < order cut-off`.** Billing preserves the payment intact in `UC-004` (pending-cancellation settlement is owned exclusively by [BIL-R002](../reactions/billing.md#bil-r002-handle-order-cancellation) under [BR-BIL-006](../rules/br-bil-006-payment-of-a-cancelled-order.md)).
 
 # Refusal outcomes

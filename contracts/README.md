@@ -7,9 +7,10 @@ Machine-readable source of truth shared by the Gleam executable reference (`desi
 1. **Timestamps:** Whole-second RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`) on every HTTP body and event envelope (`ADR-0011`).
 2. **Calendar dates:** ISO-8601 `YYYY-MM-DD` interpreted in Shop time (`Europe/London` by default).
 3. **Money and quantities:** Whole integer units (`*_cents`, `grams`, `pieces`).
-4. **Optional fields:** Absent optional values are omitted on JSON output (never serialized as `null`), except where a schema explicitly marks `nullable: true` (such as `upper_weight_limit_grams` on unit lines in `GET /shipping/picking-list`).
-5. **Refusals:** Every HTTP refusal body carries `{"refusal": "<kebab-case-name>", ...}` as catalogued in `refusals.yaml`.
-6. **Malformed input:** Both `design/` and `services/` return `400 {"refusal":"request-unreadable"}` on malformed JSON and `415` on non-JSON media types (`ADR-0005`).
+4. **Optional fields:** Absent optional values are omitted on JSON output (never serialized as `null`), except where a schema explicitly allows `null` (such as `type: ["integer", "null"]` for `upper_weight_limit_grams` on unit lines in `GET /shipping/picking-list`).
+5. **Refusals & priority order:** Every HTTP refusal body carries `{"refusal": "<kebab-case-name>", ...}` as catalogued in `refusals.yaml`. Every `x-spec-refusals` array in `http/*.openapi.yaml` is ordered by **evaluation priority** (transport/media-type → identity → idempotence → lookup → stage/domain guards).
+6. **Request schemas vs. domain validation:** Request schemas (`*Request`) validate JSON structural types only (no domain `minLength`, `minimum`, or domain `enum` restrictions) so invalid domain values decode cleanly and produce their specified `422` domain refusal rather than `400 request-unreadable`. Response schemas (`*Response`), event schemas, and external provider schemas carry full domain constraints.
+7. **Malformed input:** Both `design/` and `services/` return `400 {"refusal":"request-unreadable"}` on malformed JSON and `415 {"refusal":"unsupported-media-type"}` on non-JSON media types (`ADR-0005`).
 
 ## Contents
 

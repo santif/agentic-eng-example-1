@@ -6,9 +6,10 @@ request_fingerprints:
   algorithm: "sha256-hex"
   commands:
     - kind: "pick-shipment"
+      fields: ["order_number", "lines"]
       sort_by_key_fields:
         lines: "product_code"
-      note: "Submitted picking lines are keyed by product_code and sorted canonically before hashing (ADR-0003)."
+      note: "Order number is included in the fingerprint; submitted picking lines are keyed by product_code and sorted canonically before hashing (ADR-0003)."
 
 tables:
   shipments:

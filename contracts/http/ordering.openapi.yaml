@@ -9,9 +9,10 @@ paths:
       operationId: placeOrder
       x-spec-use-case: "UC-001"
       x-spec-refusals:
-        - "request-unreadable"
-        - "request-identifier-blank"
         - "requester-not-identified"
+        - "request-identifier-blank"
+        - "unsupported-media-type"
+        - "request-unreadable"
         - "request-identifier-conflict"
         - "order-request-invalid"
         - "below-minimum-order-value"
@@ -73,12 +74,12 @@ paths:
       operationId: cancelOrder
       x-spec-use-case: "UC-003"
       x-spec-refusals:
-        - "request-identifier-blank"
         - "requester-not-identified"
-        - "order-not-found"
-        - "order-cut-off-reached"
-        - "order-stage-too-late"
+        - "request-identifier-blank"
         - "request-identifier-conflict"
+        - "order-not-found"
+        - "order-stage-too-late"
+        - "order-cut-off-reached"
         - "ordering-unavailable"
       parameters:
         - $ref: "#/components/parameters/OrderNumber"
@@ -97,7 +98,7 @@ paths:
         "404":
           description: "Order not found."
         "409":
-          description: "Cut-off reached, stage too late, or request conflict."
+          description: "Stage too late, cut-off reached, or request conflict."
         "503":
           description: "Ordering unavailable."
 
@@ -106,17 +107,18 @@ paths:
       operationId: requestLineRefund
       x-spec-use-case: "UC-009"
       x-spec-refusals:
-        - "request-unreadable"
-        - "request-identifier-blank"
         - "requester-not-identified"
+        - "request-identifier-blank"
+        - "unsupported-media-type"
+        - "request-unreadable"
+        - "request-identifier-conflict"
+        - "refund-reason-unknown"
         - "order-not-found"
         - "order-not-delivered"
         - "outside-refund-window"
+        - "product-not-on-order"
         - "nothing-charged"
         - "line-already-refunded"
-        - "request-identifier-conflict"
-        - "refund-reason-unknown"
-        - "product-not-on-order"
         - "ordering-unavailable"
       parameters:
         - $ref: "#/components/parameters/OrderNumber"
@@ -154,15 +156,16 @@ paths:
       operationId: addProduct
       x-spec-use-case: "UC-011"
       x-spec-refusals:
-        - "request-unreadable"
-        - "request-identifier-blank"
         - "requester-not-identified"
-        - "product-code-taken"
+        - "request-identifier-blank"
+        - "unsupported-media-type"
+        - "request-unreadable"
         - "request-identifier-conflict"
         - "product-code-blank"
         - "product-name-blank"
         - "selling-method-unknown"
         - "product-price-below-one-cent"
+        - "product-code-taken"
         - "ordering-unavailable"
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -197,12 +200,13 @@ paths:
       operationId: setProductPrice
       x-spec-use-case: "UC-012"
       x-spec-refusals:
-        - "request-unreadable"
-        - "request-identifier-blank"
         - "requester-not-identified"
-        - "product-not-found"
+        - "request-identifier-blank"
+        - "unsupported-media-type"
+        - "request-unreadable"
         - "request-identifier-conflict"
         - "product-price-below-one-cent"
+        - "product-not-found"
         - "ordering-unavailable"
       parameters:
         - $ref: "#/components/parameters/ProductCode"
@@ -240,12 +244,13 @@ paths:
       operationId: changeOfferStatus
       x-spec-use-case: "UC-013"
       x-spec-refusals:
-        - "request-unreadable"
-        - "request-identifier-blank"
         - "requester-not-identified"
-        - "product-not-found"
+        - "request-identifier-blank"
+        - "unsupported-media-type"
+        - "request-unreadable"
         - "request-identifier-conflict"
         - "offer-status-unknown"
+        - "product-not-found"
         - "ordering-unavailable"
       parameters:
         - $ref: "#/components/parameters/ProductCode"
@@ -286,38 +291,102 @@ components:
       required: true
       schema:
         type: string
-        minLength: 1
     OrderNumber:
       name: "order_number"
       in: path
       required: true
       schema:
         type: string
-        minLength: 1
     ProductCode:
       name: "code"
       in: path
       required: true
       schema:
         type: string
-        minLength: 1
   schemas:
+    # Structural request schemas (types only; domain rules return 422)
+    RequestQuantity:
+      oneOf:
+        - type: object
+          required: ["grams"]
+          additionalProperties: false
+          properties:
+            grams: { type: integer }
+        - type: object
+          required: ["pieces"]
+          additionalProperties: false
+          properties:
+            pieces: { type: integer }
+    RequestAddress:
+      type: object
+      required: ["recipient_name", "street_and_number", "city", "postcode"]
+      additionalProperties: false
+      properties:
+        recipient_name: { type: string }
+        street_and_number: { type: string }
+        city: { type: string }
+        postcode: { type: string }
+    PlaceOrderRequest:
+      type: object
+      required: ["delivery_date", "delivery_address", "lines"]
+      additionalProperties: false
+      properties:
+        delivery_date:
+          type: string
+          format: date
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        delivery_address: { $ref: "#/components/schemas/RequestAddress" }
+        lines:
+          type: array
+          items:
+            type: object
+            required: ["product_code", "requested_quantity"]
+            additionalProperties: false
+            properties:
+              product_code: { type: string }
+              requested_quantity: { $ref: "#/components/schemas/RequestQuantity" }
+    LineRefundRequest:
+      type: object
+      required: ["product_code", "reason"]
+      additionalProperties: false
+      properties:
+        product_code: { type: string }
+        reason: { type: string }
+    AddProductRequest:
+      type: object
+      required: ["code", "name", "selling_method", "price_cents"]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        name: { type: string }
+        selling_method: { type: string }
+        price_cents: { type: integer }
+    ProductPriceRequest:
+      type: object
+      required: ["price_cents"]
+      additionalProperties: false
+      properties:
+        price_cents: { type: integer }
+    OfferStatusRequest:
+      type: object
+      required: ["offer_status"]
+      additionalProperties: false
+      properties:
+        offer_status: { type: string }
+
+    # Strict response schemas
     Quantity:
       oneOf:
         - type: object
           required: ["grams"]
           additionalProperties: false
           properties:
-            grams:
-              type: integer
-              minimum: 0
+            grams: { type: integer, minimum: 0 }
         - type: object
           required: ["pieces"]
           additionalProperties: false
           properties:
-            pieces:
-              type: integer
-              minimum: 0
+            pieces: { type: integer, minimum: 0 }
     Address:
       type: object
       required: ["recipient_name", "street_and_number", "city", "postcode"]
@@ -327,22 +396,6 @@ components:
         street_and_number: { type: string, minLength: 1 }
         city: { type: string, minLength: 1 }
         postcode: { type: string, minLength: 1 }
-    PlaceOrderRequest:
-      type: object
-      required: ["delivery_date", "delivery_address", "lines"]
-      additionalProperties: false
-      properties:
-        delivery_date: { type: string, format: date }
-        delivery_address: { $ref: "#/components/schemas/Address" }
-        lines:
-          type: array
-          items:
-            type: object
-            required: ["product_code", "requested_quantity"]
-            additionalProperties: false
-            properties:
-              product_code: { type: string }
-              requested_quantity: { $ref: "#/components/schemas/Quantity" }
     PlacedOrderResponse:
       type: object
       required: ["order_number", "lines", "delivery_fee_cents", "estimated_total_cents", "maximum_total_cents", "order_cut_off"]
@@ -365,7 +418,10 @@ components:
         delivery_fee_cents: { type: integer, minimum: 0 }
         estimated_total_cents: { type: integer, minimum: 0 }
         maximum_total_cents: { type: integer, minimum: 0 }
-        order_cut_off: { type: string, format: date-time }
+        order_cut_off:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     CancellationResponse:
       type: object
       required: ["order_number", "cancellation_reason", "charged_cents"]
@@ -374,13 +430,6 @@ components:
         order_number: { type: string, minLength: 1 }
         cancellation_reason: { type: string, enum: ["customer-request", "payment-lapsed", "shipment-unfulfillable"] }
         charged_cents: { type: integer, const: 0 }
-    LineRefundRequest:
-      type: object
-      required: ["product_code", "reason"]
-      additionalProperties: false
-      properties:
-        product_code: { type: string, minLength: 1 }
-        reason: { type: string, enum: ["damaged", "poor-quality", "wrong-product"] }
     RefundResponse:
       type: object
       required: ["reference", "amount_cents", "cause", "stage"]
@@ -400,9 +449,15 @@ components:
         order_number: { type: string, minLength: 1 }
         stage: { type: string, enum: ["awaiting-payment", "confirmed", "finalized", "dispatched", "delivered", "undelivered", "cancelled"] }
         cancellation_reason: { type: string, enum: ["customer-request", "payment-lapsed", "shipment-unfulfillable"] }
-        delivery_date: { type: string, format: date }
+        delivery_date:
+          type: string
+          format: date
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         delivery_address: { $ref: "#/components/schemas/Address" }
-        order_cut_off: { type: string, format: date-time }
+        order_cut_off:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
         can_be_cancelled: { type: boolean }
         lines:
           type: array
@@ -447,7 +502,10 @@ components:
             carrier_id: { type: string, minLength: 1 }
             tracking_number: { type: string, minLength: 1 }
             outcome: { type: string, enum: ["delivered", "failed"] }
-            delivered_at: { type: string, format: date-time }
+            delivered_at:
+              type: string
+              format: date-time
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
             failure_reason: { type: string, enum: ["recipient-absent", "parcel-damaged", "parcel-lost"] }
         refunds:
           type: array
@@ -460,29 +518,14 @@ components:
             additionalProperties: false
             properties:
               event: { type: string, minLength: 1 }
-              occurred_at: { type: string, format: date-time }
-        latest_event_at: { type: string, format: date-time }
-    AddProductRequest:
-      type: object
-      required: ["code", "name", "selling_method", "price_cents"]
-      additionalProperties: false
-      properties:
-        code: { type: string, minLength: 1 }
-        name: { type: string, minLength: 1 }
-        selling_method: { type: string, enum: ["weighed", "unit"] }
-        price_cents: { type: integer, minimum: 1 }
-    ProductPriceRequest:
-      type: object
-      required: ["price_cents"]
-      additionalProperties: false
-      properties:
-        price_cents: { type: integer, minimum: 1 }
-    OfferStatusRequest:
-      type: object
-      required: ["offer_status"]
-      additionalProperties: false
-      properties:
-        offer_status: { type: string, enum: ["on-offer", "withdrawn"] }
+              occurred_at:
+                type: string
+                format: date-time
+                pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        latest_event_at:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     ProductConfirmationResponse:
       type: object
       required: ["product_code"]

@@ -9,25 +9,26 @@ paths:
       operationId: payForOrder
       x-spec-use-case: "UC-002"
       x-spec-refusals:
-        - "request-unreadable"
-        - "request-identifier-blank"
         - "requester-not-identified"
+        - "request-identifier-blank"
+        - "unsupported-media-type"
+        - "request-unreadable"
+        - "request-identifier-conflict"
+        - "payment-method-blank"
         - "payment-pending"
         - "payment-closed-to-attempts"
         - "earlier-attempt-awaiting-reply"
         - "order-cut-off-reached"
-        - "request-identifier-conflict"
-        - "payment-method-blank"
         - "billing-unavailable"
       parameters:
         - name: "order_number"
           in: path
           required: true
-          schema: { type: string, minLength: 1 }
+          schema: { type: string }
         - name: "Idempotency-Key"
           in: header
           required: true
-          schema: { type: string, minLength: 1 }
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -64,12 +65,14 @@ paths:
 
 components:
   schemas:
+    # Structural request schema (types only; blank payment_method returns 422)
     PaymentAttemptRequest:
       type: object
       required: ["payment_method"]
       additionalProperties: false
       properties:
-        payment_method: { type: string, minLength: 1 }
+        payment_method: { type: string }
+    # Strict response schema
     AttemptStatusResponse:
       type: object
       required: ["order_number", "attempt_status"]

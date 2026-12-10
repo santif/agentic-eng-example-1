@@ -720,7 +720,391 @@ tables: {}
     );
     assert!(
         errs.iter()
-            .any(|e| e.contains("unexpected additional property")),
+            .any(|e| e.contains("Additional properties are not allowed")),
         "expected additionalProperties error, got: {errs:?}"
+    );
+}
+
+#[test]
+fn contracts_check_fails_when_contracts_dir_is_missing() {
+    let tmp = TempWorkspace::new("missing-contracts");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic workspace whose contracts directory was removed."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+"#,
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let errs = contracts::check_contracts(&ws).expect("contracts check");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("contracts directory is missing")),
+        "expected missing contracts directory error, got: {errs:?}"
+    );
+}
+
+#[test]
+fn contracts_check_catches_meta_schema_typos_invalid_types_broken_refs_envelope_keys_and_unrouted_uc()
+ {
+    let tmp = TempWorkspace::new("contracts-strict");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic workspace testing strict contract validation."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+"#,
+    );
+
+    // Add UC-002 (actor-triggered, intentionally unrouted) and UC-003 (time-triggered, legitimately unrouted)
+    tmp.write(
+        "kb/use-cases/uc-002-cancel-ticket.md",
+        r#"---
+type: Use Case
+title: "UC-002 Cancel ticket"
+description: "Actor-triggered use case missing an HTTP route."
+tags: [alpha, command, intake]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+x-spec-id: UC-002
+x-spec-operation-kind: command
+x-spec-trigger: actor
+x-spec-validation-mode: short-circuit
+---
+
+# Goal
+
+Cancel a [ticket](../concepts/ticket.md).
+
+# Actors and context
+
+- Actor: submitter
+- Context: [Alpha](../contexts/alpha.md)
+
+# Trigger
+
+Actor requests cancellation.
+
+# Main success scenario
+
+1. Cancel ticket.
+
+# Rules applied
+
+- [BR-ALP-001](../rules/br-alp-001-positive-count.md)
+
+# Requirements
+
+- [FR-ALP-001](../requirements/alpha.md)
+"#,
+    );
+    tmp.write(
+        "kb/use-cases/uc-003-expire-ticket.md",
+        r#"---
+type: Use Case
+title: "UC-003 Expire ticket"
+description: "Scheduled time-triggered action requiring no HTTP route."
+tags: [alpha, scheduled-action, intake]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+x-spec-id: UC-003
+x-spec-operation-kind: scheduled-action
+x-spec-trigger: time
+x-spec-validation-mode: short-circuit
+---
+
+# Goal
+
+Expire an open [ticket](../concepts/ticket.md).
+
+# Actors and context
+
+- Actor: scheduler
+- Context: [Alpha](../contexts/alpha.md)
+
+# Trigger
+
+Clock reaches deadline.
+
+# Main success scenario
+
+1. Expire ticket.
+
+# Rules applied
+
+- [BR-ALP-001](../rules/br-alp-001-positive-count.md)
+
+# Requirements
+
+- [FR-ALP-001](../requirements/alpha.md)
+"#,
+    );
+    tmp.write(
+        "kb/use-cases/index.md",
+        r#"# Use Cases
+
+- [UC-001 Submit ticket](uc-001-submit-ticket.md) - Submits a new ticket into Alpha.
+- [UC-002 Cancel ticket](uc-002-cancel-ticket.md) - Actor-triggered use case missing an HTTP route.
+- [UC-003 Expire ticket](uc-003-expire-ticket.md) - Scheduled time-triggered action requiring no HTTP route.
+"#,
+    );
+
+    tmp.write(
+        "contracts/refusals.yaml",
+        r#"version: "1.0"
+extra_field_schemas:
+  ticket-invalid.violations:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: ["violation"]
+      additionalProperties: false
+      properties:
+        violation: { type: string, enum: ["count-non-positive"] }
+refusals:
+  request-unreadable: { status: 400, description: "Bad JSON." }
+  requester-not-identified: { status: 401, description: "No identity." }
+  unsupported-media-type: { status: 415, description: "Not JSON." }
+  not-authenticated: { status: 401, description: "No token." }
+  ticket-invalid: { status: 422, extra_fields: ["violations"], description: "Invalid ticket." }
+"#,
+    );
+
+    tmp.write(
+        "contracts/edge.yaml",
+        r#"version: "1.0"
+roles:
+  submitter: { headers: { x-submitter-id: "sub" } }
+uniform_malformed_input:
+  unreadable_json_status: 400
+  unreadable_json_refusal: "request-unreadable"
+  unsupported_media_type_status: 415
+  unsupported_media_type_refusal: "unsupported-media-type"
+  missing_identity_status: 401
+  missing_identity_refusal: "requester-not-identified"
+edge_refusals:
+  - { code: "not-authenticated", status: 401 }
+routes:
+  - context: "alpha"
+    method: "POST"
+    path: "/alpha/tickets"
+    role: "submitter"
+    use_case: "UC-001"
+"#,
+    );
+
+    // Deliberate errors in OpenAPI: typo `requierd`, invalid `type: "bogus"`, broken `$ref`
+    tmp.write(
+        "contracts/http/alpha.openapi.yaml",
+        r##"openapi: "3.1.0"
+info: { title: "Alpha API", version: "1.0.0" }
+paths:
+  /alpha/tickets:
+    post:
+      operationId: submitTicket
+      x-spec-use-case: "UC-001"
+      x-spec-refusals: ["requester-not-identified", "unsupported-media-type", "request-unreadable", "ticket-invalid"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DoesNotExist" }
+      responses:
+        "201": { description: "Created" }
+        "400": { description: "Bad JSON" }
+        "401": { description: "Unidentified" }
+        "415": { description: "Wrong media type" }
+        "422": { description: "Invalid ticket" }
+components:
+  schemas:
+    BrokenSchema:
+      type: object
+      requierd: ["id"]
+      properties:
+        id: { type: bogus }
+"##,
+    );
+
+    // Common envelope + event schema that violates envelope (missing occurred_at + wrong event_type const)
+    tmp.write(
+        "contracts/events/envelope.schema.json",
+        r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["event_id", "event_type", "subject_id", "occurred_at", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "event_type": { "type": "string", "minLength": 1 },
+    "subject_id": { "type": "string", "minLength": 1 },
+    "occurred_at": { "type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "data": { "type": "object" }
+  }
+}"#,
+    );
+    tmp.write(
+        "contracts/events/alpha.ticket-recorded.schema.json",
+        r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ticket Recorded",
+  "x-spec-topic": "alpha.ticket-recorded",
+  "x-spec-publisher": "alpha",
+  "x-spec-consumers": ["beta"],
+  "type": "object",
+  "required": ["event_id", "event_type", "subject_id", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "event_type": { "type": "string", "const": "wrong-slug" },
+    "subject_id": { "type": "string", "minLength": 1 },
+    "data": { "type": "object" }
+  }
+}"#,
+    );
+
+    // Data contract with nonexistent primary_key, unique_constraints, version column, and empty fingerprint fields
+    tmp.write(
+        "contracts/data/alpha.yaml",
+        r#"context: "alpha"
+json_state_columns_allowed: false
+request_fingerprints:
+  algorithm: "sha256-hex"
+  commands:
+    - kind: "submit-ticket"
+tables:
+  tickets:
+    primary_key: ["ghost_pk"]
+    optimistic_version_column: "ghost_version"
+    unique_constraints:
+      - ["ghost_unique"]
+    columns:
+      id: { type: "text" }
+"#,
+    );
+    tmp.write(
+        "contracts/data/beta.yaml",
+        r#"context: "beta"
+json_state_columns_allowed: false
+tables: {}
+"#,
+    );
+
+    // Refusal sample violating extra_field_schemas + valid event sample
+    tmp.write(
+        "contracts/samples/http/bad-refusal.json",
+        r#"{"refusal":"ticket-invalid","violations":[{"violation":"undeclared-code"}]}"#,
+    );
+    tmp.write(
+        "contracts/samples/events/alpha.ticket-recorded.json",
+        r#"{"event_id":"E-1","event_type":"wrong-slug","subject_id":"T-1","data":{}}"#,
+    );
+    tmp.write(
+        "contracts/samples/manifest.json",
+        r#"{"samples":[{"file":"http/bad-refusal.json","kind":"refusal"},{"file":"events/alpha.ticket-recorded.json","kind":"event","schema":"events/alpha.ticket-recorded.schema.json"}]}"#,
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let errs = contracts::check_contracts(&ws).expect("contracts check");
+
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("unknown JSON Schema keyword 'requierd'")),
+        "expected typo keyword error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("bogus") || e.contains("meta-schema")),
+        "expected invalid schema type error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("unresolved $ref '#/components/schemas/DoesNotExist'")),
+        "expected unresolved $ref error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("occurred_at") && e.contains("envelope")),
+        "expected envelope conformance error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("event_type.const must equal 'ticket-recorded'")),
+        "expected event_type.const mismatch error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("primary_key column 'ghost_pk'")),
+        "expected nonexistent primary_key column error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("unique_constraints column 'ghost_unique'")),
+        "expected nonexistent unique_constraints column error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("optimistic_version_column 'ghost_version'")),
+        "expected nonexistent version column error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("must declare non-empty fields")),
+        "expected empty fingerprint fields error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("actor-triggered use case 'UC-002' has no HTTP route")),
+        "expected unrouted actor UC-002 error, got: {errs:?}"
+    );
+    assert!(
+        !errs.iter().any(|e| e.contains("UC-003")),
+        "time-triggered UC-003 must not require an HTTP route, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("bad-refusal.json") && e.contains("undeclared-code")),
+        "expected extra_field_schemas violation error, got: {errs:?}"
     );
 }

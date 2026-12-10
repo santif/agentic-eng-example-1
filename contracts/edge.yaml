@@ -39,6 +39,7 @@ uniform_malformed_input:
   unreadable_json_status: 400
   unreadable_json_refusal: "request-unreadable"
   unsupported_media_type_status: 415
+  unsupported_media_type_refusal: "unsupported-media-type"
   missing_identity_status: 401
   missing_identity_refusal: "requester-not-identified"
 

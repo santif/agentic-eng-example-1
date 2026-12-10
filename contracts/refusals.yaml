@@ -3,6 +3,87 @@ shape:
   required: ["refusal"]
   optional_fields_omitted: true
 
+extra_field_schemas:
+  order-request-invalid.violations:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: ["violation"]
+      additionalProperties: false
+      properties:
+        violation:
+          type: string
+          enum:
+            - "no-order-line"
+            - "product-repeated"
+            - "product-not-on-offer"
+            - "weight-out-of-bounds"
+            - "piece-count-out-of-bounds"
+            - "measure-mismatch"
+            - "address-field-blank"
+            - "order-cut-off-reached"
+        product_code: { type: string, minLength: 1 }
+        selling_method: { type: string, enum: ["weighed", "unit"] }
+        field: { type: string, minLength: 1 }
+        order_cut_off:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+
+  picking-result-invalid.violations:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: ["violation", "product_code"]
+      additionalProperties: false
+      properties:
+        violation:
+          type: string
+          enum:
+            - "line-not-covered"
+            - "line-repeated"
+            - "line-not-on-shipment"
+            - "weight-out-of-bounds"
+            - "weight-required"
+            - "piece-count-out-of-bounds"
+            - "piece-count-required"
+        product_code: { type: string, minLength: 1 }
+        upper_weight_limit_grams: { type: integer, minimum: 1 }
+        requested_pieces: { type: integer, minimum: 1 }
+
+  picking-result-unreadable.problems:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: ["problem"]
+      additionalProperties: false
+      properties:
+        problem:
+          type: string
+          enum:
+            - "picker-id-blank"
+            - "request-identifier-blank"
+            - "order-number-blank"
+            - "product-code-blank"
+        line_position: { type: integer, minimum: 1 }
+
+  outside-refund-window.window:
+    type: object
+    required: ["from", "to"]
+    additionalProperties: false
+    properties:
+      from:
+        type: string
+        format: date-time
+        pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+      to:
+        type: string
+        format: date-time
+        pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+
 refusals:
   # --- Edge gateway refusals ---
   not-authenticated:
@@ -46,7 +127,7 @@ refusals:
   request-unreadable:
     status: 400
     scope: "shared"
-    description: "Request JSON body cannot be decoded into the route's schema."
+    description: "Request JSON body cannot be decoded into the route's structural schema."
   request-identifier-blank:
     status: 400
     scope: "shared"
@@ -59,6 +140,10 @@ refusals:
     status: 409
     scope: "shared"
     description: "Idempotency-Key was previously committed by this requester with different request details."
+  unsupported-media-type:
+    status: 415
+    scope: "shared"
+    description: "Request Content-Type is not application/json on a JSON-body route."
   ordering-unavailable:
     status: 503
     scope: "ordering"

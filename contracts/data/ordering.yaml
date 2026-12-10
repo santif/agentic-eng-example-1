@@ -14,6 +14,7 @@ request_fingerprints:
   algorithm: "sha256-hex"
   commands:
     - kind: "place-order"
+      fields: ["delivery_date", "delivery_address", "lines"]
       preserve_order_fields: ["lines"]
       note: "Line order is semantically significant because BR-ORD-012 breaks equal largest-remainder cent ties by ordinal position (ADR-0003)."
     - kind: "cancel-order"

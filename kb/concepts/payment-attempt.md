@@ -4,7 +4,7 @@ title: "payment attempt"
 description: "A payment attempt is a single authorization try for a payment using a nominated payment method."
 tags: [billing, ordering, part, payment, lifecycle]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T12:05:00-03:00" }
 x-spec-concept-kind: part
 x-spec-owner-context: billing
 ---
@@ -21,7 +21,7 @@ A single authorization instruction initiated by a [customer](customer.md) throug
 # Structure
 
 - Belongs exclusively to one [payment](payment.md).
-- **Attempt header** (permanent fields set upon initiation): instruction identifier (used for provider status inquiry and single execution under [BR-BIL-008](../rules/br-bil-008-single-charge-and-refund-execution.md)), [payment method](payment-method.md), requested authorization amount, and initiation timestamp.
+- **Attempt header** (permanent fields set upon initiation): instruction identifier (used for provider status inquiry and single execution under [BR-BIL-008](../rules/br-bil-008-single-charge-and-refund-execution.md)), [payment method](payment-method.md), requested authorization amount, initiation timestamp, and delivery expiry timestamp `valid_until` (`min(initiated_at + provider_request_ttl, order cut-off)`, see [ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)).
 
 ## decline reason
 

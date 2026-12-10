@@ -171,6 +171,18 @@
     {
       "file": "http/refusal-picking-result-invalid.json",
       "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-picking-result-unreadable.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-outside-refund-window.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-unsupported-media-type.json",
+      "kind": "refusal"
     }
   ]
 }

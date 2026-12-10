@@ -13,7 +13,7 @@ tables:
     primary_key: ["order_number"]
     optimistic_version_column: "version"
     stage_column: "stage"
-    stages: ["open", "awaiting-reply", "authorized", "capturing", "voiding", "captured", "lapsed", "closed", "voided"]
+    stages: ["open", "awaiting-reply", "authorized", "capturing", "capture-failed", "voiding", "void-failed", "captured", "lapsed", "closed", "voided"]
     columns:
       order_number: { type: "text", nullable: false }
       version: { type: "integer", nullable: false }
@@ -27,9 +27,9 @@ tables:
       unsettled: { type: "boolean", nullable: false }
     stage_checks:
       - "cancellation_pending present iff stage = awaiting-reply"
-      - "final_total_cents present iff stage = capturing"
+      - "final_total_cents present iff stage in (capturing, capture-failed)"
       - "captured_cents present iff stage = captured"
-      - "unsettled must be true whenever stage in (awaiting-reply, capturing, voiding) and false outside (awaiting-reply, capturing, voiding, captured)"
+      - "unsettled must be true whenever stage in (awaiting-reply, capturing, voiding) and must be false whenever stage in (open, authorized, capture-failed, void-failed, lapsed, closed, voided)"
 
   payment_attempts:
     parent: "payments"

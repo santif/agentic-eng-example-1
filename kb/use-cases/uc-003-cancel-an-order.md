@@ -4,7 +4,7 @@ title: "UC-003 Cancel an order"
 description: "Customer cancels an order strictly prior to its cut-off at 0.00 charge."
 tags: [ordering, command, lifecycle]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T12:05:00-03:00" }
 x-spec-id: UC-003
 x-spec-operation-kind: command
 x-spec-trigger: actor
@@ -46,7 +46,8 @@ The [customer](../concepts/customer.md) is authenticated ([FR-GEN-001](../requir
 - **1b. Request identifier reused with conflicting request details.** Ordering refuses with a request-identifier conflict while preserving state.
 - **2a. Order number differs from every stored order of this customer.** Ordering returns the uniform order-ownership refusal while preserving state ([BR-GEN-002](../rules/br-gen-002-own-orders-only.md)).
 - **2b. Order already stands in stage `cancelled`.** Ordering returns cancellation confirmation locally with the recorded cancellation reason and `0.00` charge confirmation while preserving state.
-- **2c. Cut-off reached (`now >= order cut-off`) or order stage is `finalized`, `dispatched`, `delivered`, or `undelivered`.** Ordering refuses cancellation locally while preserving the order.
+- **2c. Order stage is `finalized`, `dispatched`, `delivered`, or `undelivered`.** Ordering refuses cancellation locally with `order-stage-too-late` (checked prior to cut-off so post-picking stages report their exact stage refusal) while preserving the order.
+- **2d. Order stage is `awaiting payment` or `confirmed` and cut-off is reached (`now >= order cut-off`).** Ordering refuses cancellation locally with `order-cut-off-reached` while preserving the order.
 
 # Refusal outcomes
 
@@ -54,8 +55,8 @@ The [customer](../concepts/customer.md) is authenticated ([FR-GEN-001](../requir
 | :---- | :---- | :---- | :---- |
 | Request identifier conflict | [BR-GEN-001](../rules/br-gen-001-repeated-requests.md) | Preserved | — |
 | Uniform order-ownership refusal | [BR-GEN-002](../rules/br-gen-002-own-orders-only.md) | Preserved | — |
-| Order cut-off reached | [BR-ORD-018](../rules/br-ord-018-customer-cancellation.md) | Preserved | — |
 | Order stage requires `awaiting payment` or `confirmed` | [BR-ORD-018](../rules/br-ord-018-customer-cancellation.md) | Preserved | — |
+| Order cut-off reached | [BR-ORD-018](../rules/br-ord-018-customer-cancellation.md) | Preserved | — |
 
 # What happens next
 
