@@ -1,0 +1,48 @@
+---
+name: record-decision
+description: >-
+  Record an Architecture Decision Record (ADR) in kb/decisions/ or update a
+  Design Guide in kb/design/ following the OKF v0.3 profile. Use when making,
+  revising, or superseding architectural, persistence, messaging, security, or
+  verification decisions.
+---
+
+# Record Decision
+
+Document architectural decisions in `<kb_root>/decisions/` and technical design
+standards in `<kb_root>/design/`.
+
+## Inputs to Read
+
+- `project.toml` and `kit/kb-profile/profile.toml` — allowed tags, `ADR-<NNNN>` ID rule, required sections (`Context`, `Decision`, `Consequences`).
+- `<kb_root>/decisions/index.md` — determine the next 4-digit ID `ADR-<NNNN>`.
+- `<kb_root>/design/index.md` and affected design guides (`modeling-guide.md`, `reference-architecture.md`, `translation-guide.md`, `data-model-standards.md`, `edge-and-adapters.md`).
+
+## Procedure
+
+1. **Allocate `ADR-<NNNN>`:** Choose the next sequential 4-digit ID and create
+   `<kb_root>/decisions/adr-<nnnn>-<slug>.md`.
+2. **Write canonical frontmatter and sections:**
+   - `type: Architecture Decision`, `title: "ADR-<NNNN> <Short title>"`, `description`, `tags` (affected contexts + `decision` + relevant topic tags), `status: draft`, `generated: { by: "...", at: "<RFC3339>" }`, `x-spec-id: ADR-<NNNN>`.
+   - Required sections:
+     - `# Context` — problem statement, constraints, and forces.
+     - `# Decision` — concrete, enforceable choice and scope boundaries.
+     - `# Consequences` — positive trade-offs, costs, and verification mechanisms.
+3. **Superseding an earlier ADR (if applicable):**
+   - Set `status: deprecated` and `superseded_by: "<relative-path-to-new-adr>"` on the replaced ADR rather than deleting history.
+4. **Update design guides and indexes:**
+   - Link the new ADR from `<kb_root>/decisions/index.md` and from the `# Resolved architectural decisions` section of `<kb_root>/design/modeling-guide.md`.
+   - Update any affected `Design Guide` under `<kb_root>/design/` (refreshing its `generated.at`).
+   - Prepend a concise entry to `<kb_root>/log.md`.
+
+## Verification Gate
+
+```sh
+cargo run --quiet --package specctl -- okf check
+cargo run --quiet --package specctl -- profile check
+```
+
+## Handoff
+
+Ensure implementing modules cite `ADR-<NNNN>` in `@implements` headers where
+relevant (`design-workflow`, `port-to-services`, or `implement-adapter`).

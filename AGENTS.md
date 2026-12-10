@@ -15,5 +15,5 @@ Monorepo structured into:
 
 ## Rules
 
-- Skills live in `kit/skills/` and are exposed through `.agents/skills`.
+- Skills live in `kit/skills/` and are exposed through `.agents/skills` and `.claude/skills`.
 - Every crate in `kit/rust/` and `kit/tools/` keeps a self-contained `Cargo.toml` (no `.workspace = true` inheritance).

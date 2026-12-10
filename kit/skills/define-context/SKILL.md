@@ -1,0 +1,46 @@
+---
+name: define-context
+description: >-
+  Define a new autonomous bounded context or modify ownership boundaries between
+  existing contexts across project.toml and the OKF v0.3 knowledge bundle. Use
+  when introducing a new context or reassigning concept, operation, or event
+  ownership.
+---
+
+# Define Context
+
+Register a new bounded context or evolve boundaries between existing contexts.
+
+## Inputs to Read
+
+- `project.toml` — `[contexts.*]` declarations (`code`, `display_name`, `has_http`, `publishes_events`, `schema`) and `[taxonomy]`.
+- `kit/kb-profile/profile.toml` — `Bounded Context` required sections (`Purpose`, `Owned terms`).
+- `<kb_root>/CONVENTIONS.md`, `<kb_root>/contexts/index.md`, and existing context documents under `<kb_root>/contexts/`.
+
+## Procedure
+
+1. **Declare context parameters in `project.toml`:**
+   - Add or update `[contexts.<slug>]` with a unique uppercase 2–5 letter `code`, `display_name`, `has_http`, `publishes_events`, and database `schema`.
+   - Add any new domain-specific terms/prefixes to `[purity]` so `specctl extract-check` protects `kit/` from leakage.
+   - Add any new topic tags needed in `[taxonomy].topic_tags`.
+2. **Author or update `<kb_root>/contexts/<slug>.md`:**
+   - Set `type: Bounded Context`, canonical frontmatter, `status: draft`, and fresh `generated`.
+   - Document `# Purpose`, `# Owned terms` (links to owned `Noun Concept` docs), `# Responsibilities`, `# Collaborations` (consumed/published events only — never shared state), and `# External counterparties` if applicable.
+3. **Update companion KB files:**
+   - Update `<kb_root>/contexts/index.md`, `<kb_root>/CONVENTIONS.md`, and `<kb_root>/overview/` architecture/journey summaries.
+   - If reassigning ownership of existing concepts or rules, update `x-spec-owner-context`, tags, and cross-links atomically.
+   - Record the boundary rationale with `record-decision` when introducing a new context or moving ownership.
+   - Prepend an entry to `<kb_root>/log.md`.
+
+## Verification Gate
+
+```sh
+cargo run --quiet --package specctl -- okf check
+cargo run --quiet --package specctl -- profile check
+cargo run --quiet --package specctl -- extract-check
+```
+
+## Handoff
+
+Follow with `model-concept`, `write-rule`, `model-operation`, and `sync-contracts`
+to populate the context's specification and contracts.
