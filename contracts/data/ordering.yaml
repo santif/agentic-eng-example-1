@@ -1,0 +1,135 @@
+context: "ordering"
+schema: "ordering"
+json_state_columns_allowed: false
+
+sequences:
+  - name: "order_number_seq"
+    start_with: 1001
+    format: "O-<n>"
+  - name: "refund_reference_seq"
+    start_with: 1
+    format: "REF-<n>"
+
+request_fingerprints:
+  algorithm: "sha256-hex"
+  commands:
+    - kind: "place-order"
+      preserve_order_fields: ["lines"]
+      note: "Line order is semantically significant because BR-ORD-012 breaks equal largest-remainder cent ties by ordinal position (ADR-0003)."
+    - kind: "cancel-order"
+      fields: ["order_number"]
+    - kind: "request-line-refund"
+      fields: ["order_number", "product_code", "reason"]
+    - kind: "add-product"
+      fields: ["code", "name", "selling_method", "price_cents"]
+    - kind: "set-product-price"
+      fields: ["code", "price_cents"]
+    - kind: "change-offer-status"
+      fields: ["code", "offer_status"]
+
+tables:
+  products:
+    primary_key: ["code"]
+    optimistic_version_column: "version"
+    columns:
+      code: { type: "text", nullable: false }
+      version: { type: "integer", nullable: false }
+      name: { type: "text", nullable: false }
+      selling_method: { type: "text", nullable: false, enum: ["weighed", "unit"] }
+      price_cents: { type: "bigint", nullable: false, min: 1 }
+      offer_status: { type: "text", nullable: false, enum: ["on-offer", "withdrawn"] }
+
+  orders:
+    primary_key: ["order_number"]
+    optimistic_version_column: "version"
+    stage_column: "stage"
+    stages: ["awaiting-payment", "confirmed", "finalized", "dispatched", "delivered", "undelivered", "cancelled"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      version: { type: "integer", nullable: false }
+      stage: { type: "text", nullable: false }
+      customer_id: { type: "text", nullable: false }
+      placed_at: { type: "timestamptz", nullable: false }
+      delivery_date: { type: "date", nullable: false }
+      recipient_name: { type: "text", nullable: false }
+      street_and_number: { type: "text", nullable: false }
+      city: { type: "text", nullable: false }
+      postcode: { type: "text", nullable: false }
+      order_cut_off: { type: "timestamptz", nullable: false }
+      delivery_fee_cents: { type: "bigint", nullable: false, min: 0 }
+      estimated_merchandise_total_cents: { type: "bigint", nullable: false, min: 0 }
+      estimated_total_cents: { type: "bigint", nullable: false, min: 0 }
+      maximum_merchandise_total_cents: { type: "bigint", nullable: false, min: 0 }
+      maximum_total_cents: { type: "bigint", nullable: false, min: 0 }
+      confirmed_at: { type: "timestamptz", nullable: true }
+      final_merchandise_total_cents: { type: "bigint", nullable: true, min: 0 }
+      final_total_cents: { type: "bigint", nullable: true, min: 0 }
+      carrier_id: { type: "text", nullable: true }
+      tracking_number: { type: "text", nullable: true }
+      handed_over_at: { type: "timestamptz", nullable: true }
+      delivered_at: { type: "timestamptz", nullable: true }
+      failure_reason: { type: "text", nullable: true, enum: ["recipient-absent", "parcel-damaged", "parcel-lost"] }
+      cancellation_reason: { type: "text", nullable: true, enum: ["customer-request", "payment-lapsed", "shipment-unfulfillable"] }
+      cancelled_at: { type: "timestamptz", nullable: true }
+      latest_decline_reason: { type: "text", nullable: true }
+      authorized_cents: { type: "bigint", nullable: true, min: 0 }
+      settlement: { type: "text", nullable: true, enum: ["captured", "voided"] }
+      captured_cents: { type: "bigint", nullable: true, min: 0 }
+      released_cents: { type: "bigint", nullable: true, min: 0 }
+    stage_checks:
+      - "final_total_cents and final_merchandise_total_cents present iff stage in (finalized, dispatched, delivered, undelivered)"
+      - "carrier_id, tracking_number, handed_over_at present iff stage in (dispatched, delivered, undelivered)"
+      - "delivered_at present iff stage = delivered"
+      - "failure_reason present iff stage = undelivered"
+      - "cancellation_reason and cancelled_at present iff stage = cancelled"
+      - "captured_cents present iff settlement = captured; released_cents present iff settlement is not null"
+
+  order_lines:
+    parent: "orders"
+    primary_key: ["order_number", "position"]
+    unique_constraints:
+      - ["order_number", "product_code"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      position: { type: "integer", nullable: false, min: 1 }
+      product_code: { type: "text", nullable: false }
+      product_name: { type: "text", nullable: false }
+      requested_grams: { type: "integer", nullable: true }
+      requested_pieces: { type: "integer", nullable: true }
+      agreed_price_cents: { type: "bigint", nullable: false, min: 1 }
+      estimated_amount_cents: { type: "bigint", nullable: false, min: 0 }
+      picked_grams: { type: "bigint", nullable: true, min: 0 }
+      picked_pieces: { type: "bigint", nullable: true, min: 0 }
+      final_amount_cents: { type: "bigint", nullable: true, min: 0 }
+    sum_type_checks:
+      - "exactly one of requested_grams (50..10000 step 50) or requested_pieces (1..50) is non-null"
+      - "at most one of picked_grams or picked_pieces is non-null; final_amount_cents present iff a picked quantity is present"
+
+  refunds:
+    parent: "orders"
+    primary_key: ["reference"]
+    unique_constraints:
+      - ["order_number", "position"]
+      - "partial unique (order_number, product_code) where cause = 'line-refund'"
+      - "partial unique (order_number) where cause = 'delivery-refund'"
+    columns:
+      reference: { type: "text", nullable: false }
+      order_number: { type: "text", nullable: false }
+      position: { type: "integer", nullable: false, min: 1 }
+      amount_cents: { type: "bigint", nullable: false, min: 1 }
+      cause: { type: "text", nullable: false, enum: ["delivery-refund", "line-refund"] }
+      product_code: { type: "text", nullable: true }
+      reason: { type: "text", nullable: true, enum: ["damaged", "poor-quality", "wrong-product"] }
+      granted_at: { type: "timestamptz", nullable: false }
+      paid_at: { type: "timestamptz", nullable: true }
+
+  order_history:
+    parent: "orders"
+    primary_key: ["order_number", "position"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      position: { type: "integer", nullable: false, min: 1 }
+      event: { type: "text", nullable: false }
+      occurred_at: { type: "timestamptz", nullable: false }
+
+bookkeeping_tables: ["requests", "handled_events", "outbox"]

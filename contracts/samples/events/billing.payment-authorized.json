@@ -1,0 +1,9 @@
+{
+  "event_id": "evt-0003",
+  "event_type": "payment-authorized",
+  "order_number": "O-1001",
+  "occurred_at": "2026-03-02T10:17:00Z",
+  "data": {
+    "authorized_amount_cents": 2491
+  }
+}

@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 SPECCTL := cargo run --quiet --package specctl --
 
-.PHONY: check fmt lint test okf-check profile-check extract-check
+.PHONY: check fmt lint test okf-check profile-check contracts-check extract-check
 
 check: fmt lint test
 	$(SPECCTL) check
@@ -20,6 +20,9 @@ okf-check:
 
 profile-check:
 	$(SPECCTL) profile check
+
+contracts-check:
+	$(SPECCTL) contracts check
 
 extract-check:
 	$(SPECCTL) extract-check

@@ -1,0 +1,6 @@
+{
+  "kind": "pay-out",
+  "order_number": "O-1001",
+  "refund_reference": "REF-1",
+  "amount_cents": 109
+}

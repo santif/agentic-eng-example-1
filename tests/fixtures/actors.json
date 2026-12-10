@@ -1,0 +1,28 @@
+{
+  "customer": {
+    "role": "customer",
+    "sub": "CUST-1",
+    "email": "ada@example.com"
+  },
+  "other_customer": {
+    "role": "customer",
+    "sub": "CUST-2",
+    "email": "grace@example.com"
+  },
+  "merchandiser": {
+    "role": "merchandiser",
+    "sub": "M-1"
+  },
+  "picker": {
+    "role": "picker",
+    "sub": "P-1"
+  },
+  "carrier": {
+    "role": "carrier",
+    "sub": "C-1"
+  },
+  "other_carrier": {
+    "role": "carrier",
+    "sub": "C-2"
+  }
+}

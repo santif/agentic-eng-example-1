@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "billing.payment-refunded.schema.json",
+  "title": "Payment Refunded",
+  "x-spec-topic": "billing.payment-refunded",
+  "x-spec-publisher": "billing",
+  "x-spec-consumers": [
+    "ordering",
+    "notifications"
+  ],
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "order_number",
+    "occurred_at",
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "event_type": {
+      "type": "string",
+      "const": "payment-refunded"
+    },
+    "order_number": {
+      "type": "string",
+      "minLength": 1
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "refund_reference",
+        "amount_cents",
+        "cumulative_refunded_cents"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "refund_reference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amount_cents": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cumulative_refunded_cents": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

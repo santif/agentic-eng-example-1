@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ordering.order-placed.schema.json",
+  "title": "Order Placed",
+  "x-spec-topic": "ordering.order-placed",
+  "x-spec-publisher": "ordering",
+  "x-spec-consumers": [
+    "billing",
+    "notifications"
+  ],
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "order_number",
+    "occurred_at",
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "event_type": {
+      "type": "string",
+      "const": "order-placed"
+    },
+    "order_number": {
+      "type": "string",
+      "minLength": 1
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "customer_id",
+        "customer_email",
+        "delivery_date",
+        "order_cut_off",
+        "delivery_address",
+        "lines",
+        "delivery_fee_cents",
+        "estimated_total_cents",
+        "maximum_total_cents"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "customer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customer_email": {
+          "type": "string",
+          "minLength": 1
+        },
+        "delivery_date": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "order_cut_off": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "delivery_address": {
+          "type": "object",
+          "required": [
+            "recipient_name",
+            "street_and_number",
+            "city",
+            "postcode"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "recipient_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "street_and_number": {
+              "type": "string",
+              "minLength": 1
+            },
+            "city": {
+              "type": "string",
+              "minLength": 1
+            },
+            "postcode": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "product_code",
+              "product_name",
+              "selling_method",
+              "requested_quantity",
+              "agreed_price_cents",
+              "estimated_amount_cents"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "product_code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "product_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "selling_method": {
+                "type": "string",
+                "enum": [
+                  "weighed",
+                  "unit"
+                ]
+              },
+              "requested_quantity": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "grams"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "grams": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "pieces"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "pieces": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              "agreed_price_cents": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "estimated_amount_cents": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "delivery_fee_cents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimated_total_cents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maximum_total_cents": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

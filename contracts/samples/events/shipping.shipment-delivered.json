@@ -1,0 +1,9 @@
+{
+  "event_id": "evt-0009",
+  "event_type": "shipment-delivered",
+  "order_number": "O-1001",
+  "occurred_at": "2026-03-04T11:20:00Z",
+  "data": {
+    "delivered_at": "2026-03-04T11:20:00Z"
+  }
+}

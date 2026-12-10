@@ -1,0 +1,9 @@
+{
+  "event_id": "evt-0100",
+  "event_type": "order-cancelled",
+  "order_number": "O-1002",
+  "occurred_at": "2026-03-03T19:00:00Z",
+  "data": {
+    "cancellation_reason": "customer-request"
+  }
+}

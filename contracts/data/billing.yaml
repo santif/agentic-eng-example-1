@@ -1,0 +1,94 @@
+context: "billing"
+schema: "billing"
+json_state_columns_allowed: false
+
+request_fingerprints:
+  algorithm: "sha256-hex"
+  commands:
+    - kind: "pay-for-order"
+      fields: ["order_number", "payment_method"]
+
+tables:
+  payments:
+    primary_key: ["order_number"]
+    optimistic_version_column: "version"
+    stage_column: "stage"
+    stages: ["open", "awaiting-reply", "authorized", "capturing", "voiding", "captured", "lapsed", "closed", "voided"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      version: { type: "integer", nullable: false }
+      stage: { type: "text", nullable: false }
+      customer_id: { type: "text", nullable: false }
+      maximum_total_cents: { type: "bigint", nullable: false, min: 0 }
+      order_cut_off: { type: "timestamptz", nullable: false }
+      cancellation_pending: { type: "boolean", nullable: true }
+      final_total_cents: { type: "bigint", nullable: true, min: 0 }
+      captured_cents: { type: "bigint", nullable: true, min: 0 }
+      unsettled: { type: "boolean", nullable: false }
+    stage_checks:
+      - "cancellation_pending present iff stage = awaiting-reply"
+      - "final_total_cents present iff stage = capturing"
+      - "captured_cents present iff stage = captured"
+      - "unsettled must be true whenever stage in (awaiting-reply, capturing, voiding) and false outside (awaiting-reply, capturing, voiding, captured)"
+
+  payment_attempts:
+    parent: "payments"
+    primary_key: ["order_number", "position"]
+    unique_constraints:
+      - ["identifier"]
+      - "partial unique (order_number) where stage <> 'declined'"
+    columns:
+      order_number: { type: "text", nullable: false }
+      position: { type: "integer", nullable: false, min: 1 }
+      identifier: { type: "text", nullable: false }
+      payment_method: { type: "text", nullable: false }
+      amount_cents: { type: "bigint", nullable: false, min: 0 }
+      initiated_at: { type: "timestamptz", nullable: false }
+      valid_until: { type: "timestamptz", nullable: false }
+      stage: { type: "text", nullable: false, enum: ["awaiting-reply", "authorized", "declined"] }
+      authorized_at: { type: "timestamptz", nullable: true }
+      decline_reason: { type: "text", nullable: true }
+      declined_at: { type: "timestamptz", nullable: true }
+    stage_checks:
+      - "authorized_at present iff stage = authorized"
+      - "decline_reason and declined_at present iff stage = declined"
+      - "valid_until >= initiated_at"
+
+  refunds:
+    parent: "payments"
+    primary_key: ["order_number", "reference"]
+    unique_constraints:
+      - ["order_number", "state", "position"]
+    columns:
+      order_number: { type: "text", nullable: false }
+      reference: { type: "text", nullable: false }
+      state: { type: "text", nullable: false, enum: ["held", "pending", "paid", "failed"] }
+      position: { type: "integer", nullable: false, min: 1 }
+      amount_cents: { type: "bigint", nullable: false, min: 0 }
+
+  escalations:
+    unique_constraints:
+      - "partial unique (kind, order_number) where refund_reference is null"
+      - "partial unique (kind, refund_reference) where refund_reference is not null"
+    columns:
+      kind:
+        type: "text"
+        nullable: false
+        enum:
+          - "cancelled-after-capture"
+          - "capture-above-authorization"
+          - "refund-above-capture"
+          - "refund-on-uncaptured-payment"
+          - "provider-instruction-failed"
+          - "provider-instruction-conflict"
+      order_number: { type: "text", nullable: false }
+      final_total_cents: { type: "bigint", nullable: true }
+      authorized_cents: { type: "bigint", nullable: true }
+      refund_reference: { type: "text", nullable: true }
+      refund_cents: { type: "bigint", nullable: true }
+      captured_cents: { type: "bigint", nullable: true }
+      instruction_identifier: { type: "text", nullable: true }
+      detail: { type: "text", nullable: true }
+      recorded_at: { type: "timestamptz", nullable: false }
+
+bookkeeping_tables: ["requests", "handled_events", "outbox"]

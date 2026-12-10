@@ -1,0 +1,22 @@
+{
+  "lines": [
+    {
+      "product_code": "PEAR-CONF",
+      "picked_quantity": {
+        "grams": 540
+      }
+    },
+    {
+      "product_code": "APPL-GALA",
+      "picked_quantity": {
+        "grams": 0
+      }
+    },
+    {
+      "product_code": "OIL-OLIV-1L",
+      "picked_quantity": {
+        "pieces": 2
+      }
+    }
+  ]
+}

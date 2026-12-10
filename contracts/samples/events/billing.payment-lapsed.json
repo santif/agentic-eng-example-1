@@ -1,0 +1,7 @@
+{
+  "event_id": "evt-0300",
+  "event_type": "payment-lapsed",
+  "order_number": "O-1004",
+  "occurred_at": "2026-03-03T20:00:00Z",
+  "data": {}
+}

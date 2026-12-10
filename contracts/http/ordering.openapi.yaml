@@ -1,0 +1,491 @@
+openapi: "3.1.0"
+info:
+  title: "Ordering Context HTTP API"
+  version: "1.0.0"
+  description: "Commercial orders, product catalogue administration, cancellations, line refunds, and customer tracking view."
+paths:
+  /ordering/orders:
+    post:
+      operationId: placeOrder
+      x-spec-use-case: "UC-001"
+      x-spec-refusals:
+        - "request-unreadable"
+        - "request-identifier-blank"
+        - "requester-not-identified"
+        - "request-identifier-conflict"
+        - "order-request-invalid"
+        - "below-minimum-order-value"
+        - "ordering-unavailable"
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaceOrderRequest"
+      responses:
+        "201":
+          description: "Order placed (or idempotent replay)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlacedOrderResponse"
+        "400":
+          description: "Unreadable JSON or blank Idempotency-Key."
+        "401":
+          description: "Requester not identified."
+        "409":
+          description: "Request identifier conflict."
+        "415":
+          description: "Unsupported media type."
+        "422":
+          description: "Order validation failure or below minimum order value."
+        "503":
+          description: "Ordering unavailable."
+
+  /ordering/orders/{order_number}:
+    get:
+      operationId: trackOrder
+      x-spec-use-case: "UC-010"
+      x-spec-refusals:
+        - "requester-not-identified"
+        - "order-not-found"
+        - "ordering-unavailable"
+      parameters:
+        - $ref: "#/components/parameters/OrderNumber"
+      responses:
+        "200":
+          description: "Consolidated customer order tracking view."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderViewResponse"
+        "401":
+          description: "Requester not identified."
+        "404":
+          description: "Order not found or owned by another customer."
+        "503":
+          description: "Ordering unavailable."
+
+  /ordering/orders/{order_number}/cancellation:
+    put:
+      operationId: cancelOrder
+      x-spec-use-case: "UC-003"
+      x-spec-refusals:
+        - "request-identifier-blank"
+        - "requester-not-identified"
+        - "order-not-found"
+        - "order-cut-off-reached"
+        - "order-stage-too-late"
+        - "request-identifier-conflict"
+        - "ordering-unavailable"
+      parameters:
+        - $ref: "#/components/parameters/OrderNumber"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: "Order cancelled at 0.00 customer charge."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancellationResponse"
+        "400":
+          description: "Blank Idempotency-Key."
+        "401":
+          description: "Requester not identified."
+        "404":
+          description: "Order not found."
+        "409":
+          description: "Cut-off reached, stage too late, or request conflict."
+        "503":
+          description: "Ordering unavailable."
+
+  /ordering/orders/{order_number}/line-refunds:
+    post:
+      operationId: requestLineRefund
+      x-spec-use-case: "UC-009"
+      x-spec-refusals:
+        - "request-unreadable"
+        - "request-identifier-blank"
+        - "requester-not-identified"
+        - "order-not-found"
+        - "order-not-delivered"
+        - "outside-refund-window"
+        - "nothing-charged"
+        - "line-already-refunded"
+        - "request-identifier-conflict"
+        - "refund-reason-unknown"
+        - "product-not-on-order"
+        - "ordering-unavailable"
+      parameters:
+        - $ref: "#/components/parameters/OrderNumber"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LineRefundRequest"
+      responses:
+        "201":
+          description: "Line refund granted."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefundResponse"
+        "400":
+          description: "Unreadable JSON or blank Idempotency-Key."
+        "401":
+          description: "Requester not identified."
+        "404":
+          description: "Order not found."
+        "409":
+          description: "Not delivered, outside 48h window, 0.00 line, already refunded, or request conflict."
+        "415":
+          description: "Unsupported media type."
+        "422":
+          description: "Unknown refund reason or product not on order."
+        "503":
+          description: "Ordering unavailable."
+
+  /ordering/products:
+    post:
+      operationId: addProduct
+      x-spec-use-case: "UC-011"
+      x-spec-refusals:
+        - "request-unreadable"
+        - "request-identifier-blank"
+        - "requester-not-identified"
+        - "product-code-taken"
+        - "request-identifier-conflict"
+        - "product-code-blank"
+        - "product-name-blank"
+        - "selling-method-unknown"
+        - "product-price-below-one-cent"
+        - "ordering-unavailable"
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddProductRequest"
+      responses:
+        "201":
+          description: "Product added to catalogue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductConfirmationResponse"
+        "400":
+          description: "Unreadable JSON or blank Idempotency-Key."
+        "401":
+          description: "Requester not identified."
+        "409":
+          description: "Product code taken or request conflict."
+        "415":
+          description: "Unsupported media type."
+        "422":
+          description: "Invalid product fields."
+        "503":
+          description: "Ordering unavailable."
+
+  /ordering/products/{code}/price:
+    put:
+      operationId: setProductPrice
+      x-spec-use-case: "UC-012"
+      x-spec-refusals:
+        - "request-unreadable"
+        - "request-identifier-blank"
+        - "requester-not-identified"
+        - "product-not-found"
+        - "request-identifier-conflict"
+        - "product-price-below-one-cent"
+        - "ordering-unavailable"
+      parameters:
+        - $ref: "#/components/parameters/ProductCode"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProductPriceRequest"
+      responses:
+        "200":
+          description: "Product price updated."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductConfirmationResponse"
+        "400":
+          description: "Unreadable JSON or blank Idempotency-Key."
+        "401":
+          description: "Requester not identified."
+        "404":
+          description: "Product not found."
+        "409":
+          description: "Request identifier conflict."
+        "415":
+          description: "Unsupported media type."
+        "422":
+          description: "Price below one cent."
+        "503":
+          description: "Ordering unavailable."
+
+  /ordering/products/{code}/offer-status:
+    put:
+      operationId: changeOfferStatus
+      x-spec-use-case: "UC-013"
+      x-spec-refusals:
+        - "request-unreadable"
+        - "request-identifier-blank"
+        - "requester-not-identified"
+        - "product-not-found"
+        - "request-identifier-conflict"
+        - "offer-status-unknown"
+        - "ordering-unavailable"
+      parameters:
+        - $ref: "#/components/parameters/ProductCode"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OfferStatusRequest"
+      responses:
+        "200":
+          description: "Product offer status updated."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductConfirmationResponse"
+        "400":
+          description: "Unreadable JSON or blank Idempotency-Key."
+        "401":
+          description: "Requester not identified."
+        "404":
+          description: "Product not found."
+        "409":
+          description: "Request identifier conflict."
+        "415":
+          description: "Unsupported media type."
+        "422":
+          description: "Unknown offer status."
+        "503":
+          description: "Ordering unavailable."
+
+components:
+  parameters:
+    IdempotencyKey:
+      name: "Idempotency-Key"
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    OrderNumber:
+      name: "order_number"
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    ProductCode:
+      name: "code"
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+  schemas:
+    Quantity:
+      oneOf:
+        - type: object
+          required: ["grams"]
+          additionalProperties: false
+          properties:
+            grams:
+              type: integer
+              minimum: 0
+        - type: object
+          required: ["pieces"]
+          additionalProperties: false
+          properties:
+            pieces:
+              type: integer
+              minimum: 0
+    Address:
+      type: object
+      required: ["recipient_name", "street_and_number", "city", "postcode"]
+      additionalProperties: false
+      properties:
+        recipient_name: { type: string, minLength: 1 }
+        street_and_number: { type: string, minLength: 1 }
+        city: { type: string, minLength: 1 }
+        postcode: { type: string, minLength: 1 }
+    PlaceOrderRequest:
+      type: object
+      required: ["delivery_date", "delivery_address", "lines"]
+      additionalProperties: false
+      properties:
+        delivery_date: { type: string, format: date }
+        delivery_address: { $ref: "#/components/schemas/Address" }
+        lines:
+          type: array
+          items:
+            type: object
+            required: ["product_code", "requested_quantity"]
+            additionalProperties: false
+            properties:
+              product_code: { type: string }
+              requested_quantity: { $ref: "#/components/schemas/Quantity" }
+    PlacedOrderResponse:
+      type: object
+      required: ["order_number", "lines", "delivery_fee_cents", "estimated_total_cents", "maximum_total_cents", "order_cut_off"]
+      additionalProperties: false
+      properties:
+        order_number: { type: string, minLength: 1 }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: ["product_code", "product_name", "requested_quantity", "agreed_price_cents", "estimated_amount_cents"]
+            additionalProperties: false
+            properties:
+              product_code: { type: string, minLength: 1 }
+              product_name: { type: string, minLength: 1 }
+              requested_quantity: { $ref: "#/components/schemas/Quantity" }
+              agreed_price_cents: { type: integer, minimum: 1 }
+              estimated_amount_cents: { type: integer, minimum: 0 }
+        delivery_fee_cents: { type: integer, minimum: 0 }
+        estimated_total_cents: { type: integer, minimum: 0 }
+        maximum_total_cents: { type: integer, minimum: 0 }
+        order_cut_off: { type: string, format: date-time }
+    CancellationResponse:
+      type: object
+      required: ["order_number", "cancellation_reason", "charged_cents"]
+      additionalProperties: false
+      properties:
+        order_number: { type: string, minLength: 1 }
+        cancellation_reason: { type: string, enum: ["customer-request", "payment-lapsed", "shipment-unfulfillable"] }
+        charged_cents: { type: integer, const: 0 }
+    LineRefundRequest:
+      type: object
+      required: ["product_code", "reason"]
+      additionalProperties: false
+      properties:
+        product_code: { type: string, minLength: 1 }
+        reason: { type: string, enum: ["damaged", "poor-quality", "wrong-product"] }
+    RefundResponse:
+      type: object
+      required: ["reference", "amount_cents", "cause", "stage"]
+      additionalProperties: false
+      properties:
+        reference: { type: string, minLength: 1 }
+        amount_cents: { type: integer, minimum: 1 }
+        cause: { type: string, enum: ["delivery-refund", "line-refund"] }
+        product_code: { type: string, minLength: 1 }
+        reason: { type: string, enum: ["damaged", "poor-quality", "wrong-product"] }
+        stage: { type: string, enum: ["granted", "paid"] }
+    OrderViewResponse:
+      type: object
+      required: ["order_number", "stage", "delivery_date", "delivery_address", "order_cut_off", "can_be_cancelled", "lines", "totals", "payment", "refunds", "history"]
+      additionalProperties: false
+      properties:
+        order_number: { type: string, minLength: 1 }
+        stage: { type: string, enum: ["awaiting-payment", "confirmed", "finalized", "dispatched", "delivered", "undelivered", "cancelled"] }
+        cancellation_reason: { type: string, enum: ["customer-request", "payment-lapsed", "shipment-unfulfillable"] }
+        delivery_date: { type: string, format: date }
+        delivery_address: { $ref: "#/components/schemas/Address" }
+        order_cut_off: { type: string, format: date-time }
+        can_be_cancelled: { type: boolean }
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: ["product_code", "product_name", "requested_quantity", "agreed_price_cents", "estimated_amount_cents"]
+            additionalProperties: false
+            properties:
+              product_code: { type: string, minLength: 1 }
+              product_name: { type: string, minLength: 1 }
+              requested_quantity: { $ref: "#/components/schemas/Quantity" }
+              agreed_price_cents: { type: integer, minimum: 1 }
+              estimated_amount_cents: { type: integer, minimum: 0 }
+              picked_quantity: { $ref: "#/components/schemas/Quantity" }
+              final_amount_cents: { type: integer, minimum: 0 }
+        totals:
+          type: object
+          required: ["delivery_fee_cents", "estimated_total_cents", "maximum_total_cents"]
+          additionalProperties: false
+          properties:
+            delivery_fee_cents: { type: integer, minimum: 0 }
+            estimated_total_cents: { type: integer, minimum: 0 }
+            maximum_total_cents: { type: integer, minimum: 0 }
+            final_total_cents: { type: integer, minimum: 0 }
+        payment:
+          type: object
+          required: ["status", "refunded_cents"]
+          additionalProperties: false
+          properties:
+            status: { type: string, enum: ["open", "authorized", "captured", "voided", "closed-at-zero"] }
+            latest_decline_reason: { type: string, minLength: 1 }
+            authorized_cents: { type: integer, minimum: 0 }
+            captured_cents: { type: integer, minimum: 0 }
+            released_cents: { type: integer, minimum: 0 }
+            refunded_cents: { type: integer, minimum: 0 }
+        shipment:
+          type: object
+          required: ["carrier_id", "tracking_number"]
+          additionalProperties: false
+          properties:
+            carrier_id: { type: string, minLength: 1 }
+            tracking_number: { type: string, minLength: 1 }
+            outcome: { type: string, enum: ["delivered", "failed"] }
+            delivered_at: { type: string, format: date-time }
+            failure_reason: { type: string, enum: ["recipient-absent", "parcel-damaged", "parcel-lost"] }
+        refunds:
+          type: array
+          items: { $ref: "#/components/schemas/RefundResponse" }
+        history:
+          type: array
+          items:
+            type: object
+            required: ["event", "occurred_at"]
+            additionalProperties: false
+            properties:
+              event: { type: string, minLength: 1 }
+              occurred_at: { type: string, format: date-time }
+        latest_event_at: { type: string, format: date-time }
+    AddProductRequest:
+      type: object
+      required: ["code", "name", "selling_method", "price_cents"]
+      additionalProperties: false
+      properties:
+        code: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1 }
+        selling_method: { type: string, enum: ["weighed", "unit"] }
+        price_cents: { type: integer, minimum: 1 }
+    ProductPriceRequest:
+      type: object
+      required: ["price_cents"]
+      additionalProperties: false
+      properties:
+        price_cents: { type: integer, minimum: 1 }
+    OfferStatusRequest:
+      type: object
+      required: ["offer_status"]
+      additionalProperties: false
+      properties:
+        offer_status: { type: string, enum: ["on-offer", "withdrawn"] }
+    ProductConfirmationResponse:
+      type: object
+      required: ["product_code"]
+      additionalProperties: false
+      properties:
+        product_code: { type: string, minLength: 1 }

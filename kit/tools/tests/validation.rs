@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use specctl::config::WorkspacePaths;
-use specctl::{extract, okf, profile};
+use specctl::{contracts, extract, okf, profile};
 
 struct TempWorkspace(PathBuf);
 
@@ -581,5 +581,146 @@ generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
         prof.iter()
             .any(|e| e.contains("UC-001") && e.contains("FR-ALP-001")),
         "expected reverse FR traceability error, got: {prof:?}"
+    );
+}
+
+#[test]
+fn contracts_check_catches_bad_samples_jsonb_columns_and_missing_edge_routes() {
+    let tmp = TempWorkspace::new("contracts");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic multi-context domain for contract checks."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+"#,
+    );
+
+    tmp.write(
+        "contracts/refusals.yaml",
+        r#"version: "1.0"
+refusals:
+  request-unreadable: { status: 400, description: "Bad JSON." }
+  requester-not-identified: { status: 401, description: "No identity." }
+  not-authenticated: { status: 401, description: "No token." }
+"#,
+    );
+
+    tmp.write(
+        "contracts/edge.yaml",
+        r#"version: "1.0"
+roles:
+  submitter: { headers: { x-submitter-id: "sub" } }
+uniform_malformed_input:
+  unreadable_json_status: 400
+  unreadable_json_refusal: "request-unreadable"
+  missing_identity_status: 401
+  missing_identity_refusal: "requester-not-identified"
+edge_refusals:
+  - { code: "not-authenticated", status: 401 }
+routes: []
+"#,
+    );
+
+    tmp.write(
+        "contracts/http/alpha.openapi.yaml",
+        r#"openapi: "3.1.0"
+info: { title: "Alpha API", version: "1.0.0" }
+paths:
+  /alpha/tickets:
+    post:
+      operationId: submitTicket
+      x-spec-use-case: "UC-001"
+      x-spec-refusals: ["unknown-refusal-code"]
+      responses:
+        "201": { description: "Created" }
+components:
+  schemas:
+    Ticket:
+      type: object
+      required: ["id", "created_at"]
+      additionalProperties: false
+      properties:
+        id: { type: string, minLength: 1 }
+        created_at: { type: string, format: date-time }
+"#,
+    );
+
+    tmp.write(
+        "contracts/events/envelope.schema.json",
+        r#"{"type":"object","required":["event_id","event_type","subject_id","occurred_at","data"]}"#,
+    );
+    tmp.write(
+        "contracts/data/alpha.yaml",
+        r#"context: "alpha"
+json_state_columns_allowed: false
+tables:
+  tickets:
+    columns:
+      id: { type: "text" }
+      blob: { type: "jsonb" }
+"#,
+    );
+    tmp.write(
+        "contracts/data/beta.yaml",
+        r#"context: "beta"
+json_state_columns_allowed: false
+tables: {}
+"#,
+    );
+    tmp.write(
+        "contracts/samples/http/bad-ticket.json",
+        r#"{"id":"T-1","created_at":"2026-03-02T10:15:00+02:00","extra":true}"#,
+    );
+    tmp.write(
+        "contracts/samples/manifest.json",
+        r#"{"samples":[{"file":"http/bad-ticket.json","kind":"openapi","spec":"http/alpha.openapi.yaml","schema":"Ticket"}]}"#,
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let errs = contracts::check_contracts(&ws).expect("contracts check");
+
+    assert!(
+        errs.iter().any(|e| e.contains("unknown-refusal-code")),
+        "expected unknown refusal error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("missing edge policy")),
+        "expected missing edge route error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("forbidden type 'jsonb'")),
+        "expected jsonb column error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("whole-second RFC 3339 UTC")),
+        "expected non-UTC timestamp error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("unexpected additional property")),
+        "expected additionalProperties error, got: {errs:?}"
     );
 }

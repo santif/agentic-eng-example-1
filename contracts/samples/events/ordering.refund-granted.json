@@ -1,0 +1,13 @@
+{
+  "event_id": "evt-0010",
+  "event_type": "refund-granted",
+  "order_number": "O-1001",
+  "occurred_at": "2026-03-05T09:00:00Z",
+  "data": {
+    "refund_reference": "REF-1",
+    "amount_cents": 109,
+    "cause": "line-refund",
+    "product_code": "PEAR-CONF",
+    "refund_reason": "poor-quality"
+  }
+}

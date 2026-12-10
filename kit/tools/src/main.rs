@@ -5,7 +5,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use specctl::config::WorkspacePaths;
-use specctl::{extract, okf, profile};
+use specctl::{contracts, extract, okf, profile};
 
 #[derive(Parser)]
 #[command(
@@ -32,6 +32,11 @@ enum Commands {
     Profile {
         #[command(subcommand)]
         action: ProfileAction,
+    },
+    /// Machine-readable interface, edge, refusal, event, data, and sample contract validation.
+    Contracts {
+        #[command(subcommand)]
+        action: ContractsAction,
     },
     /// Verify kit/ purity, self-contained manifests, and standalone compilation.
     ExtractCheck,
@@ -68,6 +73,12 @@ enum OkfAction {
 #[derive(Subcommand)]
 enum ProfileAction {
     /// Check bundle documents against the domain profile and bidirectional traceability.
+    Check,
+}
+
+#[derive(Subcommand)]
+enum ContractsAction {
+    /// Validate OpenAPI, edge, refusal, event JSON Schema, relational data, and golden sample contracts.
     Check,
 }
 
@@ -121,6 +132,12 @@ fn run() -> Result<bool> {
                 report_gate("profile check", &errors)
             }
         },
+        Commands::Contracts { action } => match action {
+            ContractsAction::Check => {
+                let errors = contracts::check_contracts(&ws)?;
+                report_gate("contracts check", &errors)
+            }
+        },
         Commands::ExtractCheck => {
             let errors = extract::check_extraction(&ws)?;
             report_gate("extract-check", &errors)
@@ -132,6 +149,9 @@ fn run() -> Result<bool> {
 
             let profile_errors = profile::check_profile(&ws)?;
             all_ok &= report_gate("profile check", &profile_errors)?;
+
+            let contracts_errors = contracts::check_contracts(&ws)?;
+            all_ok &= report_gate("contracts check", &contracts_errors)?;
 
             let extract_errors = extract::check_extraction(&ws)?;
             all_ok &= report_gate("extract-check", &extract_errors)?;
