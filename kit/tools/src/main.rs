@@ -1,0 +1,155 @@
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+use specctl::config::WorkspacePaths;
+use specctl::{extract, okf, profile};
+
+#[derive(Parser)]
+#[command(
+    name = "specctl",
+    about = "Project-agnostic CLI for OKF v0.3, domain profiles, extraction checks, and verification."
+)]
+struct Cli {
+    /// Repository root directory (defaults to searching upward for project.toml).
+    #[arg(long, global = true)]
+    root: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// OKF v0.3 structural validation, status, and verification stamping.
+    Okf {
+        #[command(subcommand)]
+        action: OkfAction,
+    },
+    /// Domain specification profile validation against kit/kb-profile and project.toml.
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
+    /// Verify kit/ purity, self-contained manifests, and standalone compilation.
+    ExtractCheck,
+    /// Run all active verification gates (Definition of Done).
+    Check,
+}
+
+#[derive(Subcommand)]
+enum OkfAction {
+    /// Check OKF v0.3 conformity of the bundle or specific paths.
+    Check { paths: Vec<PathBuf> },
+    /// Report verification status counts grouped by directory or document type.
+    Status {
+        #[arg(long, default_value = "dir")]
+        group_by: String,
+        #[arg(short, long)]
+        verbose: bool,
+        paths: Vec<PathBuf>,
+    },
+    /// Record a verified timestamp entry (human:<id> or process:<attester>).
+    Stamp {
+        #[arg(long)]
+        by: String,
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+        paths: Vec<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfileAction {
+    /// Check bundle documents against the domain profile and bidirectional traceability.
+    Check,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<bool> {
+    let cli = Cli::parse();
+    let start = match cli.root {
+        Some(p) => p,
+        None => std::env::current_dir()?,
+    };
+    let ws = WorkspacePaths::load(&start)?;
+
+    match cli.command {
+        Commands::Okf { action } => match action {
+            OkfAction::Check { paths } => {
+                let scan = okf::check_bundle(&ws, &paths)?;
+                report_gate("okf check", &scan.errors)
+            }
+            OkfAction::Status {
+                group_by,
+                verbose,
+                paths,
+            } => {
+                okf::print_status(&ws, &group_by, verbose, &paths)?;
+                Ok(true)
+            }
+            OkfAction::Stamp {
+                by,
+                at,
+                status,
+                dry_run,
+                paths,
+            } => {
+                okf::stamp_targets(&ws, &by, at.as_deref(), status.as_deref(), dry_run, &paths)?;
+                Ok(true)
+            }
+        },
+        Commands::Profile { action } => match action {
+            ProfileAction::Check => {
+                let errors = profile::check_profile(&ws)?;
+                report_gate("profile check", &errors)
+            }
+        },
+        Commands::ExtractCheck => {
+            let errors = extract::check_extraction(&ws)?;
+            report_gate("extract-check", &errors)
+        }
+        Commands::Check => {
+            let mut all_ok = true;
+            let okf_scan = okf::check_bundle(&ws, &[])?;
+            all_ok &= report_gate("okf check", &okf_scan.errors)?;
+
+            let profile_errors = profile::check_profile(&ws)?;
+            all_ok &= report_gate("profile check", &profile_errors)?;
+
+            let extract_errors = extract::check_extraction(&ws)?;
+            all_ok &= report_gate("extract-check", &extract_errors)?;
+
+            Ok(all_ok)
+        }
+    }
+}
+
+fn report_gate(name: &str, errors: &[String]) -> Result<bool> {
+    if errors.is_empty() {
+        println!("[OK] {name}");
+        Ok(true)
+    } else {
+        eprintln!("[FAIL] {name} ({} error(s)):", errors.len());
+        for err in errors {
+            eprintln!("  - {err}");
+        }
+        Ok(false)
+    }
+}

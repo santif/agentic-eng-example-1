@@ -1,0 +1,248 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use walkdir::WalkDir;
+
+use crate::config::WorkspacePaths;
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
+    let kit_dir = ws.kit_dir();
+    if !kit_dir.is_dir() {
+        bail!("kit directory does not exist: {}", kit_dir.display());
+    }
+
+    let mut errors = Vec::new();
+
+    // 1. Purity check: zero forbidden project terms or ID prefixes inside kit/
+    check_purity(&kit_dir, ws, &mut errors)?;
+
+    // 2. Self-contained Rust Cargo.toml check (no `.workspace = true`)
+    let (rust_lib_crates, has_tools) = check_cargo_manifests(&kit_dir, &mut errors)?;
+
+    if !errors.is_empty() {
+        return Ok(errors);
+    }
+
+    // 3. Isolated temporary extraction build & test
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let scratch_root =
+        std::env::temp_dir().join(format!("specctl-extract-{}-{nonce}", std::process::id()));
+    fs::create_dir_all(&scratch_root)?;
+    let _guard = TempDirGuard(scratch_root.clone());
+
+    let copied_kit = scratch_root.join("kit");
+    copy_dir_filtered(&kit_dir, &copied_kit)?;
+
+    // Copy Cargo.lock if present so offline/reproducible builds resolve cleanly
+    let lock_src = ws.root.join("Cargo.lock");
+    if lock_src.is_file() {
+        fs::copy(&lock_src, scratch_root.join("Cargo.lock"))?;
+    }
+
+    // Build standalone workspace manifest
+    let mut members = Vec::new();
+    if has_tools {
+        members.push("\"kit/tools\"".to_owned());
+    }
+    for rel in &rust_lib_crates {
+        members.push(format!("\"kit/{rel}\""));
+    }
+
+    if !rust_lib_crates.is_empty() {
+        // Synthesize an independent consumer crate verifying external usage
+        let consumer_dir = scratch_root.join("independent-consumer");
+        fs::create_dir_all(consumer_dir.join("src"))?;
+        let mut deps = String::new();
+        for rel in &rust_lib_crates {
+            let pkg_name = read_cargo_package_name(&copied_kit.join(rel))?;
+            deps.push_str(&format!("{pkg_name} = {{ path = \"../kit/{rel}\" }}\n"));
+        }
+        fs::write(
+            consumer_dir.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"independent-consumer\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{deps}"
+            ),
+        )?;
+        fs::write(consumer_dir.join("src/main.rs"), "fn main() {}\n")?;
+        members.push("\"independent-consumer\"".to_owned());
+    }
+
+    if !members.is_empty() {
+        let workspace_toml = format!(
+            "[workspace]\nresolver = \"3\"\nmembers = [\n    {}\n]\n",
+            members.join(",\n    ")
+        );
+        fs::write(scratch_root.join("Cargo.toml"), workspace_toml)?;
+
+        let status = Command::new("cargo")
+            .args(["test", "--workspace", "--offline"])
+            .current_dir(&scratch_root)
+            .env("CARGO_TARGET_DIR", scratch_root.join("target"))
+            .status()
+            .context("failed to invoke cargo for standalone extraction test")?;
+        if !status.success() {
+            errors.push("standalone extraction `cargo test --workspace` failed".to_owned());
+        }
+    }
+
+    // 4. Standalone Gleam package checks if kit/gleam/* exists
+    let gleam_dir = copied_kit.join("gleam");
+    if gleam_dir.is_dir() {
+        for entry in fs::read_dir(&gleam_dir)? {
+            let entry = entry?;
+            let pkg_dir = entry.path();
+            if pkg_dir.is_dir() && pkg_dir.join("gleam.toml").is_file() {
+                let status = Command::new("gleam")
+                    .arg("test")
+                    .current_dir(&pkg_dir)
+                    .status()
+                    .with_context(|| {
+                        format!("failed to run `gleam test` in {}", pkg_dir.display())
+                    })?;
+                if !status.success() {
+                    errors.push(format!(
+                        "standalone extraction `gleam test` failed for kit/gleam/{}",
+                        entry.file_name().to_string_lossy()
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(errors)
+}
+
+fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -> Result<()> {
+    let terms: Vec<String> = ws
+        .project
+        .purity
+        .forbidden_terms
+        .iter()
+        .map(|t| t.to_lowercase())
+        .collect();
+    let prefixes = &ws.project.purity.forbidden_id_prefixes;
+
+    for entry in WalkDir::new(kit_dir)
+        .into_iter()
+        .filter_entry(|e| !should_skip_dir(e.path()))
+    {
+        let entry = entry?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(content) = fs::read_to_string(path) else {
+            continue; // skip binary files
+        };
+        let rel = crate::okf::rel_posix(kit_dir, path);
+        for (idx, line) in content.lines().enumerate() {
+            let lower = line.to_lowercase();
+            for term in &terms {
+                if lower.contains(term) {
+                    errors.push(format!(
+                        "kit/{rel}:{}: forbidden project term '{term}' found inside kit/",
+                        idx + 1
+                    ));
+                }
+            }
+            for prefix in prefixes {
+                if line.contains(prefix) {
+                    errors.push(format!(
+                        "kit/{rel}:{}: forbidden project identifier prefix '{prefix}' found inside kit/",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_cargo_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<(Vec<String>, bool)> {
+    let mut rust_libs = Vec::new();
+    let mut has_tools = false;
+
+    for entry in WalkDir::new(kit_dir)
+        .into_iter()
+        .filter_entry(|e| !should_skip_dir(e.path()))
+    {
+        let entry = entry?;
+        if entry.file_type().is_file() && entry.file_name() == "Cargo.toml" {
+            let path = entry.path();
+            let content = fs::read_to_string(path)?;
+            let rel_dir = crate::okf::rel_posix(kit_dir, path.parent().unwrap_or(kit_dir));
+            for (idx, line) in content.lines().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with('#') {
+                    continue;
+                }
+                if trimmed.contains(".workspace = true")
+                    || trimmed.contains(".workspace=true")
+                    || trimmed.contains("workspace = true")
+                    || trimmed.contains("workspace=true")
+                {
+                    errors.push(format!(
+                        "kit/{rel_dir}/Cargo.toml:{}: kit crates must be self-contained and must not inherit from the root workspace",
+                        idx + 1
+                    ));
+                }
+            }
+            if rel_dir == "tools" {
+                has_tools = true;
+            } else if rel_dir.starts_with("rust/") {
+                rust_libs.push(rel_dir);
+            }
+        }
+    }
+    rust_libs.sort();
+    Ok((rust_libs, has_tools))
+}
+
+fn read_cargo_package_name(crate_dir: &Path) -> Result<String> {
+    let src = fs::read_to_string(crate_dir.join("Cargo.toml"))?;
+    let val: toml::Value = toml::from_str(&src)?;
+    let name = val
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(toml::Value::as_str)
+        .context("missing [package].name in Cargo.toml")?;
+    Ok(name.to_owned())
+}
+
+fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let p = entry.path();
+        if should_skip_dir(&p) {
+            continue;
+        }
+        let target = dst.join(entry.file_name());
+        if p.is_dir() {
+            copy_dir_filtered(&p, &target)?;
+        } else if p.is_file() {
+            fs::copy(&p, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn should_skip_dir(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| matches!(n, "target" | "build" | ".git"))
+}

@@ -1,0 +1,8 @@
+/target
+/design/build
+.env
+*.local
+/tests/e2e/.build/
+/tests/.shop.lock
+/tests/acceptance/reports/*
+!/tests/acceptance/reports/.gitkeep

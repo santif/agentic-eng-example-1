@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = [
+    "kit/tools",
+]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+
+[profile.dev-image]
+inherits = "dev"
+debug = false
+incremental = false
