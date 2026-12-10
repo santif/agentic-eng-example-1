@@ -477,7 +477,7 @@ fn extract_check_catches_forbidden_terms_and_workspace_inheritance() {
     seed_valid_workspace(&tmp);
     tmp.write(
         "kit/leaked.txt",
-        "This mentions secret-widget by mistake.\n",
+        "pub enum SecretWidgetStatus { Active }\n// plural: secret_widgets\n",
     );
     tmp.write(
         "kit/rust/demo/Cargo.toml",
@@ -487,8 +487,12 @@ fn extract_check_catches_forbidden_terms_and_workspace_inheritance() {
     let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
     let errors = extract::check_extraction(&ws).expect("extract check");
     assert!(
-        errors.iter().any(|e| e.contains("secret_widget")),
-        "expected normalized purity violation, got: {errors:?}"
+        errors
+            .iter()
+            .filter(|e| e.contains("secret_widget"))
+            .count()
+            == 2,
+        "expected CamelCase and plural purity violations, got: {errors:?}"
     );
     assert!(
         errors.iter().any(|e| e.contains("must be self-contained")),

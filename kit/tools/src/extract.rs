@@ -152,7 +152,7 @@ fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -
         for (idx, line) in content.lines().enumerate() {
             let norm_line = normalize_term(line);
             for (raw_term, norm_term) in &terms {
-                if contains_whole_phrase(&norm_line, norm_term) {
+                if !norm_term.is_empty() && norm_line.contains(norm_term) {
                     errors.push(format!(
                         "kit/{rel}:{}: forbidden project term '{raw_term}' found inside kit/",
                         idx + 1
@@ -172,28 +172,25 @@ fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -
     Ok(())
 }
 
+/// Splits CamelCase boundaries and replaces non-alphanumeric separators with single spaces,
+/// lowercasing everything so `WidgetStatus`, `widgets`, `item_code`, and `item-code`
+/// all normalize consistently for substring detection.
 fn normalize_term(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                ' '
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut prev_lower_or_digit = false;
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if ch.is_ascii_uppercase() && prev_lower_or_digit {
+                out.push(' ');
             }
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn contains_whole_phrase(haystack: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return false;
+            out.push(ch.to_ascii_lowercase());
+            prev_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        } else {
+            out.push(' ');
+            prev_lower_or_digit = false;
+        }
     }
-    let h = format!(" {haystack} ");
-    let n = format!(" {needle} ");
-    h.contains(&n)
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn check_cargo_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<(Vec<String>, bool)> {

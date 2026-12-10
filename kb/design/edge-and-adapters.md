@@ -4,7 +4,7 @@ title: "Edge security and external adapter contracts"
 description: "This guide specifies gateway authentication, uniform malformed-input refusals, payment provider protocol semantics, and mail delivery guarantees."
 tags: [ordering, billing, shipping, notifications, design, edge, payment, notification]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:36:00-03:00" }
 ---
 
 # Overview
@@ -27,14 +27,15 @@ Every HTTP-facing context (`Ordering`, `Billing`, `Shipping`) is exposed exclusi
 
 Billing communicates with the external [payment provider](../concepts/payment-provider.md) through the HTTP protocol specified in `contracts/external/payment-provider.openapi.yaml`, built around **permanent instruction identifiers** (`ATT-<order>-<n>`, `CAP-<order>`, `VOID-<order>`, `<refund-ref>`, see [BR-BIL-008](../rules/br-bil-008-single-charge-and-refund-execution.md)):
 
-- **Operations:** `PUT /instructions/{identifier}` (`authorize`, `capture`, `void`, `pay-out`) and `GET /instructions/{identifier}` (reconciliation inquiry).
-- **Idempotence guarantee:** Executing the same instruction identifier with identical parameters changes nothing and returns the first outcome; conflicting parameters for an existing identifier return `409 instruction-conflict`.
+- **Operations:** `PUT /instructions/{identifier}` (`authorize` with mandatory `valid_until`, `capture` which atomically releases any uncaptured remainder, `void` for full cancellation release and `0.00` finalized totals, `pay-out`) and `GET /instructions/{identifier}` (reconciliation inquiry).
+- **Idempotence & expiry guarantees:** Executing the same instruction identifier with identical parameters changes nothing and returns the first outcome; conflicting parameters return `409 instruction-conflict`. Any `authorize` `PUT` arriving at or after `valid_until` is rejected by the provider as `declined` (`"instruction expired"`).
 - **Four-way outcome taxonomy:** Every provider call maps deterministically to:
   1. `Accepted` — provider confirmed execution (`200 status=accepted`).
-  2. `Declined(reason)` — provider rejected an authorization (`200 status=declined`).
+  2. `Declined(reason)` — provider rejected the instruction (`200 status=declined`). On `authorize`, transitions attempt to `declined`; on `capture`, `void`, or `pay-out`, marks the instruction permanently failed and escalates to manual staff operations.
   3. `Unknown` (`Pending`) — provider accepted for asynchronous settlement (`202`) or timed out; Billing persists the unsettled instruction and `billing-scheduler` reconciles via `GET /instructions/{identifier}`.
   4. `Unavailable` — provider unreachable (`503` / transport failure) without confirmation; Billing persists the unsettled instruction (returning `202 processing` in [UC-002](../use-cases/uc-002-pay-for-an-order.md)) so `billing-scheduler` reconciles via `GET /instructions/{identifier}`.
-- **Inquiry `404 instruction-unknown` recovery:** When `GET /instructions/{identifier}` returns `404`, the provider never received the instruction. For `capture`, `void`, and `pay-out`, `billing-scheduler` re-issues `PUT /instructions/{identifier}` under the same ID. For `authorize`, `billing-scheduler` re-issues `PUT` while `now < order cut-off` and no cancellation is pending, or settles the attempt as `declined` (`"provider unavailable"`) once cut-off or pending cancellation owns settlement ([ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)).
+- **Non-retryable defects (`409`, `400`, `401`, `422`):** `409 instruction-conflict` and client/auth errors (`400`, `401`, `422`) never retry blindly; Billing preserves payment state and records an operational escalation.
+- **Safe `404 instruction-unknown` recovery:** For `capture`, `void`, and `pay-out`, `billing-scheduler` re-issues `PUT /instructions/{identifier}` under the same ID. For `authorize`, `billing-scheduler` re-issues `PUT` with the identical `valid_until` while `now < valid_until` and no cancellation is pending; if cancellation is pending or `now >= order cut-off`, Billing waits until `now >= valid_until` and confirms via a final `GET /instructions/{identifier}` before settling as `declined` (`"provider unavailable"`), preventing orphaned holds from delayed in-flight `PUT` requests ([ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)).
 
 # Mail delivery adapter semantics
 
