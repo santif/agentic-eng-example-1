@@ -42,6 +42,7 @@ members = [
     "services/bins/notifications-mailer",
     "services/bins/payment-provider-sim",
     "services/bins/ops",
+    "services/bins/rule-executor",
 ]
 
 [profile.release]

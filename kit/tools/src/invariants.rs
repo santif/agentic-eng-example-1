@@ -1,8 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use anyhow::Result;
+use regex::Regex;
 use serde_yaml_ng::Value as YamlValue;
 use walkdir::WalkDir;
 
@@ -40,8 +41,9 @@ const FORBIDDEN_APP_DEPS: &[&str] = &[
 /// Verifies architectural & operational invariants:
 /// 1. Context layer & cross-context dependency boundaries across `services/crates/*`.
 /// 2. No `json`/`jsonb` domain columns in `services/migrations/**/*.sql`.
-/// 3. Production Dockerfile stage excludes configured dev-only features and binaries.
-/// 4. Compose file enforces `127.0.0.1` host port binding and `restart` policies on long-running services.
+/// 3. Every environment variable read via `envcfg` under `services/` is documented in `env_doc_file`.
+/// 4. Production Dockerfile stage excludes configured dev-only features and binaries.
+/// 5. Compose file enforces `127.0.0.1` host port binding and `restart` policies on long-running services.
 pub fn check_invariants(ws: &WorkspacePaths) -> Result<Vec<String>> {
     let mut errors = Vec::new();
 
@@ -50,6 +52,7 @@ pub fn check_invariants(ws: &WorkspacePaths) -> Result<Vec<String>> {
     {
         check_crate_boundaries(ws, &services_dir, &mut errors)?;
         check_sql_migrations(ws, &services_dir, &mut errors)?;
+        check_env_var_documentation(ws, &services_dir, &mut errors)?;
     }
 
     if let Some(dockerfile_rel) = &ws.project.invariants.dockerfile {
@@ -286,6 +289,64 @@ fn check_sql_migrations(
                     ));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+fn check_env_var_documentation(
+    ws: &WorkspacePaths,
+    services_dir: &Path,
+    errors: &mut Vec<String>,
+) -> Result<()> {
+    let Some(doc_rel) = &ws.project.invariants.env_doc_file else {
+        return Ok(());
+    };
+    let doc_path = ws.root.join(doc_rel);
+    if !doc_path.is_file() {
+        errors.push(format!(
+            "invariants: configured env_doc_file '{}' does not exist",
+            doc_rel.display()
+        ));
+        return Ok(());
+    }
+    let doc_text = fs::read_to_string(&doc_path)?;
+    let env_re = Regex::new(r#"envcfg::[a-z_]+\(\s*"([A-Z0-9_]+)""#).expect("valid regex");
+
+    let mut env_sites: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for entry in WalkDir::new(services_dir)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+    {
+        let path = entry.into_path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(&ws.root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let content = fs::read_to_string(&path)?;
+        for cap in env_re.captures_iter(&content) {
+            env_sites
+                .entry(cap[1].to_owned())
+                .or_default()
+                .push(rel.clone());
+        }
+    }
+
+    let doc_display = doc_rel.to_string_lossy().replace('\\', "/");
+    for (var, mut files) in env_sites {
+        let needle = format!("`{var}`");
+        if !doc_text.contains(&needle) {
+            files.sort();
+            files.dedup();
+            errors.push(format!(
+                "invariants: environment variable '{var}' read via envcfg in {} is not documented in {doc_display}",
+                files.join(", ")
+            ));
         }
     }
     Ok(())

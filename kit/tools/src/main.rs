@@ -4,8 +4,9 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+use specctl::attest::{AttestFilter, DEFAULT_RECEIPTS_DIR};
 use specctl::config::WorkspacePaths;
-use specctl::{contracts, extract, invariants, okf, profile, trace};
+use specctl::{attest, contracts, extract, invariants, okf, profile, trace};
 
 #[derive(Parser)]
 #[command(
@@ -42,6 +43,11 @@ enum Commands {
     Trace,
     /// Verify crate layer boundaries, SQL migration purity, Dockerfile, and compose invariants.
     Invariants,
+    /// Execute and deterministically verify OKF v0.3 Attested Computations (non-LLM attester).
+    Attest {
+        #[command(subcommand)]
+        action: AttestAction,
+    },
     /// Verify kit/ purity, self-contained manifests, and standalone compilation.
     ExtractCheck,
     /// Run all active verification gates (Definition of Done).
@@ -84,6 +90,32 @@ enum ProfileAction {
 enum ContractsAction {
     /// Validate OpenAPI, edge, refusal, event JSON Schema, relational data, and golden sample contracts.
     Check,
+}
+
+#[derive(Subcommand)]
+enum AttestAction {
+    /// Execute sanctioned Attested Computations and write receipts outside kb/.
+    Run {
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, default_value = DEFAULT_RECEIPTS_DIR)]
+        receipts_dir: PathBuf,
+    },
+    /// Deterministically verify receipts against kb/ hashes and optionally record process: stamps.
+    Verify {
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, default_value = DEFAULT_RECEIPTS_DIR)]
+        receipts_dir: PathBuf,
+        #[arg(long)]
+        strict_commit: bool,
+        #[arg(long)]
+        stamp: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -150,6 +182,42 @@ fn run() -> Result<bool> {
             let errors = invariants::check_invariants(&ws)?;
             report_gate("invariants", &errors)
         }
+        Commands::Attest { action } => match action {
+            AttestAction::Run {
+                kind,
+                id,
+                receipts_dir,
+            } => {
+                let dir = if receipts_dir.is_absolute() {
+                    receipts_dir
+                } else {
+                    ws.root.join(receipts_dir)
+                };
+                let errors = attest::run_computations(&ws, &AttestFilter { kind, id }, &dir)?;
+                report_gate("attest run", &errors)
+            }
+            AttestAction::Verify {
+                kind,
+                id,
+                receipts_dir,
+                strict_commit,
+                stamp,
+            } => {
+                let dir = if receipts_dir.is_absolute() {
+                    receipts_dir
+                } else {
+                    ws.root.join(receipts_dir)
+                };
+                let errors = attest::verify_receipts(
+                    &ws,
+                    &AttestFilter { kind, id },
+                    &dir,
+                    strict_commit,
+                    stamp,
+                )?;
+                report_gate("attest verify", &errors)
+            }
+        },
         Commands::ExtractCheck => {
             let errors = extract::check_extraction(&ws)?;
             report_gate("extract-check", &errors)

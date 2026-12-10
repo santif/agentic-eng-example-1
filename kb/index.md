@@ -20,3 +20,4 @@ Formal specification of The Shop across four autonomous bounded contexts (`Order
 - [Requirements](requirements/index.md) - System-wide and per-context functional requirement sets traced to operations and rules.
 - [Design Guides](design/index.md) - DMMF modeling, reference architecture, translation guide, data model standards, and edge/adapter contracts.
 - [Architecture Decisions](decisions/index.md) - Versioned Architecture Decision Records governing technical choices.
+- [Attested Computations](computations/index.md) - Deterministic rule, scenario, and race computations verified by non-LLM receipts.

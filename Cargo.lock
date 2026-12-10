@@ -2578,6 +2578,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rule-executor"
+version = "0.1.0"
+dependencies = [
+ "billing-domain",
+ "chrono",
+ "clock",
+ "notifications-domain",
+ "ordering-domain",
+ "serde",
+ "serde_json",
+ "shipping-domain",
+ "workflow",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3094,6 +3109,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "sha2",
  "toml 1.2.3+spec-1.1.0",
  "walkdir",
 ]

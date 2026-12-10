@@ -1,3 +1,4 @@
+pub mod attest;
 pub mod config;
 pub mod contracts;
 pub mod extract;

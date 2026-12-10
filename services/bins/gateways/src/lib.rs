@@ -32,10 +32,12 @@ pub async fn run_gateway(context: &'static str) -> Result<(), Box<dyn std::error
         Some(jwks_url) => {
             let ttl_secs: u64 = envcfg::parsed_or("JWKS_CACHE_TTL_SECONDS", 300)?;
             let timeout_ms: u64 = envcfg::parsed_or("JWKS_TIMEOUT_MS", 5_000)?;
-            JwtKeySource::Jwks(JwksCache::new(
+            let min_refresh_secs: u64 = envcfg::parsed_or("JWKS_MIN_REFRESH_INTERVAL_SECONDS", 10)?;
+            JwtKeySource::Jwks(JwksCache::with_min_refresh_interval(
                 jwks_url,
                 Duration::from_secs(ttl_secs),
                 Duration::from_millis(timeout_ms),
+                Duration::from_secs(min_refresh_secs),
             )?)
         }
         None => {

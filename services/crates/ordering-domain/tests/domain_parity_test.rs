@@ -14,7 +14,7 @@ use ordering_domain::order::{
 use ordering_domain::pricing;
 use ordering_domain::types::{
     self, CancellationReason, DeliveryAddress, FailureReason, OfferStatus, PickedQuantity, Product,
-    RequestedQuantity, SellingMethod,
+    RefundStage, RequestedQuantity, SellingMethod,
 };
 
 fn ts(s: &str) -> DateTime<Utc> {
@@ -1932,4 +1932,41 @@ fn same_second_truncated_clock_preserves_causal_history_order() {
         vec!["Order Placed", "Payment Authorized", "Order Confirmed"]
     );
     assert_eq!(confirmed.latest_event_at(), Some(wire_ts));
+}
+
+#[test]
+fn record_refund_paid_marks_only_matching_reference_when_multiple_refunds_exist() {
+    let delivered = delivered_four_line_order();
+    let t_ref1 = ts("2026-03-05T09:00:00Z");
+    let t_ref2 = ts("2026-03-05T09:05:00Z");
+    let t_paid1 = ts("2026-03-05T09:06:00Z");
+
+    let (after_ref1, _, _) = order::request_line_refund(
+        Some(&delivered),
+        "CUST-1",
+        "PEAR-CONF",
+        "poor-quality",
+        "REF-1".to_owned(),
+        t_ref1,
+    )
+    .unwrap();
+    let (after_ref2, _, _) = order::request_line_refund(
+        Some(&after_ref1),
+        "CUST-1",
+        "OIL-OLIV-1L",
+        "damaged",
+        "REF-2".to_owned(),
+        t_ref2,
+    )
+    .unwrap();
+    assert_eq!(after_ref2.refunds.len(), 2);
+
+    // Mark only REF-1 as paid -> REF-1 becomes Paid(t_paid1), REF-2 remains Granted
+    let after_paid = order::record_refund_paid(&after_ref2, "REF-1", t_paid1);
+    assert_eq!(after_paid.refunds.len(), 2);
+    assert_eq!(after_paid.refunds[0].reference, "REF-1");
+    assert_eq!(after_paid.refunds[0].stage, RefundStage::Paid(t_paid1));
+    assert_eq!(after_paid.refunds[1].reference, "REF-2");
+    assert_eq!(after_paid.refunds[1].stage, RefundStage::Granted);
+    assert_eq!(after_paid.refunded_cents(), 109);
 }

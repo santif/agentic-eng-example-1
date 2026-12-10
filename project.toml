@@ -114,9 +114,10 @@ forbidden_id_prefixes = [
 [invariants]
 dockerfile = "Dockerfile"
 compose_file = "compose.yaml"
+env_doc_file = "kb/design/reference-architecture.md"
 prod_stage_name = "build-prod"
 dev_only_features = ["dev-clock"]
-dev_only_binaries = ["ops", "payment-provider-sim"]
+dev_only_binaries = ["ops", "payment-provider-sim", "rule-executor"]
 one_shot_services = ["migrator"]
 require_localhost_ports = true
 require_restart_policy = true

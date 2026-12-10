@@ -1529,3 +1529,51 @@ fn uc007_3d_cancelled_after_pick_escalates_only_within_bounds_and_with_free_trac
     assert_eq!(taken_err.refusal, DispatchRefusal::ShipmentCancelled);
     assert!(taken_err.escalation.is_none());
 }
+
+#[test]
+fn repeated_delivery_failed_handles_same_reason_conflict_and_other_carrier() {
+    let t_fail = ts("2026-03-04T11:20:00Z");
+    let t_retry = ts("2026-03-04T11:25:00Z");
+
+    let (failed, evt) = shipment::report_delivery_outcome(
+        Some(&dispatched_shipment()),
+        "C-1",
+        DeliveryOutcomeInput::Failed(FailureReason::ParcelLost),
+        t_fail,
+    )
+    .unwrap();
+    assert!(evt.is_some());
+
+    // 1. Same carrier + same failure reason -> idempotent no-op (no second event)
+    let (replayed, replay_evt) = shipment::report_delivery_outcome(
+        Some(&failed),
+        "C-1",
+        DeliveryOutcomeInput::Failed(FailureReason::ParcelLost),
+        t_retry,
+    )
+    .unwrap();
+    assert_eq!(replayed, failed);
+    assert!(replay_evt.is_none());
+
+    // 2. Same carrier + different failure reason -> DeliveryOutcomeConflict
+    assert_eq!(
+        shipment::report_delivery_outcome(
+            Some(&failed),
+            "C-1",
+            DeliveryOutcomeInput::Failed(FailureReason::ParcelDamaged),
+            t_retry,
+        ),
+        Err(DeliveryOutcomeRefusal::DeliveryOutcomeConflict)
+    );
+
+    // 3. Different carrier -> NotTheDispatchingCarrier
+    assert_eq!(
+        shipment::report_delivery_outcome(
+            Some(&failed),
+            "C-2",
+            DeliveryOutcomeInput::Failed(FailureReason::ParcelLost),
+            t_retry,
+        ),
+        Err(DeliveryOutcomeRefusal::NotTheDispatchingCarrier)
+    );
+}

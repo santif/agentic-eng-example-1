@@ -15,7 +15,7 @@ use rediskit::{RateDecision, RateLimitError, RateLimiter};
 use serde::Deserialize;
 use serde_json::Value;
 use thiserror::Error;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 /// Declarative edge security policy parsed from YAML.
 #[derive(Debug, Clone, Deserialize)]
@@ -58,13 +58,25 @@ pub struct RouteRule {
 #[error("JWKS endpoint unavailable")]
 pub struct JwksUnavailable;
 
-/// Cached JWKS resolver supporting TTL caching, `kid` lookup, and key-rotation refetch.
+/// Default minimum delay between consecutive live JWKS fetches (success or failure).
+pub const DEFAULT_JWKS_MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Cached JWKS resolver supporting TTL caching, `kid` lookup, single-flight refresh,
+/// and minimum inter-fetch backoff (including after failures).
 #[derive(Clone)]
 pub struct JwksCache {
     url: String,
     ttl: Duration,
+    min_refresh_interval: Duration,
     client: reqwest::Client,
-    state: Arc<RwLock<Option<CachedJwks>>>,
+    state: Arc<RwLock<JwksState>>,
+    refresh_lock: Arc<Mutex<()>>,
+}
+
+#[derive(Default)]
+struct JwksState {
+    cached: Option<CachedJwks>,
+    last_attempt_at: Option<Instant>,
 }
 
 struct CachedJwks {
@@ -77,6 +89,15 @@ impl JwksCache {
         url: impl Into<String>,
         ttl: Duration,
         fetch_timeout: Duration,
+    ) -> Result<Self, EdgeConfigError> {
+        Self::with_min_refresh_interval(url, ttl, fetch_timeout, DEFAULT_JWKS_MIN_REFRESH_INTERVAL)
+    }
+
+    pub fn with_min_refresh_interval(
+        url: impl Into<String>,
+        ttl: Duration,
+        fetch_timeout: Duration,
+        min_refresh_interval: Duration,
     ) -> Result<Self, EdgeConfigError> {
         let url = url.into();
         if url.trim().is_empty() {
@@ -92,8 +113,10 @@ impl JwksCache {
         Ok(Self {
             url,
             ttl,
+            min_refresh_interval,
             client,
-            state: Arc::new(RwLock::new(None)),
+            state: Arc::new(RwLock::new(JwksState::default())),
+            refresh_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -103,6 +126,42 @@ impl JwksCache {
             None if jwks.keys.len() == 1 => DecodingKey::from_jwk(&jwks.keys[0]).ok(),
             None => None,
         }
+    }
+
+    fn within_min_refresh_interval(&self, last_attempt: Option<Instant>) -> bool {
+        !self.min_refresh_interval.is_zero()
+            && last_attempt.is_some_and(|t| t.elapsed() < self.min_refresh_interval)
+    }
+
+    /// Evaluates whether the current in-memory state can answer immediately without hitting JWKS.
+    fn try_resolve_from_state(
+        &self,
+        st: &JwksState,
+        kid: Option<&str>,
+    ) -> Option<Result<Option<DecodingKey>, JwksUnavailable>> {
+        if let Some(cached) = st.cached.as_ref()
+            && cached.fetched_at.elapsed() < self.ttl
+        {
+            if let Some(key) = Self::select_key(&cached.keys, kid) {
+                return Some(Ok(Some(key)));
+            }
+            if kid.is_none() || self.within_min_refresh_interval(st.last_attempt_at) {
+                // Valid cache & unknown kid inside cooldown -> 401 without querying JWKS.
+                return Some(Ok(None));
+            }
+            return None;
+        }
+
+        if self.within_min_refresh_interval(st.last_attempt_at) {
+            if let Some(stale) = st.cached.as_ref()
+                && let Some(key) = Self::select_key(&stale.keys, kid)
+            {
+                return Some(Ok(Some(key)));
+            }
+            return Some(Err(JwksUnavailable));
+        }
+
+        None
     }
 
     async fn fetch(&self) -> Result<JwkSet, JwksUnavailable> {
@@ -121,39 +180,46 @@ impl JwksCache {
 
     /// Resolves a verification key for `kid`:
     /// - `Ok(Some(key))` when matched in cache or refreshed JWKS,
-    /// - `Ok(None)` when JWKS is reachable (or fresh cache has no `kid`) and key is unknown (`401`),
-    /// - `Err(JwksUnavailable)` when JWKS cannot be fetched and no cached key exists (`503`).
+    /// - `Ok(None)` when key is unknown (including unknown `kid` with valid cache inside min refresh interval -> `401`),
+    /// - `Err(JwksUnavailable)` when JWKS cannot be fetched (or is in post-failure cooldown) and no cached key exists (`503`).
     pub async fn resolve_key(
         &self,
         kid: Option<&str>,
     ) -> Result<Option<DecodingKey>, JwksUnavailable> {
         {
             let guard = self.state.read().await;
-            if let Some(cached) = guard.as_ref()
-                && cached.fetched_at.elapsed() < self.ttl
-            {
-                if let Some(key) = Self::select_key(&cached.keys, kid) {
-                    return Ok(Some(key));
-                }
-                if kid.is_none() {
-                    return Ok(None);
-                }
+            if let Some(decision) = self.try_resolve_from_state(&guard, kid) {
+                return decision;
             }
         }
 
-        match self.fetch().await {
+        // Single-flight lock: at most one live JWKS fetch at a time.
+        let _refresh_guard = self.refresh_lock.lock().await;
+
+        // Re-check after acquiring lock in case a concurrent caller just refreshed.
+        {
+            let guard = self.state.read().await;
+            if let Some(decision) = self.try_resolve_from_state(&guard, kid) {
+                return decision;
+            }
+        }
+
+        let fetch_result = self.fetch().await;
+        let attempt_at = Instant::now();
+
+        let mut guard = self.state.write().await;
+        guard.last_attempt_at = Some(attempt_at);
+        match fetch_result {
             Ok(fresh) => {
                 let matched = Self::select_key(&fresh, kid);
-                let mut guard = self.state.write().await;
-                *guard = Some(CachedJwks {
-                    fetched_at: Instant::now(),
+                guard.cached = Some(CachedJwks {
+                    fetched_at: attempt_at,
                     keys: fresh,
                 });
                 Ok(matched)
             }
             Err(JwksUnavailable) => {
-                let guard = self.state.read().await;
-                if let Some(stale) = guard.as_ref()
+                if let Some(stale) = guard.cached.as_ref()
                     && let Some(key) = Self::select_key(&stale.keys, kid)
                 {
                     return Ok(Some(key));
@@ -792,10 +858,11 @@ uLUfs4hr+2fg6Gc1XFRsX9aFg1imfe3WcHITuvw+T0kPR4rmuLmuFytG
         });
 
         let policy = EdgePolicy::from_yaml(SAMPLE_POLICY).unwrap();
-        let jwks_cache = JwksCache::new(
+        let jwks_cache = JwksCache::with_min_refresh_interval(
             format!("http://{jwks_addr}/jwks.json"),
             Duration::from_secs(300),
             Duration::from_secs(2),
+            Duration::from_millis(80),
         )
         .unwrap();
         let state = GatewayState::new(
@@ -851,8 +918,27 @@ uLUfs4hr+2fg6Gc1XFRsX9aFg1imfe3WcHITuvw+T0kPR4rmuLmuFytG
         assert_eq!(r2.status(), StatusCode::CREATED);
         assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
 
-        // 3. Unknown kid while JWKS is up triggers refetch and returns 401 not-authenticated
+        // 3. Unknown kid with valid cache INSIDE min_refresh_interval returns 401 WITHOUT fetching JWKS!
         let tok_unknown = sign_es256(EC_K2_PEM, "k-bogus", claims.clone());
+        let r_unk_fast = app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok_unknown}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_unk_fast.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            fetch_count.load(Ordering::SeqCst),
+            1,
+            "unknown kid inside min_refresh_interval must not hit JWKS"
+        );
+
+        // 4. After min_refresh_interval elapses, unknown kid triggers one refetch and still returns 401
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let r_unk = app
             .clone()
             .oneshot(
@@ -866,13 +952,14 @@ uLUfs4hr+2fg6Gc1XFRsX9aFg1imfe3WcHITuvw+T0kPR4rmuLmuFytG
         assert_eq!(r_unk.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(fetch_count.load(Ordering::SeqCst), 2);
 
-        // 4. Key rotation: JWKS now publishes k2 -> request with k2 refetches and succeeds!
+        // 5. Key rotation: JWKS publishes k2 -> after min_refresh_interval, request with k2 refetches and succeeds!
         *jwks_body.write().await = json!({
             "keys": [{
                 "kty": "EC", "crv": "P-256", "kid": "k2", "alg": "ES256", "use": "sig",
                 "x": EC_K2_X, "y": EC_K2_Y
             }]
         });
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let tok_k2 = sign_es256(EC_K2_PEM, "k2", claims.clone());
         let r_rot = app
             .clone()
@@ -887,7 +974,7 @@ uLUfs4hr+2fg6Gc1XFRsX9aFg1imfe3WcHITuvw+T0kPR4rmuLmuFytG
         assert_eq!(r_rot.status(), StatusCode::CREATED);
         assert_eq!(fetch_count.load(Ordering::SeqCst), 3);
 
-        // 5. Unreachable JWKS with empty cache returns 503 authentication-unavailable
+        // 6. Unreachable JWKS with empty cache returns 503 authentication-unavailable
         let dead_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let dead_addr = dead_listener.local_addr().unwrap();
         drop(dead_listener);
@@ -927,5 +1014,165 @@ uLUfs4hr+2fg6Gc1XFRsX9aFg1imfe3WcHITuvw+T0kPR4rmuLmuFytG
         let bytes = to_bytes(r503.into_body(), 1024).await.unwrap();
         let parsed: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(parsed, json!({"refusal": "authentication-unavailable"}));
+    }
+
+    #[tokio::test]
+    async fn gateway_jwks_single_flight_and_post_failure_cooldown() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        use axum::routing::get;
+
+        let up_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_addr = up_listener.local_addr().unwrap();
+        let upstream = Router::new().route(
+            "/alpha/items",
+            post(|| async { httpkit::json_value(StatusCode::CREATED, &json!({"ok": true})) }),
+        );
+        tokio::spawn(async move {
+            let _ = axum::serve(up_listener, upstream).await;
+        });
+
+        let fail_jwks = Arc::new(AtomicBool::new(true));
+        let fetch_count = Arc::new(AtomicUsize::new(0));
+        let fail_srv = fail_jwks.clone();
+        let count_srv = fetch_count.clone();
+        let jwks_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let jwks_addr = jwks_listener.local_addr().unwrap();
+        let jwks_app = Router::new().route(
+            "/jwks.json",
+            get(move || {
+                let fail = fail_srv.clone();
+                let count = count_srv.clone();
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    if fail.load(Ordering::SeqCst) {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, "down").into_response();
+                    }
+                    httpkit::json_value(
+                        StatusCode::OK,
+                        &json!({
+                            "keys": [{
+                                "kty": "EC", "crv": "P-256", "kid": "k1", "alg": "ES256", "use": "sig",
+                                "x": EC_K1_X, "y": EC_K1_Y
+                            }]
+                        }),
+                    )
+                }
+            }),
+        );
+        tokio::spawn(async move {
+            let _ = axum::serve(jwks_listener, jwks_app).await;
+        });
+
+        let policy = EdgePolicy::from_yaml(SAMPLE_POLICY).unwrap();
+        let cache = JwksCache::with_min_refresh_interval(
+            format!("http://{jwks_addr}/jwks.json"),
+            Duration::from_secs(300),
+            Duration::from_secs(2),
+            Duration::from_millis(120),
+        )
+        .unwrap();
+        let state = GatewayState::new(
+            "alpha",
+            format!("http://{up_addr}"),
+            Duration::from_secs(2),
+            &policy,
+            JwtVerifierConfig {
+                algorithm: Algorithm::ES256,
+                key_source: JwtKeySource::Jwks(cache),
+                issuer: None,
+                audience: None,
+                role_claim: "role".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let app = router(state, httpkit::always_ready());
+
+        let exp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let tok_k1 = sign_es256(
+            EC_K1_PEM,
+            "k1",
+            json!({"sub": "U-1", "role": "buyer", "email": "u1@example.test", "exp": exp}),
+        );
+
+        // 1. Failing JWKS: 4 concurrent requests trigger ONLY 1 HTTP fetch and all return 503
+        let mut futs = Vec::new();
+        for _ in 0..4 {
+            let app_c = app.clone();
+            let tok_c = tok_k1.clone();
+            futs.push(tokio::spawn(async move {
+                app_c
+                    .oneshot(
+                        Request::post("/alpha/items")
+                            .header(header::AUTHORIZATION, format!("Bearer {tok_c}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .status()
+            }));
+        }
+        for f in futs {
+            assert_eq!(f.await.unwrap(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+        assert_eq!(
+            fetch_count.load(Ordering::SeqCst),
+            1,
+            "single-flight must collapse concurrent failing fetches into one"
+        );
+
+        // 2. Immediate follow-up inside min_refresh_interval returns 503 without hitting JWKS again
+        let r_cooldown = app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {tok_k1}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_cooldown.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            fetch_count.load(Ordering::SeqCst),
+            1,
+            "post-failure cooldown must avoid hammering failing JWKS"
+        );
+
+        // 3. JWKS recovers; after cooldown, 6 concurrent requests perform strictly 1 fetch and all return 201
+        fail_jwks.store(false, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(140)).await;
+        let mut ok_futs = Vec::new();
+        for _ in 0..6 {
+            let app_c = app.clone();
+            let tok_c = tok_k1.clone();
+            ok_futs.push(tokio::spawn(async move {
+                app_c
+                    .oneshot(
+                        Request::post("/alpha/items")
+                            .header(header::AUTHORIZATION, format!("Bearer {tok_c}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .status()
+            }));
+        }
+        for f in ok_futs {
+            assert_eq!(f.await.unwrap(), StatusCode::CREATED);
+        }
+        assert_eq!(
+            fetch_count.load(Ordering::SeqCst),
+            2,
+            "single-flight must collapse concurrent recovery fetches into one"
+        );
     }
 }

@@ -1,5 +1,6 @@
 //! Project-agnostic NATS JetStream publisher and single-message ordered pull worker.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::Duration;
 
@@ -79,7 +80,30 @@ pub fn rejected_subject(consumer_name: &str, topic: &str) -> String {
     format!("rejected.{consumer_name}.{topic}")
 }
 
+/// Checks whether a consumer's current subject filter set equals the desired `filter_subjects`.
+pub fn consumer_filters_match(
+    existing_subjects: &[String],
+    existing_single: &str,
+    desired_subjects: &[String],
+) -> bool {
+    let mut current: BTreeSet<&str> = existing_subjects
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !existing_single.is_empty() {
+        current.insert(existing_single);
+    }
+    let desired: BTreeSet<&str> = desired_subjects
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    current == desired
+}
+
 /// Ensures a single-message ordered durable pull consumer (`max_ack_pending = 1`) exists.
+/// If the durable consumer already exists with different `filter_subjects`, updates it in place.
 pub async fn ensure_ordered_consumer(
     js: &jetstream::Context,
     stream_name: &str,
@@ -92,16 +116,45 @@ pub async fn ensure_ordered_consumer(
         .await
         .map_err(|e| BusError::JetStream(e.to_string()))?;
 
-    let cfg = PullConfig {
+    let desired_cfg = PullConfig {
         durable_name: Some(consumer_name.to_owned()),
-        filter_subjects,
+        filter_subjects: filter_subjects.clone(),
         max_ack_pending: 1,
         ack_wait,
         ..Default::default()
     };
 
+    if let Ok(mut existing) = stream.get_consumer::<PullConfig>(consumer_name).await {
+        let info = existing
+            .info()
+            .await
+            .map_err(|e| BusError::JetStream(e.to_string()))?;
+        if consumer_filters_match(
+            &info.config.filter_subjects,
+            &info.config.filter_subject,
+            &filter_subjects,
+        ) {
+            return Ok(existing);
+        }
+        tracing::info!(
+            stream = %stream_name,
+            consumer = %consumer_name,
+            old_filters = ?info.config.filter_subjects,
+            new_filters = ?filter_subjects,
+            "updating durable consumer filter_subjects"
+        );
+        let mut updated_cfg = desired_cfg;
+        updated_cfg.deliver_policy = info.config.deliver_policy;
+        updated_cfg.ack_policy = info.config.ack_policy;
+        updated_cfg.replay_policy = info.config.replay_policy;
+        return stream
+            .update_consumer(updated_cfg)
+            .await
+            .map_err(|e| BusError::JetStream(e.to_string()));
+    }
+
     stream
-        .get_or_create_consumer(consumer_name, cfg)
+        .get_or_create_consumer(consumer_name, desired_cfg)
         .await
         .map_err(|e| BusError::JetStream(e.to_string()))
 }
@@ -256,5 +309,24 @@ mod tests {
             decide_reject_disposition(false),
             RejectAckDisposition::NakOriginal
         );
+    }
+
+    #[test]
+    fn detects_matching_and_changed_consumer_filter_subjects() {
+        assert!(consumer_filters_match(
+            &["alpha.b".to_owned(), "alpha.a".to_owned()],
+            "",
+            &["alpha.a".to_owned(), "alpha.b".to_owned()],
+        ));
+        assert!(consumer_filters_match(
+            &[],
+            "alpha.a",
+            &["alpha.a".to_owned()],
+        ));
+        assert!(!consumer_filters_match(
+            &["alpha.a".to_owned()],
+            "",
+            &["alpha.a".to_owned(), "alpha.b".to_owned()],
+        ));
     }
 }

@@ -1187,3 +1187,82 @@ fn capture_zero_void_failed_stages_and_refund_rules() {
         }]
     );
 }
+
+// --- Additional domain regression guards ---
+
+#[test]
+fn capturing_404_reissues_void_for_zero_total_and_capture_for_positive_total() {
+    let t0 = ts("2026-03-04T07:40:01Z");
+    let t_retry = ts("2026-03-04T07:40:10Z");
+    let auth = authorized_2491();
+
+    // Zero final total: 404 during Capturing re-issues Void under VOID-O-1001
+    let zero_start = payment::start_capture(&auth, 0, t0);
+    let zero_404 =
+        payment::settle_capture_reply(&zero_start.payment, &ProviderReply::NotFound, t_retry);
+    assert_eq!(zero_404.payment.stage, zero_start.payment.stage);
+    assert!(zero_404.events.is_empty());
+    assert!(zero_404.escalations.is_empty());
+    assert_eq!(
+        zero_404.instructions,
+        vec![ProviderInstruction::Void {
+            id: "VOID-O-1001".to_owned(),
+            order_number: "O-1001".to_owned(),
+        }]
+    );
+
+    // Positive final total: 404 during Capturing re-issues Capture under CAP-O-1001
+    let pos_start = payment::start_capture(&auth, 2379, t0);
+    let pos_404 =
+        payment::settle_capture_reply(&pos_start.payment, &ProviderReply::NotFound, t_retry);
+    assert_eq!(pos_404.payment.stage, pos_start.payment.stage);
+    assert!(pos_404.events.is_empty());
+    assert!(pos_404.escalations.is_empty());
+    assert_eq!(
+        pos_404.instructions,
+        vec![ProviderInstruction::Capture {
+            id: "CAP-O-1001".to_owned(),
+            order_number: "O-1001".to_owned(),
+            amount_cents: 2379,
+        }]
+    );
+}
+
+#[test]
+fn duplicate_held_refund_during_capturing_is_no_op() {
+    let t0 = ts("2026-03-04T07:40:01Z");
+    let cap_started = payment::start_capture(&authorized_2491(), 2379, t0);
+
+    let first_hold = payment::handle_refund_granted(&cap_started.payment, "REF-1", 109, t0);
+    assert!(first_hold.events.is_empty());
+    assert!(first_hold.instructions.is_empty());
+    assert!(first_hold.escalations.is_empty());
+    let expected_stage = PaymentStage::Capturing {
+        final_total_cents: 2379,
+        instruction_id: "CAP-O-1001".to_owned(),
+        held_refunds: vec![HeldRefund {
+            reference: "REF-1".to_owned(),
+            amount_cents: 109,
+        }],
+    };
+    assert_eq!(first_hold.payment.stage, expected_stage);
+
+    // Repeating Refund Granted for REF-1 while still Capturing must be a complete no-op
+    let dup_hold = payment::handle_refund_granted(&first_hold.payment, "REF-1", 109, t0);
+    assert_eq!(dup_hold.payment, first_hold.payment);
+    assert!(dup_hold.events.is_empty());
+    assert!(dup_hold.instructions.is_empty());
+    assert!(dup_hold.escalations.is_empty());
+
+    // Once capture settles, strictly one PayOutInstruction is emitted for REF-1
+    let settled = payment::settle_capture_reply(&dup_hold.payment, &ProviderReply::Accepted, t0);
+    assert_eq!(
+        settled.instructions,
+        vec![ProviderInstruction::PayOut {
+            id: "REF-1".to_owned(),
+            order_number: "O-1001".to_owned(),
+            refund_reference: "REF-1".to_owned(),
+            amount_cents: 109,
+        }]
+    );
+}

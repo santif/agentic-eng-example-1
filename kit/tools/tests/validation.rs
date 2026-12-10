@@ -2,8 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use specctl::attest::AttestFilter;
 use specctl::config::WorkspacePaths;
-use specctl::{contracts, extract, invariants, okf, profile, trace};
+use specctl::{attest, contracts, extract, invariants, okf, profile, trace};
 
 struct TempWorkspace(PathBuf);
 
@@ -1110,7 +1111,7 @@ tables: {}
 }
 
 #[test]
-fn trace_catches_missing_implements_unknown_ids_and_domain_test_parity_shortfall() {
+fn trace_catches_missing_implements_unknown_ids_by_name_parity_and_contract_test_tags() {
     let tmp = TempWorkspace::new("trace-check");
     seed_valid_workspace(&tmp);
     tmp.write(
@@ -1121,8 +1122,10 @@ display_name = "Sample Domain"
 description = "Synthetic multi-context workspace testing specctl trace."
 kb_root = "kb"
 profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
 design_root = "design"
 services_root = "services"
+tests_root = "tests"
 kit_root = "kit"
 
 [contexts.alpha]
@@ -1144,6 +1147,12 @@ topic_tags = ["intake", "audit"]
 "#,
     );
 
+    // Contract with valid UC-001 and unknown UC-999
+    tmp.write(
+        "contracts/http/alpha.openapi.yaml",
+        "openapi: \"3.1.0\"\npaths:\n  /a:\n    post:\n      x-spec-use-case: \"UC-001\"\n  /b:\n    post:\n      x-spec-use-case: \"UC-999\"\n",
+    );
+
     // Gleam design modules: one valid covering BR-ALP-001/UC-001/BET-R001, one missing @implements
     tmp.write(
         "design/src/alpha/domain/ticket.gleam",
@@ -1154,16 +1163,30 @@ topic_tags = ["intake", "audit"]
         "//// Missing tag.\npub fn audit() { Nil }\n",
     );
 
-    // Gleam domain tests: 2 tests for alpha
+    // Gleam domain tests: 2 named tests for alpha
     tmp.write(
         "design/test/alpha/domain/ticket_test.gleam",
         "pub fn positive_count_test() { Nil }\npub fn zero_refused_test() { Nil }\n",
     );
 
-    // Rust service modules: references unknown ID BR-ALP-999 and only 1 domain test for alpha (< 2)
+    // Rust has 2 domain tests (>= 2 count!), BUT zero_refused is missing by name!
     tmp.write(
         "services/crates/alpha-domain/src/lib.rs",
-        "//! Alpha domain.\n//! @implements BR-ALP-001, UC-001, BET-R001, BR-ALP-999\n#[test]\nfn only_one() {}\n",
+        "//! Alpha domain.\n//! @implements BR-ALP-001, UC-001, BET-R001, BR-ALP-999\n#[test]\nfn positive_count() {}\n#[test]\nfn unrelated_extra_test() {}\n",
+    );
+
+    // Hurl E2E without `# Design:` and race script with unknown ID in `@race:`
+    tmp.write(
+        "tests/e2e/missing_header.hurl",
+        "GET http://127.0.0.1:8080/healthz\nHTTP 200\n",
+    );
+    tmp.write(
+        "tests/e2e/valid_header.hurl",
+        "# Design: UC-001, BR-ALP-001\nGET http://127.0.0.1:8080/healthz\nHTTP 200\n",
+    );
+    tmp.write(
+        "tests/races/bad_race.sh",
+        "#!/usr/bin/env bash\n# @race: UC-001, BR-ALP-888\necho ok\n",
     );
 
     let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
@@ -1188,9 +1211,47 @@ topic_tags = ["intake", "audit"]
         report
             .errors
             .iter()
-            .any(|e| e.contains("domain test parity shortfall") && e.contains("alpha")),
-        "expected domain test parity error, got: {:?}",
+            .any(|e| e.contains("zero_refused_test") && e.contains("fn zero_refused")),
+        "expected by-name domain test parity error, got: {:?}",
         report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("unknown spec ID 'UC-999'") && e.contains("alpha.openapi.yaml")),
+        "expected unknown contract UC-999 error, got: {:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("missing # Design:") && e.contains("missing_header.hurl")),
+        "expected missing # Design: error in Hurl file, got: {:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("unknown spec ID 'BR-ALP-888'") && e.contains("bad_race.sh")),
+        "expected unknown @race: ID error, got: {:?}",
+        report.errors
+    );
+    assert!(
+        report.coverage["UC-001"]
+            .e2e_tests
+            .iter()
+            .any(|p| p.ends_with("valid_header.hurl")),
+        "expected valid_header.hurl recorded in UC-001 coverage"
+    );
+    assert!(
+        report.coverage["UC-001"]
+            .contracts
+            .iter()
+            .any(|p| p.ends_with("alpha.openapi.yaml")),
+        "expected alpha.openapi.yaml recorded in UC-001 coverage"
     );
 }
 
@@ -1231,6 +1292,7 @@ topic_tags = ["intake", "audit"]
 [invariants]
 dockerfile = "Dockerfile"
 compose_file = "compose.yaml"
+env_doc_file = "docs/env.md"
 prod_stage_name = "build-prod"
 dev_only_features = ["dev-clock"]
 dev_only_binaries = ["dev-ops"]
@@ -1274,6 +1336,13 @@ require_restart_policy = true
     tmp.write(
         "services/migrations/alpha/0001_init.sql",
         "CREATE TABLE alpha.tickets (id TEXT PRIMARY KEY, payload JSONB NOT NULL);\n",
+    );
+
+    // Document KNOWN_VAR only, while services reads UNLISTED_VAR via envcfg
+    tmp.write("docs/env.md", "| `KNOWN_VAR` | documented |\n");
+    tmp.write(
+        "services/bins/alpha-api/src/main.rs",
+        "fn main() { let _ = envcfg::required(\"KNOWN_VAR\"); let _ = envcfg::optional(\"UNLISTED_VAR\"); }\n",
     );
 
     // Violate prod Dockerfile with dev-clock and --bin dev-ops
@@ -1334,5 +1403,127 @@ require_restart_policy = true
         errs.iter()
             .any(|e| e.contains("alpha-gateway") && e.contains("restart: unless-stopped")),
         "expected missing restart policy error, got: {errs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("UNLISTED_VAR") && e.contains("not documented")),
+        "expected undocumented envcfg variable error, got: {errs:?}"
+    );
+    assert!(
+        !errs.iter().any(|e| e.contains("KNOWN_VAR")),
+        "documented envcfg variable must not trigger error, got: {errs:?}"
+    );
+}
+
+#[test]
+fn attest_run_verify_stamps_process_actor_and_invalidates_on_kb_edit() {
+    let tmp = TempWorkspace::new("attest-check");
+    seed_valid_workspace(&tmp);
+
+    // Add computations index & an Attested Computation doc linked from kb/index.md
+    tmp.write(
+        "kb/index.md",
+        r#"---
+okf_version: "0.3"
+title: "Sample Domain Bundle"
+description: "Synthetic OKF v0.3 bundle for integration tests."
+---
+
+# Sample Domain Bundle
+
+- [Contexts](contexts/index.md)
+- [Concepts](concepts/index.md)
+- [Rules](rules/index.md)
+- [Use Cases](use-cases/index.md)
+- [Reactions](reactions/index.md)
+- [Requirements](requirements/index.md)
+- [Computations](computations/index.md)
+- [Log](log.md)
+"#,
+    );
+    tmp.write(
+        "kb/computations/index.md",
+        "# Attested Computations\n\n- [AC-RULE-ALPHA](ac-rule-alpha.md) - Deterministic verification of Alpha rules.\n",
+    );
+    tmp.write(
+        "kb/computations/ac-rule-alpha.md",
+        r#"---
+type: Attested Computation
+title: "AC-RULE-ALPHA Positive count rule verification"
+description: "Deterministic computation verifying BR-ALP-001 boundary cases."
+tags: [alpha, computation, attestation]
+status: draft
+generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
+x-spec-id: AC-RULE-ALPHA
+x-spec-computation-kind: rule
+---
+
+# Specification
+
+Attests [BR-ALP-001](../rules/br-alp-001-positive-count.md).
+
+# Parameters
+
+- Scope: `alpha`
+
+# Runtime
+
+```sh
+printf '{"status":"passed","failed":0}\n'
+```
+
+# Verification
+
+- Exit code: `0`
+- Expect json field: `status=passed`
+- Expect json field: `failed=0`
+"#,
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let receipts_dir = tmp.path().join("target/receipts");
+    let run_errs =
+        attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir).expect("attest run");
+    assert!(run_errs.is_empty(), "unexpected run errors: {run_errs:?}");
+
+    // Verify receipts AND stamp verified with process:specctl-attester
+    let verify_errs =
+        attest::verify_receipts(&ws, &AttestFilter::default(), &receipts_dir, false, true)
+            .expect("attest verify");
+    assert!(
+        verify_errs.is_empty(),
+        "unexpected verify errors: {verify_errs:?}"
+    );
+
+    // Confirm verified entry was stamped with process:specctl-attester and status stayed draft
+    let stamped_rule = fs::read_to_string(tmp.path().join("kb/rules/br-alp-001-positive-count.md"))
+        .expect("read stamped rule");
+    assert!(stamped_rule.contains("process:specctl-attester"));
+    assert!(stamped_rule.contains("status: draft"));
+
+    // Stamping `verified:` must NOT self-invalidate the receipt on subsequent verification
+    let post_stamp_errs =
+        attest::verify_receipts(&ws, &AttestFilter::default(), &receipts_dir, false, false)
+            .expect("attest verify after stamp");
+    assert!(
+        post_stamp_errs.is_empty(),
+        "stamping verified must not self-invalidate receipt: {post_stamp_errs:?}"
+    );
+
+    // Mutating the attested rule invalidates the receipt hash immediately!
+    let mutated = format!("{stamped_rule}\n<!-- substantive change -->\n");
+    fs::write(
+        tmp.path().join("kb/rules/br-alp-001-positive-count.md"),
+        mutated,
+    )
+    .expect("mutate rule");
+    let stale_errs =
+        attest::verify_receipts(&ws, &AttestFilter::default(), &receipts_dir, false, false)
+            .expect("attest verify after mutation");
+    assert!(
+        stale_errs
+            .iter()
+            .any(|e| e.contains("was modified since receipt") && e.contains("br-alp-001")),
+        "expected stale hash error after KB edit, got: {stale_errs:?}"
     );
 }

@@ -28,5 +28,7 @@ jobs:
         run: cargo test --workspace
       - name: Check Gleam formatting and tests
         run: make gleam-check
-      - name: Specctl checks (OKF, profile, contracts, extract-check)
+      - name: Specctl checks (OKF, profile, contracts, trace, invariants, extract-check)
         run: cargo run --package specctl -- check
+      - name: Deterministic rule attestations (OKF §10)
+        run: make attest-rules

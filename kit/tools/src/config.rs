@@ -80,6 +80,8 @@ pub struct InvariantsConfig {
     pub dockerfile: Option<PathBuf>,
     #[serde(default)]
     pub compose_file: Option<PathBuf>,
+    #[serde(default)]
+    pub env_doc_file: Option<PathBuf>,
     #[serde(default = "default_prod_stage_name")]
     pub prod_stage_name: String,
     #[serde(default)]
@@ -99,6 +101,7 @@ impl Default for InvariantsConfig {
         Self {
             dockerfile: None,
             compose_file: None,
+            env_doc_file: None,
             prod_stage_name: default_prod_stage_name(),
             dev_only_features: Vec::new(),
             dev_only_binaries: Vec::new(),
@@ -225,6 +228,14 @@ impl WorkspacePaths {
         self.root.join(&self.project.project.kit_root)
     }
 
+    pub fn contracts_dir(&self) -> Option<PathBuf> {
+        self.project
+            .project
+            .contracts_root
+            .as_ref()
+            .map(|p| self.root.join(p))
+    }
+
     pub fn design_dir(&self) -> Option<PathBuf> {
         self.project
             .project
@@ -237,6 +248,14 @@ impl WorkspacePaths {
         self.project
             .project
             .services_root
+            .as_ref()
+            .map(|p| self.root.join(p))
+    }
+
+    pub fn tests_dir(&self) -> Option<PathBuf> {
+        self.project
+            .project
+            .tests_root
             .as_ref()
             .map(|p| self.root.join(p))
     }
