@@ -11,7 +11,7 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -28,7 +28,29 @@ jobs:
         run: cargo test --workspace
       - name: Check Gleam formatting and tests
         run: make gleam-check
-      - name: Specctl checks (OKF, profile, contracts, trace, invariants, extract-check)
+      - name: Specctl checks (OKF, profile, contracts, trace, invariants, extract-check, rule attestations)
         run: cargo run --package specctl -- check
-      - name: Deterministic rule attestations (OKF §10)
-        run: make attest-rules
+
+  attestations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HURL_IMAGE: ghcr.io/orange-opensource/hurl:8.1.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and start the live stack
+        run: make up
+      - name: Run and verify every Attested Computation (OKF §10)
+        run: make attest-all
+      - name: Show service logs
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --tail 100
+      - name: Publish attestation receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: attestation-receipts
+          path: target/receipts/
