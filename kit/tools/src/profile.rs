@@ -261,20 +261,24 @@ pub fn check_profile(ws: &WorkspacePaths) -> Result<Vec<String>> {
             }
         }
 
-        // 6. Status stable requires human verification
-        if doc.get_scalar("status").map(|s| s.value.as_str()) == Some("stable") {
-            let has_human = doc
-                .get_stamps("verified")
-                .unwrap_or_default()
-                .iter()
-                .any(|s| {
+        // 6. Only people sign documents, and status stable requires a signature
+        let human_prefix = &profile.frontmatter.human_actor_prefix;
+        let signatures = doc.get_stamps("verified").unwrap_or_default();
+        for s in &signatures {
+            if !s.by.value.starts_with(human_prefix) {
+                errors.push(format!(
+                    "{rel}: verified entry by '{}' must start with '{human_prefix}' (attestation receipts carry machine results, never the bundle)",
                     s.by.value
-                        .starts_with(&profile.frontmatter.human_actor_prefix)
-                });
+                ));
+            }
+        }
+        if doc.get_scalar("status").map(|s| s.value.as_str()) == Some("stable") {
+            let has_human = signatures
+                .iter()
+                .any(|s| s.by.value.starts_with(human_prefix));
             if !has_human {
                 errors.push(format!(
-                    "{rel}: status 'stable' requires at least one verified entry by '{}'",
-                    profile.frontmatter.human_actor_prefix
+                    "{rel}: status 'stable' requires at least one verified entry by '{human_prefix}'"
                 ));
             }
         }

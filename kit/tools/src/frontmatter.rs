@@ -405,20 +405,6 @@ pub fn parse_scalar(raw: &str, line_no: usize) -> Result<Scalar> {
 /// Rewrites a document's frontmatter to record a `verified` entry (preserving all
 /// `x-*` extensions and body untouched) and optionally update `status`.
 pub fn apply_stamp(source: &str, by: &str, at: &str, new_status: Option<&str>) -> Result<String> {
-    apply_stamp_with_options(source, by, at, new_status, false)
-}
-
-/// Rewrites a document's frontmatter to record a `verified` entry. When
-/// `replace_actor` is true, any existing `verified` entry with the same `by`
-/// actor is replaced instead of appended while preserving all other actors'
-/// entries (for example valid `human:` stamps).
-pub fn apply_stamp_with_options(
-    source: &str,
-    by: &str,
-    at: &str,
-    new_status: Option<&str>,
-    replace_actor: bool,
-) -> Result<String> {
     let parsed = parse_document(source)?;
     let lines: Vec<&str> = source.lines().collect();
     let end_idx = lines
@@ -445,12 +431,11 @@ pub fn apply_stamp_with_options(
         }
     }
 
-    // 2. Replace or insert `verified` immediately after `generated`
+    // 2. Append to or insert `verified` immediately after `generated`
     let existing_stamps: Vec<ActorStamp> = parsed
         .get_stamps("verified")
         .unwrap_or_default()
         .into_iter()
-        .filter(|s| !replace_actor || s.by.value != by)
         .cloned()
         .collect();
 
@@ -545,7 +530,7 @@ Every sample item must carry a positive value.
         assert_eq!(parsed.get_stamps("generated").unwrap().len(), 1);
 
         let stamped =
-            apply_stamp(doc, "process:specctl", "2026-12-10T10:05:00Z", None).expect("stamp");
+            apply_stamp(doc, "human:author", "2026-12-10T10:05:00Z", None).expect("stamp");
         let reparsed = parse_document(&stamped).expect("reparsed");
         assert_eq!(reparsed.get_stamps("verified").unwrap().len(), 1);
         assert_eq!(reparsed.get_scalar("status").unwrap().value, "draft");
@@ -554,47 +539,15 @@ Every sample item must carry a positive value.
             "BR-DEMO-001"
         );
 
-        let human = apply_stamp(
+        let restamped = apply_stamp(
             &stamped,
             "human:reviewer",
             "2026-12-10T10:10:00Z",
             Some("stable"),
         )
-        .expect("human stamp");
-        let reparsed2 = parse_document(&human).expect("reparsed2");
+        .expect("second stamp");
+        let reparsed2 = parse_document(&restamped).expect("reparsed2");
         assert_eq!(reparsed2.get_stamps("verified").unwrap().len(), 2);
         assert_eq!(reparsed2.get_scalar("status").unwrap().value, "stable");
-
-        // Replacing same process actor keeps human stamp and drops prior process entries
-        let restamped = apply_stamp_with_options(
-            &human,
-            "process:specctl",
-            "2026-12-10T10:20:00Z",
-            None,
-            true,
-        )
-        .expect("restamp replace");
-        let reparsed3 = parse_document(&restamped).expect("reparsed3");
-        let stamps3 = reparsed3.get_stamps("verified").unwrap();
-        assert_eq!(stamps3.len(), 2);
-        assert_eq!(stamps3[0].by.value, "human:reviewer");
-        assert_eq!(stamps3[0].at.value, "2026-12-10T10:10:00Z");
-        assert_eq!(stamps3[1].by.value, "process:specctl");
-        assert_eq!(stamps3[1].at.value, "2026-12-10T10:20:00Z");
-
-        // Replacing when only the same actor exists collapses back to single mapping
-        let single_replaced = apply_stamp_with_options(
-            &stamped,
-            "process:specctl",
-            "2026-12-10T10:25:00Z",
-            None,
-            true,
-        )
-        .expect("single replace");
-        let reparsed4 = parse_document(&single_replaced).expect("reparsed4");
-        let stamps4 = reparsed4.get_stamps("verified").unwrap();
-        assert_eq!(stamps4.len(), 1);
-        assert_eq!(stamps4[0].by.value, "process:specctl");
-        assert_eq!(stamps4[0].at.value, "2026-12-10T10:25:00Z");
     }
 }

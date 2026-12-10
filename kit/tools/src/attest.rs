@@ -16,7 +16,6 @@ use crate::okf::{self, KnowledgeDoc};
 
 pub const RECEIPT_SCHEMA_VERSION: &str = "okf-attestation-receipt/0.3";
 pub const DEFAULT_RECEIPTS_DIR: &str = "target/receipts";
-pub const ATTESTER_ACTOR: &str = "process:specctl-attester";
 
 #[derive(Debug, Clone)]
 pub struct ExpectedRuleCase {
@@ -77,7 +76,6 @@ pub struct AttestFilter {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct VerifyOptions {
     pub strict_commit: bool,
-    pub stamp: bool,
     pub allow_dirty: bool,
 }
 
@@ -232,7 +230,7 @@ pub fn run_computations(
         if exit_code != 0 {
             let mut detail_errors = Vec::new();
             if spec.kind == "rule" && serde_json::from_str::<RuleExecutionReport>(&stdout).is_ok() {
-                let _ = evaluate_rule_example_cases(spec, &stdout, &mut detail_errors);
+                evaluate_rule_example_cases(spec, &stdout, &mut detail_errors);
             }
             let err_text = stderr.trim();
             if !err_text.is_empty() {
@@ -264,7 +262,7 @@ pub fn run_computations(
         } else {
             evaluate_verification_predicates(spec, &stdout, &mut pred_errors);
             if spec.kind == "rule" {
-                let _ = evaluate_rule_example_cases(spec, &stdout, &mut pred_errors);
+                evaluate_rule_example_cases(spec, &stdout, &mut pred_errors);
             }
         }
 
@@ -312,19 +310,13 @@ pub fn run_computations(
 /// equality, output integrity, verification predicates, and (for `rule` computations) 1-to-1
 /// coverage of every `# Examples` row currently in `kb/rules/*.md`.
 ///
-/// When `opts.stamp == true` and all receipts verify:
-/// - For `kind == "rule"`: stamps the computation doc AND each referenced Business Rule doc only if
-///   100% of its `# Examples` rows executed and passed.
-/// - For `kind != "rule"` (`scenario`, `race`, ...): stamps ONLY the computation document itself.
+/// Verification only reads the bundle: receipts carry the result, never the documents.
 pub fn verify_receipts(
     ws: &WorkspacePaths,
     filter: &AttestFilter,
     receipts_dir: &Path,
     opts: VerifyOptions,
 ) -> Result<Vec<String>> {
-    if opts.stamp && opts.allow_dirty {
-        bail!("attest verify: --stamp cannot be combined with allow_dirty");
-    }
     let specs = load_computations(ws, filter)?;
     if specs.is_empty() {
         bail!("no matching Attested Computation documents found in kb/");
@@ -332,7 +324,6 @@ pub fn verify_receipts(
 
     let head_commit = current_git_commit(&ws.root);
     let mut errors = Vec::new();
-    let mut verified_paths = BTreeSet::new();
 
     for spec in &specs {
         let receipt_path = receipt_file_path(receipts_dir, &spec.id);
@@ -484,7 +475,6 @@ pub fn verify_receipts(
         }
 
         // Verify stdout integrity, deterministic predicates, and per-row KB rule coverage
-        let mut fully_verified_rule_paths = Vec::new();
         let computed_stdout_hash = sha256_bytes(receipt.stdout.as_bytes());
         if receipt.stdout_sha256 != computed_stdout_hash {
             comp_errors.push(format!(
@@ -494,8 +484,7 @@ pub fn verify_receipts(
         } else {
             evaluate_verification_predicates(spec, &receipt.stdout, &mut comp_errors);
             if spec.kind == "rule" {
-                fully_verified_rule_paths =
-                    evaluate_rule_example_cases(spec, &receipt.stdout, &mut comp_errors);
+                evaluate_rule_example_cases(spec, &receipt.stdout, &mut comp_errors);
             }
         }
 
@@ -506,21 +495,7 @@ pub fn verify_receipts(
             ));
         }
 
-        if comp_errors.is_empty() {
-            verified_paths.insert(PathBuf::from(&spec.rel_path));
-            if spec.kind == "rule" {
-                for rule_rel in fully_verified_rule_paths {
-                    verified_paths.insert(PathBuf::from(rule_rel));
-                }
-            }
-        } else {
-            errors.extend(comp_errors);
-        }
-    }
-
-    if errors.is_empty() && opts.stamp && !verified_paths.is_empty() {
-        let targets: Vec<PathBuf> = verified_paths.into_iter().collect();
-        okf::stamp_targets_with_options(ws, ATTESTER_ACTOR, None, None, false, true, &targets)?;
+        errors.extend(comp_errors);
     }
 
     Ok(errors)
@@ -559,17 +534,13 @@ fn compare_hash_maps(
 /// Validates that a `rule` computation's JSON stdout executed and passed EVERY `# Examples` row
 /// currently present in every Business Rule document referenced by `# Specification`.
 /// Returns the relative paths of rules whose full row set executed and passed.
-fn evaluate_rule_example_cases(
-    spec: &ComputationSpec,
-    stdout: &str,
-    errors: &mut Vec<String>,
-) -> Vec<String> {
+fn evaluate_rule_example_cases(spec: &ComputationSpec, stdout: &str, errors: &mut Vec<String>) {
     if spec.expected_rules.is_empty() {
         errors.push(format!(
             "attest: '{}' (kind=rule) references zero Business Rule documents in '# Specification'",
             spec.id
         ));
-        return Vec::new();
+        return;
     }
 
     let report: RuleExecutionReport = match serde_json::from_str(stdout) {
@@ -579,7 +550,7 @@ fn evaluate_rule_example_cases(
                 "attest: '{}' rule executor stdout does not match structured per-case report schema: {err}",
                 spec.id
             ));
-            return Vec::new();
+            return;
         }
     };
 
@@ -639,7 +610,6 @@ fn evaluate_rule_example_cases(
         }
     }
 
-    let mut fully_verified_paths = Vec::new();
     for expected in &spec.expected_rules {
         if expected.expected_cases.is_empty() {
             errors.push(format!(
@@ -656,13 +626,11 @@ fn evaluate_rule_example_cases(
             continue;
         };
 
-        let mut rule_ok = true;
         if actual.status != "passed" || actual.cases_failed != 0 {
             errors.push(format!(
                 "attest: '{}' rule '{}' did not pass (status={}, cases_failed={})",
                 spec.id, expected.rule_id, actual.status, actual.cases_failed
             ));
-            rule_ok = false;
         }
         if actual.cases.len() != actual.cases_executed {
             errors.push(format!(
@@ -672,7 +640,6 @@ fn evaluate_rule_example_cases(
                 actual.cases_executed,
                 actual.cases.len()
             ));
-            rule_ok = false;
         }
         let counted_passed = actual.cases.iter().filter(|c| c.status == "passed").count();
         if counted_passed != actual.cases_passed || counted_passed != actual.cases.len() {
@@ -684,7 +651,6 @@ fn evaluate_rule_example_cases(
                 counted_passed,
                 actual.cases.len()
             ));
-            rule_ok = false;
         }
 
         let mut actual_by_case_id: BTreeMap<String, &RuleCaseOutcome> = BTreeMap::new();
@@ -694,7 +660,6 @@ fn evaluate_rule_example_cases(
                     "attest: '{}' rule '{}' duplicate case ID '{}'",
                     spec.id, expected.rule_id, c.id
                 ));
-                rule_ok = false;
             }
             if c.status != "passed" {
                 let reason = c
@@ -707,7 +672,6 @@ fn evaluate_rule_example_cases(
                     "attest: '{}' case '{}' failed (status={}): {}",
                     spec.id, c.id, c.status, reason
                 ));
-                rule_ok = false;
             }
         }
 
@@ -724,14 +688,12 @@ fn evaluate_rule_example_cases(
                 "attest: '{}' rule '{}' missing KB # Examples case(s): {:?}",
                 spec.id, expected.rule_id, missing
             ));
-            rule_ok = false;
         }
         if !extra.is_empty() {
             errors.push(format!(
                 "attest: '{}' rule '{}' contains extra case(s) not matching KB # Examples rows: {:?}",
                 spec.id, expected.rule_id, extra
             ));
-            rule_ok = false;
         }
 
         // Verify each case binds to the exact canonical KB # Examples row (and/or its SHA-256).
@@ -744,7 +706,6 @@ fn evaluate_rule_example_cases(
                     "attest: '{}' case '{}' missing example_row / example_row_sha256 binding",
                     spec.id, exp_case.case_id
                 ));
-                rule_ok = false;
                 continue;
             }
             let mut canonical_actual: Option<String> = None;
@@ -755,7 +716,6 @@ fn evaluate_rule_example_cases(
                         "attest: '{}' case '{}' example row mismatch (kb='{}', executor='{}')",
                         spec.id, exp_case.case_id, exp_case.canonical_row, canon
                     ));
-                    rule_ok = false;
                 }
                 canonical_actual = Some(canon);
             }
@@ -767,7 +727,6 @@ fn evaluate_rule_example_cases(
                             "attest: '{}' case '{}' example_row_sha256 does not match its own example_row (computed={}, reported={})",
                             spec.id, exp_case.case_id, computed, reported_hash
                         ));
-                        rule_ok = false;
                     }
                 }
                 if reported_hash != &exp_case.row_sha256 {
@@ -775,17 +734,10 @@ fn evaluate_rule_example_cases(
                         "attest: '{}' case '{}' example_row_sha256 mismatch (kb={}, executor={})",
                         spec.id, exp_case.case_id, exp_case.row_sha256, reported_hash
                     ));
-                    rule_ok = false;
                 }
             }
         }
-
-        if rule_ok {
-            fully_verified_paths.push(expected.rel_path.clone());
-        }
     }
-
-    fully_verified_paths
 }
 
 /// Canonicalizes a Markdown `# Examples` table data row by trimming cell padding around `|`
@@ -1274,8 +1226,8 @@ fn sha256_kb_file(path: &Path) -> Result<String> {
 }
 
 /// Strips only the top-level `verified:` metadata block from YAML frontmatter before hashing
-/// so stamping `verified: { by: "process:specctl-attester", at: ... }` does not self-invalidate
-/// the attestation receipt, while any edit to content or other frontmatter fields does.
+/// so recording a human sign-off does not invalidate the attestation receipt, while any edit to
+/// content or other frontmatter fields does.
 fn strip_verified_frontmatter_field(text: &str) -> String {
     let Some(after_open) = text
         .strip_prefix("---\n")

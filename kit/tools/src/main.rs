@@ -24,7 +24,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// OKF v0.3 structural validation, status, and verification stamping.
+    /// OKF v0.3 structural validation, status, and human sign-off stamping.
     Okf {
         #[command(subcommand)]
         action: OkfAction,
@@ -66,7 +66,7 @@ enum OkfAction {
         verbose: bool,
         paths: Vec<PathBuf>,
     },
-    /// Record a verified timestamp entry (human:<id> or process:<attester>).
+    /// Record a human sign-off (`--by human:<id>`) as a verified timestamp entry.
     Stamp {
         #[arg(long)]
         by: String,
@@ -103,7 +103,7 @@ enum AttestAction {
         #[arg(long, default_value = DEFAULT_RECEIPTS_DIR)]
         receipts_dir: PathBuf,
     },
-    /// Deterministically verify receipts against kb/ hashes and optionally record process: stamps.
+    /// Deterministically verify receipts against kb/ hashes without modifying the bundle.
     Verify {
         #[arg(long)]
         kind: Option<String>,
@@ -113,8 +113,6 @@ enum AttestAction {
         receipts_dir: PathBuf,
         #[arg(long)]
         strict_commit: bool,
-        #[arg(long)]
-        stamp: bool,
     },
 }
 
@@ -201,7 +199,6 @@ fn run() -> Result<bool> {
                 id,
                 receipts_dir,
                 strict_commit,
-                stamp,
             } => {
                 let dir = if receipts_dir.is_absolute() {
                     receipts_dir
@@ -214,7 +211,6 @@ fn run() -> Result<bool> {
                     &dir,
                     VerifyOptions {
                         strict_commit,
-                        stamp,
                         allow_dirty: false,
                     },
                 )?;
@@ -266,7 +262,6 @@ fn run() -> Result<bool> {
                         &receipts_dir,
                         VerifyOptions {
                             strict_commit: !dirty,
-                            stamp: false,
                             allow_dirty: dirty,
                         },
                     )?;

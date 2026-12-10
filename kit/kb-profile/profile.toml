@@ -23,8 +23,8 @@ required_keys = [
   "generated",
 ]
 statuses = ["draft", "stable", "deprecated"]
+# `verified` records human sign-offs only; attestation receipts carry machine results.
 human_actor_prefix = "human:"
-machine_actor_prefix = "process:"
 
 [taxonomy]
 concept_kinds = [

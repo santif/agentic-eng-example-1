@@ -148,7 +148,6 @@ pub struct FrontmatterRules {
     pub required_keys: Vec<String>,
     pub statuses: Vec<String>,
     pub human_actor_prefix: String,
-    pub machine_actor_prefix: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

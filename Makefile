@@ -76,7 +76,7 @@ attest-rules:
 
 attest-all:
 	$(SPECCTL) attest run
-	$(SPECCTL) attest verify
+	$(SPECCTL) attest verify --strict-commit
 
 attest-verify:
 	$(SPECCTL) attest verify

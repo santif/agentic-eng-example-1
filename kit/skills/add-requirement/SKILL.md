@@ -34,7 +34,7 @@ human approval at each one (even for additive or non-breaking changes):
    `profile check` pass, before editing contracts, design, or services.
 3. **Checkpoint 3 — Before Final Commit (in Phase 5):** after `attest`
    preparation, `e2e`, `check-drift`, and `review-change` pass, before
-   committing changes and running clean-tree attestation + stamping.
+   committing changes and running clean-tree attestation.
 
 At each checkpoint, report which skill performed each step/change, any gaps
 observed, and open decisions before continuing.
@@ -121,11 +121,11 @@ cargo run --quiet --package specctl -- invariants
 
 ### Phase 5 — Verification, Review, and Attestation
 
-1. **Prepare attestation (`attest` — preparation only, no commit or stamping
-   yet):** bind every new or updated `# Examples` row in the deterministic rule
-   executor, update/add `<kb_root>/computations/*.md` (stripping stale
-   `verified:` entries when refreshing `generated.at`), and verify rules
-   locally against a temporary receipts directory.
+1. **Prepare attestation (`attest` — preparation only, no commit yet):** bind
+   every new or updated `# Examples` row in the deterministic rule executor,
+   update/add `<kb_root>/computations/*.md` (stripping stale `verified:`
+   entries when refreshing `generated.at`), and verify rules locally against a
+   temporary receipts directory.
 2. **End-to-end and race verification (`e2e`):** update or extend Hurl
    scenarios (and deterministic race scripts when fault or ordering semantics
    change) and execute them against the local stack.
@@ -140,16 +140,11 @@ cargo run --quiet --package specctl -- invariants
 6. **MANDATORY CHECKPOINT 3 (before final commit):** Stop before committing.
    Present the complete diff summary grouped by skill, verification results,
    and any observed skill gaps, and wait for human approval.
-7. **Final commit, clean-tree attestation, and stamping (`attest`
-   finalization):** only after Checkpoint 3 approval:
+7. **Final commit and clean-tree attestation (`attest` finalization):** only
+   after Checkpoint 3 approval:
    - Commit the clean changes.
-   - Run full clean-tree attestation (`make attest-all`) and
-     `specctl attest verify --strict-commit --stamp` (replaces prior
-     `process:specctl-attester` stamps while preserving valid `human:` stamps).
-   - If `--stamp` updated `verified:` entries in `<kb_root>/`, commit the
-     renewed stamps, regenerate final clean receipts bound to `HEAD`, and
-     confirm `specctl attest verify --strict-commit` passes with
-     `git_dirty = false`.
+   - Run full clean-tree attestation (`make attest-all`). It verifies every
+     receipt against `HEAD` and leaves nothing to commit.
 8. **Optional human verification (`okf-verify`):** when a human reviewer is
    ready to sign off `human:<id>` and promote reviewed documents to
    `status: stable`.

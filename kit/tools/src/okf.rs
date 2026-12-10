@@ -763,7 +763,6 @@ pub fn print_status(
 ) -> Result<()> {
     let scan = check_bundle(ws, targets)?;
     let human_prefix = &ws.profile.frontmatter.human_actor_prefix;
-    let machine_prefix = &ws.profile.frontmatter.machine_actor_prefix;
 
     let mut groups: BTreeMap<String, (usize, usize, usize, usize)> = BTreeMap::new();
     for kd in &scan.knowledge_docs {
@@ -779,16 +778,13 @@ pub fn print_status(
             .get_scalar("status")
             .map_or("unknown", |s| s.value.as_str());
         let stamps = kd.doc.get_stamps("verified").unwrap_or_default();
-        let has_machine = stamps
-            .iter()
-            .any(|s| s.by.value.starts_with(machine_prefix));
         let has_human = stamps.iter().any(|s| s.by.value.starts_with(human_prefix));
 
         let entry = groups.entry(key).or_default();
         match status {
             "stable" => entry.2 += 1,
             "deprecated" => entry.3 += 1,
-            _ if has_machine => entry.1 += 1,
+            _ if has_human => entry.1 += 1,
             _ => entry.0 += 1,
         }
 
@@ -796,7 +792,7 @@ pub fn print_status(
             let tier = match status {
                 "stable" => "stable",
                 "deprecated" => "deprecated",
-                _ if has_machine && !has_human => "draft (machine-verified)",
+                _ if has_human => "draft (human-verified)",
                 _ => "draft",
             };
             println!("  {tier:<26} {}", kd.rel_path);
@@ -813,14 +809,15 @@ pub fn print_status(
 
     println!(
         "{:<24} {:>8} {:>16} {:>8} {:>10}",
-        "Group", "Draft", "Machine-Verified", "Stable", "Deprecated"
+        "Group", "Draft", "Human-Verified", "Stable", "Deprecated"
     );
-    for (k, (draft, machine, stable, dep)) in groups {
-        println!("{k:<24} {draft:>8} {machine:>16} {stable:>8} {dep:>10}");
+    for (k, (draft, human, stable, dep)) in groups {
+        println!("{k:<24} {draft:>8} {human:>16} {stable:>8} {dep:>10}");
     }
     Ok(())
 }
 
+/// Records a human sign-off on each target, optionally updating its `status`.
 pub fn stamp_targets(
     ws: &WorkspacePaths,
     by: &str,
@@ -829,29 +826,15 @@ pub fn stamp_targets(
     dry_run: bool,
     targets: &[PathBuf],
 ) -> Result<()> {
-    stamp_targets_with_options(ws, by, at, status, dry_run, false, targets)
-}
-
-pub fn stamp_targets_with_options(
-    ws: &WorkspacePaths,
-    by: &str,
-    at: Option<&str>,
-    status: Option<&str>,
-    dry_run: bool,
-    replace_actor: bool,
-    targets: &[PathBuf],
-) -> Result<()> {
     if targets.is_empty() {
         bail!("stamp requires at least one target file path");
     }
 
     let human_prefix = &ws.profile.frontmatter.human_actor_prefix;
-    let machine_prefix = &ws.profile.frontmatter.machine_actor_prefix;
-    if !by.starts_with(human_prefix) && !by.starts_with(machine_prefix) {
-        bail!("--by must start with '{human_prefix}' or '{machine_prefix}', got '{by}'");
-    }
-    if status == Some("stable") && !by.starts_with(human_prefix) {
-        bail!("only a '{human_prefix}' actor may promote a document to 'status: stable'");
+    if !by.starts_with(human_prefix) {
+        bail!(
+            "--by must start with '{human_prefix}', got '{by}': only people sign documents, and attestation receipts carry machine results"
+        );
     }
 
     let ts = match at {
@@ -901,7 +884,7 @@ pub fn stamp_targets_with_options(
             );
         }
 
-        let updated = frontmatter::apply_stamp_with_options(&src, by, &ts, status, replace_actor)?;
+        let updated = frontmatter::apply_stamp(&src, by, &ts, status)?;
         if dry_run {
             println!("[dry-run] would stamp {} ({by} @ {ts})", file.display());
         } else {

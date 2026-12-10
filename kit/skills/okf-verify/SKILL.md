@@ -4,7 +4,7 @@ description: >-
   Prepare an interactive human review packet for OKF v0.3 knowledge bundle
   documents and stamp human:<id> verification (and optional status: stable
   promotion) only after explicit human approval. Use when a human reviewer
-  wants to audit and sign off draft or machine-verified KB documents.
+  wants to audit and sign off KB documents.
 ---
 
 # OKF Verify
@@ -16,8 +16,8 @@ Coordinate interactive human sign-off for documents in `<kb_root>/`.
 - An AI agent MUST NEVER self-stamp `verified: { by: "human:<id>", ... }` or
   promote a document to `status: stable` without explicit human approval in the
   current session.
-- Deterministic machine attestation (`process:specctl-attester`) belongs to the
-  `attest` skill and never sets `status: stable`.
+- Machine attestation belongs to the `attest` skill and CI. It never appears in
+  `verified:` entries and never sets `status: stable`.
 
 ## Inputs to Read
 
@@ -27,7 +27,7 @@ Coordinate interactive human sign-off for documents in `<kb_root>/`.
 cargo run --quiet --package specctl -- okf status --verbose
 ```
 
-2. Identify candidate documents (`draft`, stale `verified`, or `process:`-verified awaiting human promotion).
+2. Identify candidate documents (`draft`, or stale `verified`).
 
 ## Procedure
 

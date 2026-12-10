@@ -5,10 +5,6 @@ description: "Deterministic live-bus race verifying out-of-order waiting news bu
 tags: [notifications, ordering, billing, computation, attestation, notification]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
-verified:
-  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:11:30Z" }
 x-spec-id: AC-RACE-NOTIFICATIONS-ORDERING-DLQ
 x-spec-computation-kind: race
 ---

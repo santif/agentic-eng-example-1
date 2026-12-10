@@ -336,28 +336,17 @@ fn valid_bundle_passes_okf_profile_and_stamping_workflow() {
 
     let rule_path = PathBuf::from("kb/rules/br-alp-001-positive-count.md");
 
-    // Machine actor cannot promote to stable
+    // Machine actors cannot sign documents
     let err = okf::stamp_targets(
         &ws,
-        "process:specctl-attester",
-        Some("2026-12-10T10:05:00Z"),
-        Some("stable"),
-        false,
-        std::slice::from_ref(&rule_path),
-    )
-    .expect_err("process actor must not set status stable");
-    assert!(err.to_string().contains("human:"));
-
-    // Machine actor stamps verified without promoting status
-    okf::stamp_targets(
-        &ws,
-        "process:specctl-attester",
+        "process:attester",
         Some("2026-12-10T10:05:00Z"),
         None,
         false,
         std::slice::from_ref(&rule_path),
     )
-    .expect("machine stamp");
+    .expect_err("process actor must not stamp");
+    assert!(err.to_string().contains("human:"));
 
     // Human actor stamps and promotes to stable
     okf::stamp_targets(
@@ -392,7 +381,7 @@ description: "Every ticket count must be at least one."
 tags: [alpha, behavioral, value, intake]
 status: draft
 generated: { by: "agent/test", at: "2026-12-10T10:00:00Z" }
-verified: { by: "process:attester", at: "2026-12-10T09:59:00Z" }
+verified: { by: "human:reviewer", at: "2026-12-10T09:59:00Z" }
 x-spec-id: BR-ALP-001
 x-spec-rule-kind: behavioral
 x-spec-rule-scope: value
@@ -1417,7 +1406,7 @@ require_restart_policy = true
 }
 
 #[test]
-fn attest_run_verify_enforces_rows_artifacts_clean_tree_and_stamp_scope() {
+fn attest_run_verify_enforces_rows_artifacts_and_clean_tree() {
     let tmp = TempWorkspace::new("attest-check");
     seed_valid_workspace(&tmp);
 
@@ -1601,7 +1590,7 @@ sh scripts/run-scenario.sh
         "expected dirty working tree rejection, got: {dirty_verify_errs:?}"
     );
 
-    // 2. Commit everything -> clean tree -> attest run + verify --stamp succeeds!
+    // 2. Commit everything -> clean tree -> attest run + verify succeeds without touching kb/!
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "initial"]);
 
@@ -1609,60 +1598,40 @@ sh scripts/run-scenario.sh
         attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir).expect("clean run");
     assert!(run_errs.is_empty(), "unexpected run errors: {run_errs:?}");
 
-    let verify_errs = attest::verify_receipts(
-        &ws,
-        &AttestFilter::default(),
-        &receipts_dir,
-        VerifyOptions {
-            strict_commit: true,
-            stamp: true,
-            allow_dirty: false,
-        },
-    )
-    .expect("clean verify + stamp");
+    let strict = VerifyOptions {
+        strict_commit: true,
+        allow_dirty: false,
+    };
+    let verify_errs = attest::verify_receipts(&ws, &AttestFilter::default(), &receipts_dir, strict)
+        .expect("clean verify");
     assert!(
         verify_errs.is_empty(),
         "unexpected verify errors: {verify_errs:?}"
     );
-
-    // 3. Verify --stamp scope:
-    //    - Rule doc + AC-RULE doc stamped with process:specctl-attester (status stays draft)
-    //    - AC-SCENARIO doc stamped, but referenced UC-001 NOT stamped!
-    let stamped_rule = fs::read_to_string(tmp.path().join("kb/rules/br-alp-001-positive-count.md"))
-        .expect("read stamped rule");
-    assert!(stamped_rule.contains("process:specctl-attester"));
-    assert!(stamped_rule.contains("status: draft"));
-
-    let stamped_scenario =
-        fs::read_to_string(tmp.path().join("kb/computations/ac-scenario-alpha.md"))
-            .expect("read stamped scenario");
-    assert!(stamped_scenario.contains("process:specctl-attester"));
-
-    let unstamped_uc = fs::read_to_string(tmp.path().join("kb/use-cases/uc-001-submit-ticket.md"))
-        .expect("read uc");
     assert!(
-        !unstamped_uc.contains("verified:"),
-        "scenario attestation must stamp ONLY computation doc, not referenced use cases"
+        !attest::is_git_dirty(tmp.path()),
+        "attest run + verify must leave the working tree untouched"
     );
 
-    // 4. Stamping `verified:` must NOT self-invalidate receipts
-    let post_stamp_errs = attest::verify_receipts(
+    // 3. A human sign-off recorded afterwards must NOT invalidate the receipts
+    okf::stamp_targets(
         &ws,
-        &AttestFilter::default(),
-        &receipts_dir,
-        VerifyOptions {
-            strict_commit: true,
-            stamp: false,
-            allow_dirty: false,
-        },
+        "human:reviewer",
+        Some("2026-12-10T10:10:00Z"),
+        None,
+        false,
+        &[PathBuf::from("kb/rules/br-alp-001-positive-count.md")],
     )
-    .expect("verify after stamp");
+    .expect("human stamp");
+    let post_stamp_errs =
+        attest::verify_receipts(&ws, &AttestFilter::default(), &receipts_dir, strict)
+            .expect("verify after human stamp");
     assert!(
         post_stamp_errs.is_empty(),
-        "stamping verified must not self-invalidate receipt: {post_stamp_errs:?}"
+        "a human sign-off must not invalidate receipts: {post_stamp_errs:?}"
     );
 
-    // 5. Modifying a runtime artifact (script/executor) invalidates attest verify immediately!
+    // 4. Modifying a runtime artifact (script/executor) invalidates attest verify immediately!
     tmp.write(
         "scripts/run-scenario.sh",
         "#!/bin/sh\n# changed\nprintf 'SCENARIO_OK\\n'\n",
@@ -1684,7 +1653,7 @@ sh scripts/run-scenario.sh
         "expected runtime artifact mismatch, got: {art_errs:?}"
     );
 
-    // 6. Missing a KB # Examples row in executor output MUST fail both run and verify!
+    // 5. Missing a KB # Examples row in executor output MUST fail both run and verify!
     tmp.write(
         "scripts/run-rules.sh",
         "#!/bin/sh\nprintf '{\"context\":\"alpha\",\"passed\":1,\"failed\":0,\"cases_executed\":1,\"cases_passed\":1,\"cases_failed\":0,\"status\":\"passed\",\"rules\":[{\"id\":\"BR-ALP-001\",\"cases_executed\":1,\"cases_passed\":1,\"cases_failed\":0,\"status\":\"passed\",\"cases\":[{\"id\":\"BR-ALP-001#1\",\"example_row\":\"| `1` | accepted |\",\"status\":\"passed\"}]}]}\\n'\n",
@@ -1845,7 +1814,6 @@ EOF
         &receipts_dir,
         VerifyOptions {
             strict_commit: true,
-            stamp: false,
             allow_dirty: false,
         },
     )
@@ -1882,7 +1850,6 @@ EOF
         &receipts_dir,
         VerifyOptions {
             strict_commit: true,
-            stamp: false,
             allow_dirty: false,
         },
     )
@@ -1923,313 +1890,92 @@ exit 1
 }
 
 #[test]
-fn attest_verify_stamp_replaces_prior_attester_and_preserves_valid_human_stamps() {
-    let tmp = TempWorkspace::new("attest-replace-stamp");
+fn profile_accepts_only_human_signatures() {
+    let tmp = TempWorkspace::new("human-signatures");
     seed_valid_workspace(&tmp);
-
-    // Rule doc starts with status: stable, a valid human:alice stamp, and TWO stacked
-    // prior process:specctl-attester stamps (all strictly later than generated.at).
-    tmp.write(
-        "kb/rules/br-alp-001-positive-count.md",
-        r#"---
-type: Business Rule
-title: "BR-ALP-001 Positive count"
-description: "Every ticket count must be at least one."
-tags: [alpha, behavioral, value, intake]
-status: stable
-generated: { by: "agent/test", at: "2025-01-01T10:00:00Z" }
-verified:
-  - { by: "process:specctl-attester", at: "2025-01-01T10:01:00Z" }
-  - { by: "human:alice", at: "2025-01-01T10:02:00Z" }
-  - { by: "process:specctl-attester", at: "2025-01-01T10:03:00Z" }
-x-spec-id: BR-ALP-001
-x-spec-rule-kind: behavioral
-x-spec-rule-scope: value
----
-
-# Statement
-
-Every [ticket](../concepts/ticket.md) count must be at least one.
-
-# Examples
-
-| Count | Outcome |
-| :---- | :---- |
-| `1` | accepted |
-| `0` | refused |
-
-# Applies in
-
-- [UC-001](../use-cases/uc-001-submit-ticket.md)
-- [BET-R001](../reactions/beta.md#bet-r001-record-ticket)
-"#,
-    );
-    tmp.write(
-        "kb/index.md",
-        r#"---
-okf_version: "0.3"
-title: "Sample Domain Bundle"
-description: "Synthetic OKF v0.3 bundle for integration tests."
----
-
-# Sample Domain Bundle
-
-- [Contexts](contexts/index.md)
-- [Concepts](concepts/index.md)
-- [Rules](rules/index.md)
-- [Use Cases](use-cases/index.md)
-- [Reactions](reactions/index.md)
-- [Requirements](requirements/index.md)
-- [Computations](computations/index.md)
-- [Log](log.md)
-"#,
-    );
-    tmp.write(
-        "kb/computations/index.md",
-        "# Attested Computations\n\n- [AC-RULE-ALPHA](ac-rule-alpha.md) - Deterministic verification of Alpha rules.\n",
-    );
-    // Computation doc has ONLY prior process:specctl-attester stamps (no human stamp).
-    tmp.write(
-        "kb/computations/ac-rule-alpha.md",
-        r#"---
-type: Attested Computation
-title: "AC-RULE-ALPHA Rule verification"
-description: "Deterministic verification of Alpha rules."
-tags: [alpha, computation, attestation]
-status: draft
-generated: { by: "agent/test", at: "2025-01-01T10:00:00Z" }
-verified:
-  - { by: "process:specctl-attester", at: "2025-01-01T10:01:00Z" }
-  - { by: "process:specctl-attester", at: "2025-01-01T10:03:00Z" }
-x-spec-id: AC-RULE-ALPHA
-x-spec-computation-kind: rule
----
-
-# Specification
-
-Attests [BR-ALP-001](../rules/br-alp-001-positive-count.md).
-
-# Parameters
-
-- Scope: `alpha`
-
-# Runtime
-
-- Runtime artifact: `scripts/run-rules.sh`
-
-```sh
-sh scripts/run-rules.sh
-```
-
-# Verification
-
-- Exit code: `0`
-- Expect json field: `status=passed`
-- Expect json field: `failed=0`
-"#,
-    );
-    tmp.write(
-        "scripts/run-rules.sh",
-        r#"#!/bin/sh
-cat <<'EOF'
-{"context":"alpha","passed":1,"failed":0,"cases_executed":2,"cases_passed":2,"cases_failed":0,"status":"passed","rules":[{"id":"BR-ALP-001","cases_executed":2,"cases_passed":2,"cases_failed":0,"status":"passed","cases":[{"id":"BR-ALP-001#1","example_row":"| `1` | accepted |","status":"passed"},{"id":"BR-ALP-001#2","example_row":"| `0` | refused |","status":"passed"}]}]}
-EOF
-"#,
-    );
-    tmp.write(".gitignore", "/target\n");
-
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(tmp.path())
-            .output()
-            .expect("run git");
-        assert!(
-            out.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
-    git(&["init", "-q"]);
-    git(&["config", "user.email", "test@example.com"]);
-    git(&["config", "user.name", "Test"]);
-    git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "initial with stacked stamps"]);
-
     let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
-    let receipts_dir = tmp.path().join("target/receipts");
 
-    let run_errs =
-        attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir).expect("run");
-    assert!(run_errs.is_empty(), "unexpected run errors: {run_errs:?}");
-
-    let verify_errs = attest::verify_receipts(
-        &ws,
-        &AttestFilter::default(),
-        &receipts_dir,
-        VerifyOptions {
-            strict_commit: true,
-            stamp: true,
-            allow_dirty: false,
-        },
-    )
-    .expect("verify --stamp");
-    assert!(
-        verify_errs.is_empty(),
-        "unexpected verify errors: {verify_errs:?}"
-    );
-
-    // 1. Rule doc must keep human:alice + status: stable, and hold ONLY 1 fresh process:specctl-attester
-    let rule_src =
-        fs::read_to_string(tmp.path().join("kb/rules/br-alp-001-positive-count.md")).unwrap();
-    let rule_doc = specctl::frontmatter::parse_document(&rule_src).expect("parse stamped rule");
-    assert_eq!(rule_doc.get_scalar("status").unwrap().value, "stable");
-    let rule_stamps = rule_doc.get_stamps("verified").expect("rule verified");
-    assert_eq!(
-        rule_stamps.len(),
-        2,
-        "expected exactly 1 human + 1 process stamp, got: {rule_stamps:?}"
-    );
-    assert_eq!(rule_stamps[0].by.value, "human:alice");
-    assert_eq!(rule_stamps[0].at.value, "2025-01-01T10:02:00Z");
-    assert_eq!(rule_stamps[1].by.value, "process:specctl-attester");
-    assert_ne!(rule_stamps[1].at.value, "2025-01-01T10:01:00Z");
-    assert_ne!(rule_stamps[1].at.value, "2025-01-01T10:03:00Z");
-
-    // 2. Computation doc had only prior attester stamps -> must collapse to single mapping
-    let comp_src = fs::read_to_string(tmp.path().join("kb/computations/ac-rule-alpha.md")).unwrap();
-    let comp_doc = specctl::frontmatter::parse_document(&comp_src).expect("parse stamped comp");
-    let comp_stamps = comp_doc.get_stamps("verified").expect("comp verified");
-    assert_eq!(
-        comp_stamps.len(),
-        1,
-        "expected single replaced process stamp, got: {comp_stamps:?}"
-    );
-    assert_eq!(comp_stamps[0].by.value, "process:specctl-attester");
-    assert_ne!(comp_stamps[0].at.value, "2025-01-01T10:03:00Z");
-    assert!(
-        comp_src.contains("verified: { by: \"process:specctl-attester\""),
-        "single stamp should serialize inline, got:\n{comp_src}"
-    );
-
-    // 3. Running attest verify --stamp a second time stays idempotent (still 2 stamps on rule, 1 on comp)
-    let verify_errs2 = attest::verify_receipts(
-        &ws,
-        &AttestFilter::default(),
-        &receipts_dir,
-        VerifyOptions {
-            strict_commit: true,
-            stamp: true,
-            allow_dirty: false,
-        },
-    )
-    .expect("second verify --stamp");
-    assert!(
-        verify_errs2.is_empty(),
-        "second verify --stamp failed: {verify_errs2:?}"
-    );
-    let rule_doc2 = specctl::frontmatter::parse_document(
-        &fs::read_to_string(tmp.path().join("kb/rules/br-alp-001-positive-count.md")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(rule_doc2.get_stamps("verified").unwrap().len(), 2);
-
-    // 4. Updating generated.at without stripping stale stamps fails okf check and blocks stamping;
-    //    stripping stale stamps (and demoting stable -> draft) allows clean okf check and re-stamping.
-    let stale_rule = rule_src.replace("2025-01-01T10:00:00Z", "2025-06-01T10:00:00Z");
-    tmp.write("kb/rules/br-alp-001-positive-count.md", &stale_rule);
-    let stale_scan = okf::check_bundle(&ws, &[]).expect("okf check stale");
-    assert!(
-        stale_scan
-            .errors
+    let rule_rel = "kb/rules/br-alp-001-positive-count.md";
+    let unsigned = fs::read_to_string(tmp.path().join(rule_rel)).expect("read rule");
+    let signed_by = |entries: &str| {
+        let mut lines: Vec<&str> = unsigned.lines().collect();
+        let generated = lines
             .iter()
-            .any(|e| e.contains("strictly later than generated.at")),
-        "expected stale stamp failure, got: {:?}",
-        stale_scan.errors
+            .position(|l| l.starts_with("generated:"))
+            .expect("generated line");
+        lines.insert(generated + 1, entries);
+        lines.join("\n") + "\n"
+    };
+
+    // A machine entry is refused even next to a valid human one
+    tmp.write(
+        rule_rel,
+        &signed_by(
+            "verified:\n  - { by: \"human:alice\", at: \"2030-01-01T10:00:00Z\" }\n  - { by: \"process:attester\", at: \"2030-01-01T10:01:00Z\" }",
+        ),
     );
-    let rule_rel = PathBuf::from("kb/rules/br-alp-001-positive-count.md");
+    let errors = profile::check_profile(&ws).expect("profile check");
     assert!(
+        errors.len() == 1 && errors[0].contains("process:attester"),
+        "expected only the machine entry to be refused, got: {errors:?}"
+    );
+
+    tmp.write(
+        rule_rel,
+        &signed_by("verified: { by: \"human:alice\", at: \"2030-01-01T10:00:00Z\" }"),
+    );
+    let errors = profile::check_profile(&ws).expect("profile check");
+    assert!(errors.is_empty(), "human signature refused: {errors:?}");
+}
+
+#[test]
+fn stale_human_signature_blocks_check_and_new_stamps_until_removed() {
+    let tmp = TempWorkspace::new("stale-signature");
+    seed_valid_workspace(&tmp);
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+
+    let rule = PathBuf::from("kb/rules/br-alp-001-positive-count.md");
+    let unsigned = fs::read_to_string(tmp.path().join(&rule)).expect("read rule");
+    let stamp = |at: &str| {
         okf::stamp_targets(
             &ws,
-            "process:specctl-attester",
-            None,
+            "human:alice",
+            Some(at),
             None,
             false,
-            std::slice::from_ref(&rule_rel),
+            std::slice::from_ref(&rule),
         )
-        .is_err(),
-        "okf stamp must refuse document with stale verified entries"
-    );
+    };
+    stamp("2030-01-01T10:00:00Z").expect("first signature");
 
-    // Now strip stale stamps and demote status: stable -> draft (as KB-editing skills require)
+    // Refreshing generated.at past the signature makes it stale
+    let signed = fs::read_to_string(tmp.path().join(&rule)).expect("read signed rule");
+    let generated = unsigned
+        .lines()
+        .find(|l| l.starts_with("generated:"))
+        .expect("generated line");
+    let refreshed = "generated: { by: \"agent/test\", at: \"2030-06-01T10:00:00Z\" }";
     tmp.write(
-        "kb/rules/br-alp-001-positive-count.md",
-        r#"---
-type: Business Rule
-title: "BR-ALP-001 Positive count"
-description: "Every ticket count must be at least one."
-tags: [alpha, behavioral, value, intake]
-status: draft
-generated: { by: "agent/test", at: "2025-06-01T10:00:00Z" }
-x-spec-id: BR-ALP-001
-x-spec-rule-kind: behavioral
-x-spec-rule-scope: value
----
-
-# Statement
-
-Every [ticket](../concepts/ticket.md) count must be at least one.
-
-# Examples
-
-| Count | Outcome |
-| :---- | :---- |
-| `1` | accepted |
-| `0` | refused |
-
-# Applies in
-
-- [UC-001](../use-cases/uc-001-submit-ticket.md)
-- [BET-R001](../reactions/beta.md#bet-r001-record-ticket)
-"#,
+        rule.to_str().expect("utf-8 path"),
+        &signed.replace(generated, refreshed),
     );
-    let clean_scan = okf::check_bundle(&ws, &[]).expect("okf check cleaned");
+    let scan = okf::check_bundle(&ws, &[]).expect("okf check");
     assert!(
-        clean_scan.errors.is_empty(),
-        "cleaned doc should pass okf check: {:?}",
-        clean_scan.errors
+        scan.errors
+            .iter()
+            .any(|e| e.contains("strictly later than generated.at")),
+        "expected stale signature failure, got: {:?}",
+        scan.errors
     );
-    git(&["add", "-A"]);
-    git(&[
-        "commit",
-        "-q",
-        "-m",
-        "updated rule with stale stamps stripped",
-    ]);
-    let run_errs2 =
-        attest::run_computations(&ws, &AttestFilter::default(), &receipts_dir).expect("rerun");
-    assert!(run_errs2.is_empty(), "rerun failed: {run_errs2:?}");
-    let verify_errs3 = attest::verify_receipts(
-        &ws,
-        &AttestFilter::default(),
-        &receipts_dir,
-        VerifyOptions {
-            strict_commit: true,
-            stamp: true,
-            allow_dirty: false,
-        },
-    )
-    .expect("re-verify --stamp");
     assert!(
-        verify_errs3.is_empty(),
-        "re-verify --stamp failed: {verify_errs3:?}"
+        stamp("2030-07-01T10:00:00Z").is_err(),
+        "okf stamp must refuse a document with a stale signature"
     );
-    let restamped_rule = specctl::frontmatter::parse_document(
-        &fs::read_to_string(tmp.path().join("kb/rules/br-alp-001-positive-count.md")).unwrap(),
-    )
-    .unwrap();
-    let final_stamps = restamped_rule.get_stamps("verified").unwrap();
-    assert_eq!(final_stamps.len(), 1);
-    assert_eq!(final_stamps[0].by.value, "process:specctl-attester");
+
+    // Dropping the stale signature allows a new one
+    tmp.write(
+        rule.to_str().expect("utf-8 path"),
+        &unsigned.replace(generated, refreshed),
+    );
+    stamp("2030-07-01T10:00:00Z").expect("new signature");
 }

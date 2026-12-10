@@ -5,10 +5,6 @@ description: "Merchandise total is the sum of exact line amounts rounded half-up
 tags: [ordering, pricing]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
-verified:
-  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:11:30Z" }
 x-spec-id: BR-ORD-011
 x-spec-rule-kind: definitional
 x-spec-rule-scope: derivation

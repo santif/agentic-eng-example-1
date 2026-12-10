@@ -5,10 +5,6 @@ description: "Deterministic end-to-end Hurl scenario verifying the complete work
 tags: [ordering, billing, shipping, notifications, computation, attestation]
 status: draft
 generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T17:30:00-03:00" }
-verified:
-  - { by: "process:specctl-attester", at: "2026-12-10T20:44:12Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:05:40Z" }
-  - { by: "process:specctl-attester", at: "2026-12-10T21:11:30Z" }
 x-spec-id: AC-SCENARIO-WORKED-EXAMPLE
 x-spec-computation-kind: scenario
 ---
