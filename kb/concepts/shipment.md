@@ -4,7 +4,7 @@ title: "shipment"
 description: "A shipment is the physical parcel prepared, dispatched, and delivered to fulfil one confirmed order."
 tags: [shipping, subject, lifecycle]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
 x-spec-concept-kind: subject
 x-spec-owner-context: shipping
 ---
@@ -21,7 +21,7 @@ The physical consignment prepared, handed to a [carrier](carrier.md), and delive
 # Structure
 
 - Correlated one-to-one with a confirmed order by [order number](order-number.md) ([BR-SHP-001](../rules/br-shp-001-one-shipment-per-confirmed-order.md)).
-- **Shipment header** (permanent fields copied at creation in [SHP-R001](../reactions/shipping.md#shp-r001-create-shipment)): [order number](order-number.md), [delivery date](delivery-date.md), [order cut-off](order-cut-off.md), [delivery address](delivery-address.md), and ordered [shipment lines](shipment-line.md) with requested quantities.
+- **Shipment header** (permanent fields copied at creation in [SHP-R001](../reactions/shipping.md#shp-r001-create-shipment)): [order number](order-number.md), [delivery date](delivery-date.md), [order cut-off](order-cut-off.md), [delivery address](delivery-address.md), optional `delivery note` (when present on [Order Confirmed](../events/ordering.md#order-confirmed)), and ordered [shipment lines](shipment-line.md) with requested quantities.
 
 ## stage
 

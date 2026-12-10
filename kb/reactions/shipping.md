@@ -4,7 +4,7 @@ title: "Shipping reactions"
 description: "This catalog specifies the two asynchronous event reactions owned by Shipping, covering SHP-R001 and SHP-R002."
 tags: [shipping, reaction]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
 ---
 
 # Overview
@@ -17,12 +17,12 @@ Shipping executes two decision reactions (`SHP-R001` and `SHP-R002`). Both handl
 
 - **Trigger event:** [Order Confirmed](../events/ordering.md#order-confirmed)
 - **Target subject:** [shipment](../concepts/shipment.md)
-- **Required inputs:** Optional stored shipment record matching [order number](../concepts/order-number.md); [delivery date](../concepts/delivery-date.md), [order cut-off](../concepts/order-cut-off.md), [delivery address](../concepts/delivery-address.md), and line specifications from event.
+- **Required inputs:** Optional stored shipment record matching [order number](../concepts/order-number.md); [delivery date](../concepts/delivery-date.md), [order cut-off](../concepts/order-cut-off.md), [delivery address](../concepts/delivery-address.md), optional `delivery note` (may be absent on events without a note), and line specifications from event.
 - **Stage behavior:**
 
 | Current shipment state | Action | Output events |
 | :---- | :---- | :---- |
-| Initial | Create shipment in stage `awaiting picking` with one [shipment line](../concepts/shipment-line.md) per line in the event. | — |
+| Initial | Create shipment in stage `awaiting picking` retaining optional `delivery note` when present, with one [shipment line](../concepts/shipment-line.md) per line in the event. | — |
 | Any existing stage (`awaiting picking`, `picked`, `unfulfillable`, `dispatched`, `delivered`, `delivery failed`, `cancelled`) (repeated delivery) | Preserve existing shipment. | — |
 
 - **Rules applied:** [BR-SHP-001](../rules/br-shp-001-one-shipment-per-confirmed-order.md)

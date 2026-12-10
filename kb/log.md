@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+- Added optional `delivery note` property to `order` and `shipment`, authored `BR-ORD-027` (`1..=200` Unicode code points, no leading/trailing `U+0020`, no Unicode control characters), and updated `UC-001`, `UC-010`, `Order Confirmed`, `SHP-R001`, `UC-005`, and Ordering/Shipping requirement sets.
 - Bound every `rule-executor` case to its canonical `# Examples` row text and SHA-256 hash verified against `kb/rules/*.md`, replaced volatile `target/debug/rule-executor` receipt bindings with full internal crate sources plus `Cargo.toml`/`Cargo.lock`, improved rule failure diagnostics in `specctl attest run`, and renewed `process:specctl-attester` stamps across all 54 rules and 16 computations.
 - Added 16 OKF v0.3 Attested Computations under `kb/computations/` (4 rule computations verifying all 190 `# Examples` rows across 54 rules, 5 deterministic Hurl E2E scenarios, and 7 container-control race/fault computations covering every cross-context race), documented all runtime configuration variables in `kb/design/reference-architecture.md`, and recorded `process:specctl-attester` stamps on all verified rules and computation specs.
 - Added `capture failed` and `void failed` operational escalation stages to `payment.md`, `BIL-R002`, `BIL-R003`, `BIL-R004`, and `UC-010` (`authorized` displayed while escalated); added `delivery-timestamp-missing` to `UC-008`; aligned unified refusal priority order and removed unreachable `picking-result-unreadable` problem codes.

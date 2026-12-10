@@ -4,7 +4,7 @@ title: "Ordering events"
 description: "This catalog specifies the six published business events announced by Ordering: Order Placed, Order Confirmed, Order Cancelled, Order Total Finalized, Order Undelivered, and Refund Granted."
 tags: [ordering, event]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
 ---
 
 # Common envelope
@@ -33,7 +33,7 @@ Every business event announced by [Ordering](../contexts/ordering.md) is a perma
 
 **Announced in:** [ORD-R001](../reactions/ordering.md#ord-r001-confirm-order) (triggered by [Payment Authorized](billing.md#payment-authorized))
 
-**Carries:** [delivery date](../concepts/delivery-date.md); [order cut-off](../concepts/order-cut-off.md); [delivery address](../concepts/delivery-address.md); ordered list of lines (each carrying solely [product code](../concepts/product-code.md), product name, [selling method](../concepts/product.md#selling-method), and [requested quantity](../concepts/order-line.md#requested-quantity)).
+**Carries:** [delivery date](../concepts/delivery-date.md); [order cut-off](../concepts/order-cut-off.md); [delivery address](../concepts/delivery-address.md); optional `delivery note` (omitted when absent so consumers remain compatible with events carrying no note); ordered list of lines (each carrying solely [product code](../concepts/product-code.md), product name, [selling method](../concepts/product.md#selling-method), and [requested quantity](../concepts/order-line.md#requested-quantity)).
 
 **Heard by:** [Shipping](../contexts/shipping.md) ([SHP-R001](../reactions/shipping.md#shp-r001-create-shipment)); [Notifications](../contexts/notifications.md) ([NTF-R003](../reactions/notifications.md#ntf-r003-compose-order-confirmed-letter), [FR-NTF-003](../requirements/notifications.md)).
 

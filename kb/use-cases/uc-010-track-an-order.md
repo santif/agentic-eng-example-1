@@ -4,7 +4,7 @@ title: "UC-010 Track an order"
 description: "Customer retrieves the consolidated order, line, total, payment, shipment, refund, and event history view."
 tags: [ordering, query]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T12:36:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
 x-spec-id: UC-010
 x-spec-operation-kind: query
 x-spec-trigger: actor
@@ -40,7 +40,7 @@ The [customer](../concepts/customer.md) is authenticated ([FR-GEN-001](../requir
 
 | Section | Fields returned | Source |
 | :---- | :---- | :---- |
-| Order | [order number](../concepts/order-number.md), stage, [cancellation reason](../concepts/order.md#cancellation-reason) when cancelled, [delivery date](../concepts/delivery-date.md), [delivery address](../concepts/delivery-address.md), [order cut-off](../concepts/order-cut-off.md), cancellation eligibility (`now < cut-off` and stage in `awaiting payment` or `confirmed`) | Ordering |
+| Order | [order number](../concepts/order-number.md), stage, [cancellation reason](../concepts/order.md#cancellation-reason) when cancelled, [delivery date](../concepts/delivery-date.md), [delivery address](../concepts/delivery-address.md), optional `delivery note` when supplied at placement, [order cut-off](../concepts/order-cut-off.md), cancellation eligibility (`now < cut-off` and stage in `awaiting payment` or `confirmed`) | Ordering |
 | Lines | [product code](../concepts/product-code.md), product name, [requested quantity](../concepts/order-line.md#requested-quantity), [agreed price](../concepts/order-line.md#agreed-price), [estimated line amount](../concepts/line-amount.md#estimated-line-amount); once finalized, [picked quantity](../concepts/shipment-line.md#picked-quantity) and [final line amount](../concepts/line-amount.md#final-line-amount) | Ordering; [Shipment Picked](../events/shipping.md#shipment-picked) |
 | Totals | [delivery fee](../concepts/delivery-fee.md), [estimated total](../concepts/order-total.md#estimated-total), [maximum total](../concepts/order-total.md#maximum-total); once finalized, [final total](../concepts/order-total.md#final-total) | Ordering |
 | Payment | Displayed payment status from the closed five-case set (`open`, `authorized`, `captured`, `voided`, or `closed at 0.00` — where any `cancelled` order settled at `0.00` prior to authorization displays `closed at 0.00` uniformly whether Billing reached `closed` or `lapsed`, and where Billing internal escalation stages `capture failed` or `void failed` announce no event and therefore continue displaying `authorized` until staff resolve settlement), latest [decline reason](../concepts/payment-attempt.md#decline-reason) (updated in Billing emission order), [authorized amount](../concepts/payment.md#authorized-amount), [captured amount](../concepts/payment.md#captured-amount), [released amount](../concepts/payment.md#released-amount), cumulative [refunded amount](../concepts/payment.md#refunded-amount) | [ORD-R001](../reactions/ordering.md#ord-r001-confirm-order), [ORD-R002](../reactions/ordering.md#ord-r002-cancel-lapsed-payment-order), [ORD-R008](../reactions/ordering.md#ord-r008-record-billing-fact), [ORD-R009](../reactions/ordering.md#ord-r009-record-refund-payout) |

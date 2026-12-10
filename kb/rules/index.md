@@ -39,6 +39,7 @@
 - [BR-ORD-024 Selling method permanence](br-ord-024-selling-method-permanence.md) - A product retains its creation-time selling method permanently across every subsequent catalogue update.
 - [BR-ORD-025 Product code catalogue registry](br-ord-025-product-code-catalogue-registry.md) - Every added product carries a unique product code across the catalogue, and every price or offer-status update targets a registered product code.
 - [BR-ORD-026 Quantity measure match](br-ord-026-quantity-measure-match.md) - Every order line's requested quantity uses weight in grams for a weighed product and piece count for a unit product.
+- [BR-ORD-027 Delivery note form](br-ord-027-delivery-note-form.md) - An optional delivery note, when supplied, contains 1 to 200 Unicode code points, neither begins nor ends with an ASCII space (U+0020), and contains no Unicode control characters.
 - [BR-SHP-001 One shipment per confirmed order](br-shp-001-one-shipment-per-confirmed-order.md) - Each confirmed order receives exactly one shipment.
 - [BR-SHP-002 Picking after cut-off](br-shp-002-picking-after-cut-off.md) - Picking applies exclusively to awaiting-picking shipments at or after the order cut-off.
 - [BR-SHP-003 Weight tolerance](br-shp-003-weight-tolerance.md) - Weight tolerance is 10% of the requested weight.

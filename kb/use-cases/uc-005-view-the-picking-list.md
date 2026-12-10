@@ -4,7 +4,7 @@ title: "UC-005 View the picking list"
 description: "Picker retrieves awaiting-picking shipments whose cut-off has passed, sorted by delivery date."
 tags: [shipping, query, picking]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
 x-spec-id: UC-005
 x-spec-operation-kind: query
 x-spec-trigger: actor
@@ -36,7 +36,7 @@ The [picker](../concepts/picker.md) is authenticated ([FR-GEN-001](../requiremen
 # Main success scenario
 
 1. Shipping selects every [shipment](../concepts/shipment.md) in stage `awaiting picking` satisfying `now >= order cut-off` ([BR-SHP-002](../rules/br-shp-002-picking-after-cut-off.md)), ordered by ascending [delivery date](../concepts/delivery-date.md).
-2. For each selected shipment, Shipping returns [order number](../concepts/order-number.md), [delivery date](../concepts/delivery-date.md), and every [shipment line](../concepts/shipment-line.md) with [product code](../concepts/product-code.md), product name, [selling method](../concepts/product.md#selling-method), [requested quantity](../concepts/order-line.md#requested-quantity), and upper weight limit (`requested weight + weight tolerance`, [BR-SHP-003](../rules/br-shp-003-weight-tolerance.md)) for weighed lines.
+2. For each selected shipment, Shipping returns [order number](../concepts/order-number.md), [delivery date](../concepts/delivery-date.md), optional `delivery note` when present on the shipment, and every [shipment line](../concepts/shipment-line.md) with [product code](../concepts/product-code.md), product name, [selling method](../concepts/product.md#selling-method), [requested quantity](../concepts/order-line.md#requested-quantity), and upper weight limit (`requested weight + weight tolerance`, [BR-SHP-003](../rules/br-shp-003-weight-tolerance.md)) for weighed lines.
 
 # Extensions
 
