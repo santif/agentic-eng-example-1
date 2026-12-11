@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -330,9 +331,8 @@ fn check_skill_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<()>
             continue;
         };
 
-        let mut parsed_name: Option<String> = None;
-        let mut parsed_desc: Option<String> = None;
-        let mut has_multiline_desc = false;
+        let mut seen_keys = BTreeSet::new();
+        let mut has_desc_syntax_error = false;
 
         for (idx, line) in fm_block.lines().enumerate() {
             let line_no = idx + 2;
@@ -346,62 +346,92 @@ fn check_skill_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<()>
                 ));
                 continue;
             }
-            let Some((key, raw_val)) = line.split_once(':') else {
+            let Some((raw_key, raw_val)) = line.split_once(':') else {
                 errors.push(format!("{rel}:{line_no}: malformed frontmatter line"));
                 continue;
             };
-            let key = key.trim();
+            let key = raw_key.trim();
+            if key.is_empty() {
+                errors.push(format!("{rel}:{line_no}: malformed frontmatter line"));
+                continue;
+            }
+            if !seen_keys.insert(key.to_owned()) {
+                errors.push(format!(
+                    "{rel}:{line_no}: duplicate frontmatter key `{key}`"
+                ));
+            }
             let val = raw_val.trim();
-            match key {
-                "name" => {
-                    let clean = val
-                        .strip_prefix('"')
-                        .and_then(|s| s.strip_suffix('"'))
-                        .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
-                        .unwrap_or(val);
-                    parsed_name = Some(clean.to_owned());
+            if key == "description" {
+                if matches!(val, ">-" | ">" | "|" | "|-" | ">+" | "|+") {
+                    has_desc_syntax_error = true;
+                    errors.push(format!(
+                        "{rel}:{line_no}: block scalar `description: {val}` breaks line-oriented skill loaders; use single-line double-quoted `description: \"...\"`"
+                    ));
+                } else if !is_valid_single_line_double_quoted(val) {
+                    has_desc_syntax_error = true;
+                    errors.push(format!(
+                        "{rel}:{line_no}: `description` must be a properly escaped single-line double-quoted string (`description: \"...\"`)"
+                    ));
                 }
-                "description" => {
-                    if matches!(val, ">-" | ">" | "|" | "|-" | ">+" | "|+") {
-                        has_multiline_desc = true;
-                        errors.push(format!(
-                            "{rel}:{line_no}: block scalar `description: {val}` breaks line-oriented skill loaders; use single-line double-quoted `description: \"...\"`"
-                        ));
-                    } else if let Some(inner) =
-                        val.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
-                    {
-                        parsed_desc = Some(inner.replace("\\\"", "\"").replace("\\\\", "\\"));
-                    } else {
-                        errors.push(format!(
-                            "{rel}:{line_no}: `description` must be a single-line double-quoted string (`description: \"...\"`)"
-                        ));
-                    }
-                }
-                _ => {}
             }
         }
 
-        match parsed_name.as_deref() {
-            Some(n) if n == dir_name => {}
-            Some(n) => errors.push(format!(
+        let parsed_yaml = match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(fm_block) {
+            Ok(v) => v,
+            Err(err) => {
+                errors.push(format!("{rel}: invalid YAML frontmatter: {err}"));
+                continue;
+            }
+        };
+        let Some(map) = parsed_yaml.as_mapping() else {
+            errors.push(format!("{rel}: YAML frontmatter must be a mapping"));
+            continue;
+        };
+
+        match map.get(serde_yaml_ng::Value::String("name".to_owned())) {
+            Some(serde_yaml_ng::Value::String(n)) if n == &dir_name => {}
+            Some(serde_yaml_ng::Value::String(n)) => errors.push(format!(
                 "{rel}: frontmatter `name: {n}` does not match directory name `{dir_name}`"
             )),
+            Some(_) => errors.push(format!("{rel}: frontmatter `name` must be a string")),
             None => errors.push(format!("{rel}: missing `name` in frontmatter")),
         }
 
-        if !has_multiline_desc {
-            match parsed_desc.as_deref() {
-                Some(d) if !d.trim().is_empty() && d.chars().count() <= 1024 => {}
-                Some(d) if d.trim().is_empty() => {
+        if !has_desc_syntax_error {
+            match map.get(serde_yaml_ng::Value::String("description".to_owned())) {
+                Some(serde_yaml_ng::Value::String(d))
+                    if !d.trim().is_empty() && d.chars().count() <= 1024 => {}
+                Some(serde_yaml_ng::Value::String(d)) if d.trim().is_empty() => {
                     errors.push(format!("{rel}: `description` must not be empty"));
                 }
-                Some(d) => errors.push(format!(
+                Some(serde_yaml_ng::Value::String(d)) => errors.push(format!(
                     "{rel}: `description` exceeds 1024 characters ({} chars)",
                     d.chars().count()
                 )),
+                Some(_) => errors.push(format!("{rel}: `description` must be a string")),
                 None => errors.push(format!("{rel}: missing valid `description` in frontmatter")),
             }
         }
     }
     Ok(())
+}
+
+fn is_valid_single_line_double_quoted(val: &str) -> bool {
+    let bytes = val.as_bytes();
+    if bytes.len() < 2 || bytes[0] != b'"' {
+        return false;
+    }
+    let mut escaped = false;
+    for (idx, ch) in val[1..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return 1 + idx + ch.len_utf8() == val.len();
+        }
+    }
+    false
 }

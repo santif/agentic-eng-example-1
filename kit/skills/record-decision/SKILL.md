@@ -17,7 +17,7 @@ standards in `<kb_root>/design/`.
 
 ## Inputs to Read
 
-- `project.toml` and `kit/kb-profile/profile.toml` — allowed tags, `ADR-<NNNN>` ID rule, required sections (`Context`, `Decision`, `Consequences`).
+- `project.toml` and `<kit_root>/kb-profile/profile.toml` — allowed tags, `ADR-<NNNN>` ID rule, required sections (`Context`, `Decision`, `Consequences`).
 - `<kb_root>/decisions/index.md` — determine the next 4-digit ID `ADR-<NNNN>`.
 - `<kb_root>/design/index.md` and affected design guides (`modeling-guide.md`, `reference-architecture.md`, `translation-guide.md`, `data-model-standards.md`, `edge-and-adapters.md`).
 

@@ -47,6 +47,16 @@ fn seed_valid_workspace(ws: &TempWorkspace) {
     )
     .expect("read profile.toml");
     ws.write("kit/kb-profile/profile.toml", &profile_src);
+    ws.write(
+        "kit/skills/sample-skill/SKILL.md",
+        r#"---
+name: sample-skill
+description: "Reusable domain-neutral skill runbook with \"quoted\" detail and trailing slash \\"
+---
+
+# Sample Skill
+"#,
+    );
 
     ws.write(
         "project.toml",
@@ -2098,5 +2108,178 @@ fn attest_rejects_unreferenced_business_rule_and_extract_catches_lowercase_prefi
             .iter()
             .any(|e| e.contains("BR-ALP-002") && e.contains("not referenced in `# Specification`")),
         "expected unbound BR-ALP-002 error, got: {run_errors:?}"
+    );
+}
+
+#[test]
+fn extract_check_validates_skill_manifests() {
+    let tmp = TempWorkspace::new("skill-manifests");
+    seed_valid_workspace(&tmp);
+
+    // 0. Happy path (including `\"` and `\\"` escapes and exact 1024-char boundary) passes cleanly
+    let exact_1024 = "a".repeat(1024);
+    tmp.write(
+        "kit/skills/max-len/SKILL.md",
+        &format!("---\nname: max-len\ndescription: \"{exact_1024}\"\n---\n\n# Max Len\n"),
+    );
+    // Notice `\\"` at end of string: 2 chars (`\` and `"`) when YAML-decoded, NOT 1!
+    // 1023 'a's + `\\` (1 char `\`) + `\"` (1 char `"`) = 1025 decoded chars -> must fail >1024!
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let ok_errors = extract::check_extraction(&ws).expect("extract check happy path");
+    assert!(
+        ok_errors.is_empty(),
+        "expected valid skills to pass, got: {ok_errors:?}"
+    );
+
+    // 1. Directory without SKILL.md
+    fs::create_dir_all(tmp.path().join("kit/skills/empty-dir")).expect("create empty skill dir");
+    // 2. Missing opening `---`
+    tmp.write(
+        "kit/skills/no-open/SKILL.md",
+        "name: no-open\ndescription: \"desc\"\n---\n",
+    );
+    // 3. Missing closing `---`
+    tmp.write(
+        "kit/skills/no-close/SKILL.md",
+        "---\nname: no-close\ndescription: \"desc\"\n# Body\n",
+    );
+    // 4. Block scalar + indented line + name mismatch
+    tmp.write(
+        "kit/skills/folded/SKILL.md",
+        "---\nname: wrong\ndescription: >-\n  indented line\n---\n\n# Body\n",
+    );
+    // 5. Unquoted and single-quoted descriptions
+    tmp.write(
+        "kit/skills/unquoted/SKILL.md",
+        "---\nname: unquoted\ndescription: plain text\n---\n\n# Body\n",
+    );
+    tmp.write(
+        "kit/skills/single-quoted/SKILL.md",
+        "---\nname: single-quoted\ndescription: 'single quoted'\n---\n\n# Body\n",
+    );
+    // 6. Unescaped internal double quotes
+    tmp.write(
+        "kit/skills/unescaped-quote/SKILL.md",
+        "---\nname: unescaped-quote\ndescription: \"texto \"roto\" aqui\"\n---\n\n# Body\n",
+    );
+    // 7. Unclosed string ending with escaped quote
+    tmp.write(
+        "kit/skills/unclosed-escaped/SKILL.md",
+        "---\nname: unclosed-escaped\ndescription: \"sin cerrar\\\"\n---\n\n# Body\n",
+    );
+    // 8. Invalid YAML syntax in another frontmatter key
+    tmp.write(
+        "kit/skills/bad-yaml/SKILL.md",
+        "---\nname: bad-yaml\ndescription: \"valid\"\nextra: [unclosed\n---\n\n# Body\n",
+    );
+    // 9. Duplicate frontmatter keys (`name` and `description`)
+    tmp.write(
+        "kit/skills/dup-keys/SKILL.md",
+        "---\nname: wrong-first\nname: dup-keys\ndescription: \"first\"\ndescription: \"second\"\n---\n\n# Body\n",
+    );
+    // 10. Empty / whitespace-only description
+    tmp.write(
+        "kit/skills/empty-desc/SKILL.md",
+        "---\nname: empty-desc\ndescription: \"   \"\n---\n\n# Body\n",
+    );
+    // 11. Exceeding 1024 decoded chars (specifically proving `\\\"` decodes to 2 chars `\` + `"`, totaling 1025)
+    let prefix_1023 = "b".repeat(1023);
+    tmp.write(
+        "kit/skills/too-long/SKILL.md",
+        &format!(
+            "---\nname: too-long\ndescription: \"{prefix_1023}{}\"\n---\n\n# Body\n",
+            r#"\\\""#
+        ),
+    );
+    // 12. Missing `name` and missing `description`
+    tmp.write(
+        "kit/skills/missing-name/SKILL.md",
+        "---\ndescription: \"has desc only\"\n---\n\n# Body\n",
+    );
+    tmp.write(
+        "kit/skills/missing-desc/SKILL.md",
+        "---\nname: missing-desc\n---\n\n# Body\n",
+    );
+
+    let err_list = extract::check_extraction(&ws).expect("extract check negative cases");
+    let has = |needle: &str| err_list.iter().any(|e| e.contains(needle));
+
+    assert!(
+        has("kit/skills/empty-dir/SKILL.md: missing SKILL.md"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/no-open/SKILL.md: missing opening YAML frontmatter delimiter"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/no-close/SKILL.md: missing closing YAML frontmatter delimiter"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/folded/SKILL.md:3: block scalar `description: >-`"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/folded/SKILL.md:4: multi-line or indented frontmatter values"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has(
+            "kit/skills/folded/SKILL.md: frontmatter `name: wrong` does not match directory name `folded`"
+        ),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has(
+            "kit/skills/unquoted/SKILL.md:3: `description` must be a properly escaped single-line double-quoted string"
+        ),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has(
+            "kit/skills/single-quoted/SKILL.md:3: `description` must be a properly escaped single-line double-quoted string"
+        ),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has(
+            "kit/skills/unescaped-quote/SKILL.md:3: `description` must be a properly escaped single-line double-quoted string"
+        ),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has(
+            "kit/skills/unclosed-escaped/SKILL.md:3: `description` must be a properly escaped single-line double-quoted string"
+        ),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/bad-yaml/SKILL.md: invalid YAML frontmatter"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/dup-keys/SKILL.md:3: duplicate frontmatter key `name`"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/dup-keys/SKILL.md:5: duplicate frontmatter key `description`"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/empty-desc/SKILL.md: `description` must not be empty"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/too-long/SKILL.md: `description` exceeds 1024 characters (1025 chars)"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/missing-name/SKILL.md: missing `name` in frontmatter"),
+        "got: {err_list:?}"
+    );
+    assert!(
+        has("kit/skills/missing-desc/SKILL.md: missing valid `description` in frontmatter"),
+        "got: {err_list:?}"
     );
 }

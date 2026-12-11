@@ -55,14 +55,17 @@ cargo run --quiet --package specctl -- okf stamp \
 ```
 
 Run without `--dry-run` only for the paths explicitly approved by the human.
-4. **Update `<kb_root>/log.md`, commit, and refresh receipts if `status:` changed:**
+4. **Update `<kb_root>/log.md`, commit, and refresh receipts if `status:` or `HEAD` changed:**
    - Record the review/promotion in `<kb_root>/log.md` if appropriate.
-   - Promoting `status: draft` -> `status: stable` changes document SHA-256
-     hashes and requires a new commit (`HEAD`). Whenever stamped files include
-     any `Business Rule` or `Attested Computation` (or before running
-     `review-change --strict-commit` / `release`), commit the approved stamps
-     cleanly and re-run clean-tree attestation (`make attest-all`, or `make
-     attest-rules` when Docker is unavailable locally).
+   - Promoting `status: draft` -> `status: stable` updates SHA-256 hashes on any
+     document referenced in `# Specification` of an `Attested Computation`
+     (`Business Rule`, `Use Case`, `Reaction Catalog`, `Requirement Set`,
+     `Architecture Decision`, `Overview`, or `Attested Computation` itself), and
+     creating a new commit advances `HEAD` (invalidating
+     `specctl attest verify --strict-commit` on prior receipts). Commit the
+     approved stamps cleanly and refresh clean-tree receipts afterwards:
+     - With local Docker: `rm -rf target/receipts && make up && make attest-all && make down`.
+     - Without local Docker: `make attest-rules && cargo run --quiet --package specctl -- attest verify --kind rule --strict-commit` locally, and verify the full `attestations` job in remote CI after pushing.
 
 ## Verification Gate
 

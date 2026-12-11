@@ -18,7 +18,7 @@ Author or evolve an atomic `Business Rule` document under `<kb_root>/rules/`.
 ## Inputs to Read
 
 - `project.toml` — bounded context codes (`[contexts.*.code]`), `general_code`, and `topic_tags`.
-- `kit/kb-profile/profile.toml` — allowed `rule_kinds`, `rule_scopes`, required sections, and frontmatter schema.
+- `<kit_root>/kb-profile/profile.toml` — allowed `rule_kinds`, `rule_scopes`, required sections, and frontmatter schema.
 - `<kb_root>/CONVENTIONS.md` and `<kb_root>/rules/index.md` (to allocate the next 3-digit ID `BR-<CTX>-<NNN>`).
 - Referenced concepts under `<kb_root>/concepts/` and operations under `<kb_root>/use-cases/` or `<kb_root>/reactions/`.
 

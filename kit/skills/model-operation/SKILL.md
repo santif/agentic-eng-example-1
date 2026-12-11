@@ -19,7 +19,7 @@ Author or update behavioral specifications in `<kb_root>/use-cases/`,
 ## Inputs to Read
 
 - `project.toml` — bounded contexts, codes, `has_http`, `publishes_events`, and `topic_tags`.
-- `kit/kb-profile/profile.toml` — allowed `operation_kinds`, `triggers`, `validation_modes`, required extensions, and required sections.
+- `<kit_root>/kb-profile/profile.toml` — allowed `operation_kinds`, `triggers`, `validation_modes`, required extensions, and required sections.
 - `<kb_root>/CONVENTIONS.md`, `<kb_root>/use-cases/index.md`, `<kb_root>/reactions/index.md`, `<kb_root>/events/index.md`, and `<kb_root>/requirements/index.md`.
 - Affected rules under `<kb_root>/rules/` and concepts under `<kb_root>/concepts/`.
 

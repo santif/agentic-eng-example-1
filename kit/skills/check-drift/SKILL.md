@@ -44,8 +44,8 @@ Inspect each boundary for subtle drift not fully covered by static checks:
 2. **Contracts <-> Rust (`<services_root>/`):**
    - Refusal priority order matches identically across KB, OpenAPI `x-spec-refusals`, and presentation routers.
    - Validation mode (`accumulate` vs `short-circuit`) matches identically.
-   - Request idempotence fingerprints cover the exact same canonical fields declared in `contracts/data/<context>.yaml`.
-   - Every context-owned `Business Rule` is covered in `<context>-domain` `@implements` and backed by `# Examples` unit tests, and 100% of `contracts/samples/manifest.json` round-trips cleanly.
+   - Request idempotence fingerprints cover the exact same canonical fields declared in `<contracts_root>/data/<context>.yaml`.
+   - Every context-owned `Business Rule` is covered in `<context>-domain` `@implements` and backed by `# Examples` unit tests, and 100% of `<contracts_root>/samples/manifest.json` round-trips cleanly.
 3. **KB `# Examples` <-> Rule Executor <-> Attestation Receipts:**
    - Every `# Examples` row in `<kb_root>/rules/*.md` is implemented with matching canonical row text and SHA-256 in the rule executor and verified without drift.
 4. **Runtime env vars & deployment:**

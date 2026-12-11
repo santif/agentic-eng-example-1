@@ -33,11 +33,11 @@ Definition of Done review across all layers.
    - Strict OpenAPI 3.1 (`additionalProperties: false`), whole-second UTC timestamps, matching `refusals.yaml` and `edge.yaml`, zero `json`/`jsonb` domain columns in `data/*.yaml`, updated golden samples in `samples/manifest.json`.
 3. **Rust Domain and Production Services (`<services_root>/`):**
    - Strict crate layer and bounded-context isolation; zero `unsafe` code; zero `serde`/`async`/I/O in `<context>-domain`.
-   - Every module declares valid `@implements` IDs; every context-owned `Business Rule` is covered in `<context>-domain` `@implements` with unit tests covering every `# Examples` row; 100% of `contracts/samples/manifest.json` round-trips cleanly and fast in-memory multi-context tests pass.
+   - Every module declares valid `@implements` IDs; every context-owned `Business Rule` is covered in `<context>-domain` `@implements` with unit tests covering every `# Examples` row; 100% of `<contracts_root>/samples/manifest.json` round-trips cleanly and fast in-memory multi-context tests pass.
    - Forward-only relational SQL migrations only (never mutating historical migrations); every `envcfg` variable documented; production Dockerfile stage excludes dev features and dev binaries.
-4. **Verification, Attestation, and Kit Purity (`<tests_root>/`, `kit/`):**
-   - Rule executor binds every `# Examples` row text & hash; receipts live outside `kb/` (`target/receipts/`) and pass `--strict-commit` with `git_dirty = false` after final commit.
-   - `kit/` contains zero project vocabulary or workspace inheritance (`.workspace = true`).
+4. **Verification, Attestation, and Kit Purity (`<tests_root>/`, `<kit_root>/`):**
+   - Rule executor binds every `# Examples` row text & hash; receipts live outside `<kb_root>/` (`target/receipts/`) and pass `--strict-commit` with `git_dirty = false` after final commit.
+   - `<kit_root>/` contains zero project vocabulary or workspace inheritance (`.workspace = true`).
    - No lingering paused containers, temp scratch files, or secrets in tracked files.
 
 ## Verification Gate (Definition of Done)

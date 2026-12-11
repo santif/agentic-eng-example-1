@@ -32,8 +32,8 @@ Execute in dependency order, keeping `//! @implements ...` updated on every
 Rust module under `<services_root>/`:
 
 1. **Application (`<services_root>/crates/<context>-application/`):**
-   - Define or update explicit port traits (`Send + Sync`) matching `# Required inputs` and canonical request fingerprints matching `contracts/data/<context>.yaml`.
-   - Implement command, query, scheduled-action, and reaction handlers using `kit/rust/workflow` (`command::once`, `reaction::once`, `commit::attempt`) and pure port traits from `kit/rust/`.
+   - Define or update explicit port traits (`Send + Sync`) matching `# Required inputs` and canonical request fingerprints matching `<contracts_root>/data/<context>.yaml`.
+   - Implement command, query, scheduled-action, and reaction handlers using `<kit_root>/rust/workflow` (`command::once`, `reaction::once`, `commit::attempt`) and pure port traits from `<kit_root>/rust/`.
    - Never depend on `<context>-infra`, `<context>-presentation`, `sqlx`, `axum`, or `serde`.
 2. **Persistence migrations and Infra (`<services_root>/migrations/<context>/`, `<services_root>/crates/<context>-infra/`):**
    - If the relational schema changes, add a **new forward-only migration** `NNNN_<description>.sql` (never edit an already-applied migration) and register it in the migrator binary.

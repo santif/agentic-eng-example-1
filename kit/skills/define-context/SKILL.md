@@ -17,14 +17,14 @@ Register a new bounded context or evolve boundaries between existing contexts.
 ## Inputs to Read
 
 - `project.toml` — `[contexts.*]` declarations (`code`, `display_name`, `has_http`, `publishes_events`, `schema`) and `[taxonomy]`.
-- `kit/kb-profile/profile.toml` — `Bounded Context` required sections (`Purpose`, `Owned terms`).
+- `<kit_root>/kb-profile/profile.toml` — `Bounded Context` required sections (`Purpose`, `Owned terms`).
 - `<kb_root>/CONVENTIONS.md`, `<kb_root>/contexts/index.md`, and existing context documents under `<kb_root>/contexts/`.
 
 ## Procedure
 
 1. **Declare context parameters in `project.toml`:**
    - Add or update `[contexts.<slug>]` with a unique uppercase 2–5 letter `code`, `display_name`, `has_http`, `publishes_events`, and database `schema`.
-   - Add any new domain-specific terms/prefixes to `[purity]` so `specctl extract-check` protects `kit/` from leakage.
+   - Add any new domain-specific terms/prefixes to `[purity]` so `specctl extract-check` protects `<kit_root>/` from leakage.
    - Add any new topic tags needed in `[taxonomy].topic_tags`.
 2. **Author or update `<kb_root>/contexts/<slug>.md`:**
    - Set `type: Bounded Context`, canonical frontmatter, `status: draft`, and fresh `generated`.

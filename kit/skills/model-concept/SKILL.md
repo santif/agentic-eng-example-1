@@ -17,7 +17,7 @@ Author or evolve a `Noun Concept` document under `<kb_root>/concepts/`.
 ## Inputs to Read
 
 - `project.toml` — valid context names (`[contexts.*]`), `shared_owner`, and `topic_tags`.
-- `kit/kb-profile/profile.toml` — allowed `concept_kinds`, canonical frontmatter key order, required extensions, and required sections.
+- `<kit_root>/kb-profile/profile.toml` — allowed `concept_kinds`, canonical frontmatter key order, required extensions, and required sections.
 - `<kb_root>/CONVENTIONS.md` and `<kb_root>/concepts/index.md`.
 - Target bounded context doc `<kb_root>/contexts/<context>.md` and related existing concept docs.
 

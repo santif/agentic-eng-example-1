@@ -15,14 +15,14 @@ Implement or harden production external I/O adapters in `<services_root>/`
   or modified.
 - **Sharp boundary:** normal SQL persistence, event wire DTOs, application
   workflows, and HTTP presentation routers belong to `implement-service`;
-  reusable domain-neutral adapter crates in `kit/rust/` belong to
+  reusable domain-neutral adapter crates in `<kit_root>/rust/` belong to
   `add-building-block`.
 
 ## Inputs to Read
 
 - `<kb_root>/design/edge-and-adapters.md` and `<kb_root>/design/reference-architecture.md`.
 - Relevant external interface contract(s) under `<contracts_root>/external/` and ADRs under `<kb_root>/decisions/`.
-- Existing adapter code in `<services_root>/crates/<context>-infra/` or `<services_root>/bins/`, plus `kit/rust/` helpers (`envcfg`, `httpkit`, `edgekit`, `natskit`, `pgkit`, `rediskit`, `mailkit`, `clock`).
+- Existing adapter code in `<services_root>/crates/<context>-infra/` or `<services_root>/bins/`, plus `<kit_root>/rust/` helpers (`envcfg`, `httpkit`, `edgekit`, `natskit`, `pgkit`, `rediskit`, `mailkit`, `clock`).
 
 ## Procedure
 
@@ -35,7 +35,7 @@ Implement or harden production external I/O adapters in `<services_root>/`
    - Background schedulers and relays must coordinate under PostgreSQL advisory locks (`pgkit`) and handle graceful `SIGTERM` shutdown.
    - Remote key/JWKS or auth fetches must use single-flight deduplication, cache TTL, and post-failure cooldown.
 3. **Configuration and secrets hygiene:**
-   - Read every setting at startup through `kit/rust/envcfg` with fail-fast validation; wrap credentials in `SecretString` so secrets never reach logs or debug output.
+   - Read every setting at startup through `<kit_root>/rust/envcfg` with fail-fast validation; wrap credentials in `SecretString` so secrets never reach logs or debug output.
    - Document EVERY newly introduced `envcfg` variable in the `# Runtime configuration` table of `<kb_root>/design/reference-architecture.md` (enforced by `specctl invariants`). When editing `<kb_root>/design/reference-architecture.md` and refreshing `generated.at`, remove stale `verified:` entries (`verified.at <= generated.at`) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains.
 4. **Update dev simulators (if applicable):**
    - If an external HTTP protocol changed, mirror the protocol change in any local dev simulator binary (excluded from production Docker stages).

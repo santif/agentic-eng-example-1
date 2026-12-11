@@ -14,9 +14,9 @@ Execute or extend deterministic live-stack tests in `<tests_root>/e2e/`
   reproduction/verification in `fix-bug`, live failure diagnosis from
   `triage-ci`, or explicit `/e2e`.
 - **Sharp boundary:** `e2e` executes and authors deterministic Hurl and
-  container-race tests; `attest` binds `kb/computations/ac-*.md` and emits
-  clean-tree SHA-256 receipts; `acceptance-test` runs exploratory stakeholder
-  Gherkin outside OKF §10.
+  container-race tests; `attest` binds `<kb_root>/computations/ac-*.md` and
+  emits clean-tree SHA-256 receipts; `acceptance-test` runs exploratory
+  stakeholder Gherkin outside OKF §10.
 
 ## Inputs to Read
 

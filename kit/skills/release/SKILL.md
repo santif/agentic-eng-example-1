@@ -47,20 +47,28 @@ make extract-check
 
    - Verify production artifact / container image compilation (excluding
      `[invariants].dev_only_features` and `[invariants].dev_only_binaries`
-     declared in `project.toml`):
-     - Run `make images` (or `docker build --target <prod_stage_name> .` for the
-       production stage configured in `project.toml`).
-   - Verify clean-tree OKF §10 deterministic attestation against `HEAD`:
-     - When the live Docker stack is available locally, run
-       `rm -rf target/receipts && make up && make attest-all && make down`
-       (confirming `specctl attest verify --strict-commit` passes with
-       `git_dirty = false`).
-     - If Docker is unavailable locally, run `make attest-rules` locally,
-       confirm the remote CI `attestations` job succeeded for the exact `HEAD`
-       commit SHA, and download the full clean-tree receipt bundle via
-       `gh run download <run-id> -n attestation-receipts -D target/receipts` so
-       `specctl attest verify --strict-commit` passes locally against all
-       receipts.
+     declared in `project.toml`) and clean-tree OKF §10 deterministic
+     attestation against `HEAD`:
+     - **When Docker is available locally:**
+       - Build production images via `make images` (or
+         `docker build --target <prod_stage_name> .` for the production stage
+         configured in `project.toml`).
+       - Run `rm -rf target/receipts && make up && make attest-all && make down`,
+         confirming `specctl attest verify --strict-commit` passes against live
+         local images and `HEAD` with `git_dirty = false`.
+     - **When Docker is unavailable locally:**
+       - Verify rule attestations locally on the clean commit:
+         `make attest-rules && cargo run --quiet --package specctl -- attest verify --kind rule --strict-commit`.
+       - Confirm that remote CI jobs `checks` (including the `<prod_stage_name>`
+         production Docker build) and `attestations` (`make attest-all` with
+         `--strict-commit`) both succeeded on the exact `HEAD` commit SHA.
+       - Download the CI-verified receipt bundle via
+         `gh run download <run-id> -n attestation-receipts -D target/receipts`
+         and inspect each receipt JSON (`git_commit == HEAD`,
+         `git_dirty == false`, `verification_passed == true`, `exit_code == 0`).
+         Do **not** run `specctl attest verify` locally over `scenario`/`race`
+         receipts (`Runtime images: compose`) without Docker, because image
+         digest inspection queries the local Docker daemon.
    - Re-check `git status --porcelain` is empty (receipts stay in gitignored
      `target/receipts/`).
 3. **Assemble release packet & MANDATORY HUMAN RELEASE CHECKPOINT:**

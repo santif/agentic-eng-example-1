@@ -144,10 +144,11 @@ cargo run --quiet --package specctl -- invariants
      verify the full live `attestations` job in remote CI.
 8. **Optional human verification (`okf-verify`):** when a human reviewer is
    ready to sign off `human:<id>` and promote reviewed documents to
-   `status: stable`. Because promoting `status: draft` -> `status: stable`
-   updates document SHA-256 hashes and advances `HEAD`, commit the approved
-   `okf-verify` stamps + `<kb_root>/log.md` and refresh clean-tree attestation
-   receipts afterwards.
+   `status: stable`. Because promoting `status: draft` -> `status: stable` on
+   any attested subject or computation updates SHA-256 hashes and advances
+   `HEAD`, commit the approved `okf-verify` stamps + `<kb_root>/log.md` and
+   refresh clean-tree attestation receipts (`rm -rf target/receipts && make up && make attest-all && make down`,
+   or `make attest-rules` + remote CI `attestations` without local Docker).
 
 ## Deprecation and Retirement Mode
 

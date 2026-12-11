@@ -81,6 +81,9 @@ full `attestations` job on the pushed commit in remote CI. Receipts stay in
 ## Verification Gate
 
 ```sh
+# With local Docker (after make attest-all):
 cargo run --quiet --package specctl -- attest verify --strict-commit
+# Without local Docker (after make attest-rules; verify full `attestations` job in remote CI):
+cargo run --quiet --package specctl -- attest verify --kind rule --strict-commit
 cargo run --quiet --package specctl -- okf status
 ```
