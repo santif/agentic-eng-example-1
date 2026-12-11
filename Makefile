@@ -24,11 +24,11 @@ test:
 
 web-check:
 	@if [ -f kit/typescript/package.json ]; then \
-	  if [ -f kit/typescript/pnpm-lock.yaml ]; then $(PNPM) --dir kit/typescript install --frozen-lockfile --prefer-offline; fi; \
+	  if [ -f kit/typescript/pnpm-lock.yaml ]; then $(PNPM) --dir kit/typescript install --frozen-lockfile --prefer-offline --ignore-pnpmfile; fi; \
 	  $(PNPM) --dir kit/typescript run check; \
 	fi
 	@if [ -f web/package.json ]; then \
-	  if [ -f web/pnpm-lock.yaml ]; then $(PNPM) --dir web install --frozen-lockfile --prefer-offline; fi; \
+	  if [ -f web/pnpm-lock.yaml ]; then $(PNPM) --dir web install --frozen-lockfile --prefer-offline --ignore-pnpmfile; fi; \
 	  $(PNPM) --dir web run check; \
 	fi
 

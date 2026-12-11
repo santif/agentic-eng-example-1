@@ -29,32 +29,38 @@ a strict Gherkin-first, golden-sample-backed workflow.
 
 ## Non-Negotiable Frontend Rules
 
-1. **Bidirectional Gherkin specification (`specctl trace`):**
+1. **Bidirectional Gherkin specification and slice layout (`specctl trace`):**
    - Every macro-component slice directory `<web_root>/apps/<portal>/src/features/<slice>/`
      MUST contain `<slice>.feature` beginning with leading `# Design: UC-..., BR-...`
      comments (before `Feature:`, citing at least one `UC-*` or `BR-*`), zero
-     `@skip`/`@wip` tags, and at least one `Scenario:` / `Example:` /
-     `Scenario Outline:` with concrete `Given`/`When`/`Then` steps.
-   - Each `<slice>.feature` governs strictly its own directory (`features/<slice>/`)
-     and MUST have a sibling `<slice>.steps.ts(x)` or `<slice>.test.ts(x)` in
-     that exact directory referencing `<slice>.feature`.
-   - Implementing `.ts`/`.tsx` modules in `features/<slice>/` MUST declare
-     leading comment `// @implements UC-..., BR-...` headers bidirectionally
-     matching `# Design:` (and no non-test module anywhere under `<web_root>/`
-     may declare `@implements` outside a `.feature`-governed slice).
-2. **Positive-allowlist golden-sample anti-drift (enforced mechanically by `specctl trace`):**
-   - Every `<slice>.steps.ts(x)` / `<slice>.test.ts(x)` MUST import `@kit/testing`
-     and call `loadFeature` (or `defineFeature` / `describeFeature`) with
-     `<slice>.feature` in executable non-comment code.
-   - Direct imports from `msw` (`msw`, `msw/node`, `msw/browser`), raw mock
-     response constructors (`HttpResponse.*`, `new HttpResponse(...)`,
-     `Response.json(...)`, `new Response(...)`), `vi.mock` / `jest.mock`, and
-     `fetch` spies/stubs are forbidden anywhere under `<web_root>/` — all mock
-     HTTP handlers MUST be constructed via `@kit/testing` sample loaders backed
-     by `<contracts_root>/samples/` and `<contracts_root>/refusals.yaml`.
+     `@skip`/`@wip`/`@manual`/`@disabled` tags, and at least one `Scenario:` /
+     `Example:` / `Scenario Outline:` with concrete `Given`/`When`/`Then` steps.
+   - `<slice>.feature`, its sibling `<slice>.steps.ts(x)` (or `<slice>.test.ts(x)`),
+     and slice entry modules carrying leading `// @implements UC-..., BR-...`
+     headers MUST reside directly in `src/features/<slice>/` and match `# Design:`
+     bidirectionally. Presentational helper subcomponents without `@implements`
+     may live in subfolders `src/features/<slice>/**` (governed by their nearest
+     ancestor `<slice>.feature`), while portal-wide navigation/chrome belongs in
+     its own `src/features/<shell-slice>/` or `@kit/ui` (thin bootstrap files
+     `src/main.tsx`, `src/App.tsx`, `src/router.tsx`, `src/index.tsx` only mount
+     providers/routers and delegate to `src/features/`).
+2. **Forbidden-pattern static checks (`specctl trace`) + `@kit/testing` runtime golden-sample verification:**
+   - Every `<slice>.steps.ts(x)` / `<slice>.test.ts(x)` MUST have a runtime value
+     import (not `import type`) from `@kit/testing` and invoke `loadFeature`
+     (or `defineFeature` / `describeFeature`) targeting `<slice>.feature` in
+     executable code (no local `loadFeature` stubs or skipped/disabled tests).
+   - `specctl trace` forbids direct `msw` imports, raw `HttpResponse.*` /
+     `new HttpResponse(...)` / `Response.json(...)` / `new Response(...)`
+     constructors, `fetch` or `XMLHttpRequest` global redefinitions
+     (`defineProperty`, `Object.assign`, `['fetch']`, `stubGlobal`),
+     `vi.mock` / `jest.mock`, and `vi.spyOn` / `jest.spyOn` (outside narrow UI
+     browser APIs like `console` or `window.matchMedia`) across `<web_root>/`,
+     and `@kit/testing` enforces at runtime (`onUnhandledRequest: 'error'`) that
+     HTTP-exercising scenarios consume registered `<contracts_root>/samples/` or
+     `<contracts_root>/refusals.yaml` MSW handlers.
 3. **Portal isolation and Design System token discipline (`specctl invariants`):**
    - Mount each portal under its assigned `<DesignSystemProvider>` (`atelier`,
-     `ledger`, or `tactile`) and import `@kit/design-systems` theme CSS.
+     `ledger`, or `tactile`) and import `@kit/design-systems` theme CSS at runtime.
    - Never import from another `<web_root>/apps/<other-portal>/` or
      `<services_root>/`, and never use default Tailwind named color utilities
      (`bg-red-500`, `text-white`), arbitrary bracket colors (`bg-[#...]`,

@@ -314,9 +314,6 @@ fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<()> {
             continue;
         }
         let ft = fs::symlink_metadata(&p)?.file_type();
-        if ft.is_symlink() {
-            bail!("refusing to copy symlink inside kit/: {}", p.display());
-        }
         let target = dst.join(entry.file_name());
         if ft.is_dir() {
             copy_dir_filtered(&p, &target)?;
@@ -344,9 +341,9 @@ fn check_no_symlinks_or_hook_files(kit_dir: &Path, errors: &mut Vec<String>) -> 
         if entry.file_type().is_file() {
             let fname = entry.file_name().to_string_lossy();
             if fname == ".npmrc"
-                || fname == ".pnpmfile.cjs"
-                || fname == ".pnpmfile.mjs"
-                || fname == ".pnpmfile.js"
+                || fname == "npmrc"
+                || fname.starts_with(".pnpmfile.")
+                || fname.starts_with("pnpmfile.")
             {
                 errors.push(format!(
                     "kit/{rel}: `{fname}` registry/hook configuration files are forbidden inside kit/"
@@ -595,20 +592,52 @@ fn check_ts_manifests_and_imports(
                 errors,
             );
         }
-        if let Some(pnpm_ov) = obj
-            .get("pnpm")
-            .and_then(serde_json::Value::as_object)
-            .and_then(|p| p.get("overrides"))
-        {
-            validate_override_map(
+        for hook_key in ["pnpmfile", "globalPnpmfile"] {
+            if obj.contains_key(hook_key) {
+                errors.push(format!(
+                    "kit/{rel}: `{hook_key}` hook configuration is forbidden inside kit/"
+                ));
+            }
+        }
+        if let Some(patched) = obj.get("patchedDependencies") {
+            validate_json_patched_deps(
                 kit_dir,
                 manifest_dir,
                 rel,
-                "pnpm.overrides",
-                pnpm_ov,
-                &internal_pkg_names,
+                "patchedDependencies",
+                patched,
                 errors,
             );
+        }
+        if let Some(pnpm_obj) = obj.get("pnpm").and_then(serde_json::Value::as_object) {
+            if let Some(pnpm_ov) = pnpm_obj.get("overrides") {
+                validate_override_map(
+                    kit_dir,
+                    manifest_dir,
+                    rel,
+                    "pnpm.overrides",
+                    pnpm_ov,
+                    &internal_pkg_names,
+                    errors,
+                );
+            }
+            for hook_key in ["pnpmfile", "globalPnpmfile"] {
+                if pnpm_obj.contains_key(hook_key) {
+                    errors.push(format!(
+                        "kit/{rel}: `pnpm.{hook_key}` hook configuration is forbidden inside kit/"
+                    ));
+                }
+            }
+            if let Some(patched) = pnpm_obj.get("patchedDependencies") {
+                validate_json_patched_deps(
+                    kit_dir,
+                    manifest_dir,
+                    rel,
+                    "pnpm.patchedDependencies",
+                    patched,
+                    errors,
+                );
+            }
         }
         // Validate package entrypoints (`main`, `module`, `types`, `typings`, `bin`, `exports`, `imports`)
         for entry_field in [
@@ -665,6 +694,32 @@ fn check_ts_manifests_and_imports(
                         errors.push(format!(
                             "kit/{rel}: pnpm-workspace `packages` entry '{item}' escapes kit/"
                         ));
+                    }
+                }
+            }
+            for hook_key in ["pnpmfile", "globalPnpmfile"] {
+                if map.contains_key(serde_yaml_ng::Value::String(hook_key.to_owned())) {
+                    errors.push(format!(
+                        "kit/{rel}: `{hook_key}` hook configuration is forbidden in pnpm-workspace.yaml"
+                    ));
+                }
+            }
+            if let Some(patched_map) = map
+                .get(serde_yaml_ng::Value::String(
+                    "patchedDependencies".to_owned(),
+                ))
+                .and_then(serde_yaml_ng::Value::as_mapping)
+            {
+                for (k, v) in patched_map {
+                    let key_str = k.as_str().unwrap_or("entry");
+                    match v.as_str() {
+                        Some(p) if path_stays_within(kit_dir, ws_dir, p) => {}
+                        Some(p) => errors.push(format!(
+                            "kit/{rel}: `patchedDependencies.{key_str}` patch path '{p}' escapes kit/"
+                        )),
+                        None => errors.push(format!(
+                            "kit/{rel}: `patchedDependencies.{key_str}` must be a string path"
+                        )),
                     }
                 }
             }
@@ -1102,6 +1157,31 @@ fn check_tsconfig_paths_stay_in_kit(
     }
 }
 
+fn validate_json_patched_deps(
+    kit_dir: &Path,
+    manifest_dir: &Path,
+    rel: &str,
+    field_label: &str,
+    val: &serde_json::Value,
+    errors: &mut Vec<String>,
+) {
+    let Some(map) = val.as_object() else {
+        errors.push(format!("kit/{rel}: `{field_label}` must be a JSON object"));
+        return;
+    };
+    for (k, v) in map {
+        match v.as_str() {
+            Some(p) if path_stays_within(kit_dir, manifest_dir, p) => {}
+            Some(p) => errors.push(format!(
+                "kit/{rel}: `{field_label}.{k}` patch path '{p}' escapes kit/"
+            )),
+            None => errors.push(format!(
+                "kit/{rel}: `{field_label}.{k}` must be a string path"
+            )),
+        }
+    }
+}
+
 fn run_standalone_ts_check(
     copied_ts_dir: &Path,
     subpackage_rel_dirs: &[String],
@@ -1120,7 +1200,12 @@ fn run_standalone_ts_check(
 
     if copied_ts_dir.join("pnpm-lock.yaml").is_file() {
         let install_status = Command::new("pnpm")
-            .args(["install", "--frozen-lockfile", "--prefer-offline"])
+            .args([
+                "install",
+                "--frozen-lockfile",
+                "--prefer-offline",
+                "--ignore-pnpmfile",
+            ])
             .current_dir(copied_ts_dir)
             .status()
             .context("failed to invoke pnpm install for standalone kit/typescript test")?;

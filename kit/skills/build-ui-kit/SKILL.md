@@ -34,12 +34,14 @@ design-system presets, and frontend test harnesses inside `<kit_root>/typescript
    comments, fixtures, or tests).
 2. **Self-contained TypeScript workspace:** Every `package.json`,
    `pnpm-workspace.yaml`, and `tsconfig*.json` under `<kit_root>/typescript/`
-   must stay strictly inside `<kit_root>/` (with zero symlinks or `.pnpmfile.*`
-   hooks), `<kit_root>/typescript/package.json` must pin `"packageManager":
-   "pnpm@<exact-version>"`, every `package.json` (root and each subpackage) must
-   expose a deterministic `"check"` script running typecheck and unit tests, and
-   a valid v9 `<kit_root>/typescript/pnpm-lock.yaml` covering all workspace
-   importers is mandatory whenever any external npm dependency is declared.
+   must stay strictly inside `<kit_root>/` (with zero symlinks, zero `.npmrc` /
+   `.pnpmfile.*` files, zero `pnpmfile` / `globalPnpmfile` hooks, and zero
+   `patchedDependencies` escaping `<kit_root>/`), `<kit_root>/typescript/package.json`
+   must pin `"packageManager": "pnpm@<exact-version>"`, every `package.json`
+   (root and each subpackage) must expose a deterministic `"check"` script
+   running typecheck and unit tests, and a valid v9
+   `<kit_root>/typescript/pnpm-lock.yaml` covering all workspace importers is
+   mandatory whenever any external npm dependency is declared.
 3. **Complete semantic token contract across every Design System:**
    - Reset Tailwind's default named palette (`@theme { --color-*: initial; }`) so
      only semantic token utilities are generated.
@@ -62,7 +64,7 @@ design-system presets, and frontend test harnesses inside `<kit_root>/typescript
 1. **Select the target package under `<kit_root>/typescript/`:**
    - Semantic token contract, CSS variables, theme presets, and `<DesignSystemProvider>` -> `packages/design-systems`.
    - Accessible `shadcn/ui` (Radix + Tailwind CSS + CVA) primitives and domain-neutral composite blocks (`AppShell`, `PageHeader`, `DataTable`, `ProblemBanner`, `EmptyState`, form controls) -> `packages/ui`.
-   - Reusable Gherkin step helpers, accessible Testing Library queries, MSW sample wiring utilities, and idempotent HTTP/problem client primitives -> `packages/testing` / `packages/http`.
+   - Reusable Gherkin step helpers (`loadFeature`), accessible Testing Library queries, MSW sample wiring utilities (configured with `onUnhandledRequest: 'error'` and asserting that HTTP-exercising scenarios consume registered contract golden samples or refusals), and idempotent HTTP/problem client primitives -> `packages/testing` / `packages/http`.
 2. **Write or update unit and accessibility tests first (or alongside new primitives):**
    - Assert real behavioral outcomes (keyboard dismissal, focus trap, disabled/loading refusal states, ARIA announcements) rather than snapshot-only or tautological render checks.
 3. **Verify standalone extraction before wiring consumers in `<web_root>/`:**

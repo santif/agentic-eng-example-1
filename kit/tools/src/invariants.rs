@@ -10,9 +10,9 @@ use walkdir::WalkDir;
 use crate::config::WorkspacePaths;
 use crate::web_common::{
     expand_tsconfig_dir_placeholder, extract_bundler_config_aliases, extract_module_specifiers,
-    is_bundler_config_filename, is_js_or_ts_ext, is_markup_ext, is_style_ext, is_web_test_file,
-    line_number_at_offset, normalize_lexical_path, should_skip_artifact_dir,
-    strip_js_comments_jsx_safe, strip_jsonc_comments_and_trailing_commas,
+    extract_runtime_import_specifiers, is_bundler_config_filename, is_js_or_ts_ext, is_markup_ext,
+    is_style_ext, is_web_test_file, line_number_at_offset, normalize_lexical_path,
+    should_skip_artifact_dir, strip_js_comments_jsx_safe, strip_jsonc_comments_and_trailing_commas,
 };
 
 const FORBIDDEN_DOMAIN_DEPS: &[&str] = &[
@@ -1164,11 +1164,21 @@ fn check_web_invariants(
             specifiers.sort();
             specifiers.dedup();
 
-            for (line_no, spec) in specifiers {
-                if !is_web_test_file(&rel) && (spec == ds_pkg || spec.starts_with(&ds_pkg_prefix)) {
+            if !is_web_test_file(&rel) && (is_code || is_style) {
+                let runtime_src = if is_code {
+                    strip_js_comments_jsx_safe(&raw)
+                } else {
+                    raw.clone()
+                };
+                if extract_runtime_import_specifiers(&runtime_src, is_style)
+                    .iter()
+                    .any(|(_, spec)| spec == ds_pkg || spec.starts_with(&ds_pkg_prefix))
+                {
                     portal_imports_design_systems = true;
                 }
+            }
 
+            for (line_no, spec) in specifiers {
                 for other in &units {
                     if is_forbidden_unit_edge(unit, other)
                         && let Some(ref other_pkg) = other.pkg_name
@@ -1738,7 +1748,11 @@ fn check_design_system_tokens(
         raw.to_owned()
     };
 
-    for (idx, line) in code_no_comments.lines().enumerate() {
+    // Blank ONLY the `content="..."` attribute inside `<meta ... name="theme-color" ...>` tags
+    // (preserving exact byte offsets and line numbers so sibling styles on minified HTML lines are still scanned).
+    let code_sanitized = blank_theme_color_meta_content(&code_no_comments);
+
+    for (idx, line) in code_sanitized.lines().enumerate() {
         let line_no = idx + 1;
         if let Some(m) = tw_default_palette_re.find(line) {
             errors.push(format!(
@@ -1777,15 +1791,17 @@ fn check_design_system_tokens(
     }
 
     if is_code || is_html {
-        let quoted_literal_re =
-            Regex::new(r#"(?:'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`)"#).expect("valid quoted literal");
+        let quoted_literal_re = Regex::new(
+            r#"(?s)(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\])*)`)"#,
+        )
+        .expect("valid quoted/template literal regex");
         let inline_style_named_re = Regex::new(
-            r#"\b(?:color|background(?:Color)?|border(?:(?:Top|Right|Bottom|Left)?Color)?|outline(?:Color)?|fill|stroke|caretColor|accentColor|textDecorationColor)\s*:\s*['"`]([A-Za-z]+)['"`]"#,
+            r#"(?:['"`]--[A-Za-z0-9_-]+['"`]|\b(?:color|background(?:Color)?|border(?:(?:Top|Right|Bottom|Left)?Color)?|outline(?:Color)?|fill|stroke|caretColor|accentColor|textDecorationColor))\s*:\s*['"`]([A-Za-z]+)['"`]"#,
         )
         .expect("valid inline style named color regex");
-        // Lowercase native HTML/SVG tags only (`<path ...>`, `<svg ...>`, `<font ...>`), avoiding Uppercase `<Badge color="green">` props!
-        let native_tag_re =
-            Regex::new(r"<([a-z][a-z0-9-]*)\b([^>]*)>").expect("valid lowercase native tag regex");
+        // Multiline-capable lowercase native HTML/SVG tags (`<svg\n  fill="red"\n>`), avoiding Uppercase `<Badge color="green">` props!
+        let native_tag_re = Regex::new(r"(?s)<([a-z][a-z0-9-]*)\b([^<>]*)>")
+            .expect("valid lowercase native tag regex");
         let native_color_attr_re = Regex::new(
             r#"\b(?:fill|stroke|color|bgcolor)\s*=\s*(?:\{\s*)?['"`]([A-Za-z]+)['"`](?:\s*\})?"#,
         )
@@ -1796,52 +1812,68 @@ fn check_design_system_tokens(
         let exempt_selector_call_re =
             Regex::new(r"\b(?:querySelector(?:All)?|closest|matches|getElementById)\s*\(\s*$")
                 .expect("valid selector call regex");
+        let css_template_decl_re = Regex::new(
+            r"(?im)(?:^|[;\n{])\s*(?:--[A-Za-z0-9_-]+|\$[A-Za-z0-9_-]+|color|background(?:-color|-image)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|fill|stroke|box-shadow|text-shadow)\s*:",
+        )
+        .expect("valid css template decl regex");
 
-        for (idx, line) in code_no_comments.lines().enumerate() {
+        // Blank `[...]` bracket utilities in-place (preserving exact byte offsets and newlines)
+        let code_without_brackets = bracket_token_re
+            .replace_all(&code_sanitized, |caps: &regex::Captures<'_>| {
+                " ".repeat(caps[0].len())
+            })
+            .into_owned();
+
+        // 1. Quoted strings and multiline template literals (`'...'`, `"..."`, `` `...` ``)
+        for lit_cap in quoted_literal_re.captures_iter(&code_without_brackets) {
+            let Some(whole_m) = lit_cap.get(0) else {
+                continue;
+            };
+            let is_template = lit_cap.get(3).is_some();
+            let Some(inner_m) = lit_cap
+                .get(1)
+                .or_else(|| lit_cap.get(2))
+                .or_else(|| lit_cap.get(3))
+            else {
+                continue;
+            };
+            let before_quote = &code_without_brackets[..whole_m.start()];
+            let before_line_tail = before_quote.rsplit('\n').next().unwrap_or(before_quote);
+            if exempt_attr_prefix_re.is_match(before_line_tail)
+                || exempt_selector_call_re.is_match(before_line_tail)
+            {
+                continue;
+            }
+            let inner = inner_m.as_str();
+
+            if is_template && css_template_decl_re.is_match(inner) {
+                let start_line = line_number_at_offset(&code_without_brackets, inner_m.start());
+                let padded = format!("{}{inner}", "\n".repeat(start_line.saturating_sub(1)));
+                check_css_declaration_blocks(&padded, rel, true, errors);
+                continue;
+            }
+
+            for hm in hex_in_text_re.find_iter(inner) {
+                let before_hex = &inner[..hm.start()];
+                if before_hex.ends_with("url(") {
+                    continue;
+                }
+                let line_no =
+                    line_number_at_offset(&code_without_brackets, inner_m.start() + hm.start());
+                errors.push(format!(
+                    "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of hardcoded hex color '{}'",
+                    hm.as_str()
+                ));
+            }
+        }
+
+        // 2. Raw color functions and JS inline style named colors (including `'--custom': 'crimson'`)
+        for (idx, line) in code_without_brackets.lines().enumerate() {
             let line_no = idx + 1;
             if line_no == 1 && line.starts_with("#!") {
                 continue;
             }
-            let lower_line = line.to_ascii_lowercase();
-            let is_theme_color_meta =
-                lower_line.contains("<meta") && lower_line.contains("theme-color");
-
-            // Remove `[...]` bracket utilities already reported above; inspect quoted/template literals
-            // so JS private class fields (`#added`, `this.#added`) outside quotes never false-positive.
-            let line_without_brackets = bracket_token_re.replace_all(line, " ");
-            if !is_theme_color_meta {
-                for lit_cap in quoted_literal_re.captures_iter(&line_without_brackets) {
-                    let Some(whole_m) = lit_cap.get(0) else {
-                        continue;
-                    };
-                    let Some(inner_m) = lit_cap
-                        .get(1)
-                        .or_else(|| lit_cap.get(2))
-                        .or_else(|| lit_cap.get(3))
-                    else {
-                        continue;
-                    };
-                    let before_quote = &line_without_brackets[..whole_m.start()];
-                    if exempt_attr_prefix_re.is_match(before_quote)
-                        || exempt_selector_call_re.is_match(before_quote)
-                    {
-                        continue;
-                    }
-                    let inner = inner_m.as_str();
-                    for hm in hex_in_text_re.find_iter(inner) {
-                        let before_hex = &inner[..hm.start()];
-                        if before_hex.ends_with("url(") {
-                            continue;
-                        }
-                        errors.push(format!(
-                            "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of hardcoded hex color '{}'",
-                            hm.as_str()
-                        ));
-                    }
-                }
-            }
-
-            for cap in color_fn_re.captures_iter(&line_without_brackets) {
+            for cap in color_fn_re.captures_iter(line) {
                 let fn_name = cap
                     .get(0)
                     .map(|m| m.as_str().split('(').next().unwrap_or(""))
@@ -1868,46 +1900,86 @@ fn check_design_system_tokens(
                     }
                 }
             }
+        }
 
-            if !is_theme_color_meta {
-                for tag_cap in native_tag_re.captures_iter(line) {
-                    let attrs = &tag_cap[2];
-                    for attr_cap in native_color_attr_re.captures_iter(attrs) {
-                        let val = &attr_cap[1];
-                        if !matches!(
-                            val.to_ascii_lowercase().as_str(),
-                            "none"
-                                | "currentcolor"
-                                | "inherit"
-                                | "transparent"
-                                | "context-fill"
-                                | "context-stroke"
-                        ) && is_css_named_color(val)
-                        {
-                            errors.push(format!(
-                                "invariants: {rel}:{line_no}: portal markup must use semantic tokens or `currentColor` instead of named color '{val}'"
-                            ));
-                        }
-                    }
+        // 3. Multiline-aware native lowercase HTML/SVG tag color attributes (`fill`, `stroke`, `color`, `bgcolor`)
+        for tag_cap in native_tag_re.captures_iter(&code_sanitized) {
+            let Some(attrs_m) = tag_cap.get(2) else {
+                continue;
+            };
+            for attr_cap in native_color_attr_re.captures_iter(attrs_m.as_str()) {
+                let val = &attr_cap[1];
+                if !matches!(
+                    val.to_ascii_lowercase().as_str(),
+                    "none"
+                        | "currentcolor"
+                        | "inherit"
+                        | "transparent"
+                        | "context-fill"
+                        | "context-stroke"
+                ) && is_css_named_color(val)
+                {
+                    let attr_offset =
+                        attrs_m.start() + attr_cap.get(0).map(|m| m.start()).unwrap_or(0);
+                    let line_no = line_number_at_offset(&code_sanitized, attr_offset);
+                    errors.push(format!(
+                        "invariants: {rel}:{line_no}: portal markup must use semantic tokens or `currentColor` instead of named color '{val}'"
+                    ));
                 }
             }
         }
     }
 
     if is_style {
-        check_css_declaration_blocks(raw, rel, errors);
+        check_css_declaration_blocks(raw, rel, false, errors);
     } else if is_html {
         let style_tag_re =
             Regex::new(r"(?is)<style\b[^>]*>(.*?)</style>").expect("valid <style> regex");
-        for cap in style_tag_re.captures_iter(raw) {
+        for cap in style_tag_re.captures_iter(&code_sanitized) {
             if let Some(m) = cap.get(1) {
-                check_css_declaration_blocks(m.as_str(), rel, errors);
+                let start_line = line_number_at_offset(&code_sanitized, m.start());
+                let padded = format!(
+                    "{}{}",
+                    "\n".repeat(start_line.saturating_sub(1)),
+                    m.as_str()
+                );
+                check_css_declaration_blocks(&padded, rel, true, errors);
             }
         }
     }
 }
 
-fn check_css_declaration_blocks(css: &str, rel: &str, errors: &mut Vec<String>) {
+fn blank_theme_color_meta_content(src: &str) -> String {
+    let meta_tag_re = Regex::new(r"(?is)<meta\b[^<>]*>").expect("valid meta tag regex");
+    let theme_name_re =
+        Regex::new(r#"(?i)\bname\s*=\s*['"]theme-color['"]"#).expect("valid theme-color name");
+    let content_attr_re =
+        Regex::new(r#"(?is)\bcontent\s*=\s*(?:'[^']*'|"[^"]*")"#).expect("valid meta content");
+
+    meta_tag_re
+        .replace_all(src, |caps: &regex::Captures<'_>| {
+            let tag = &caps[0];
+            if !theme_name_re.is_match(tag) {
+                return tag.to_owned();
+            }
+            content_attr_re
+                .replace_all(tag, |cc: &regex::Captures<'_>| {
+                    cc[0]
+                        .chars()
+                        .map(|c| if c == '\n' { '\n' } else { ' ' })
+                        .collect::<String>()
+                })
+                .into_owned()
+        })
+        .into_owned()
+}
+
+fn check_css_declaration_blocks(
+    css: &str,
+    rel: &str,
+    flush_trailing: bool,
+    errors: &mut Vec<String>,
+) {
     let mut cleaned = String::with_capacity(css.len());
     let mut chars = css.chars().peekable();
     let mut quote: Option<char> = None;
@@ -2020,6 +2092,18 @@ fn check_css_declaration_blocks(css: &str, rel: &str, errors: &mut Vec<String>) 
             }
         }
     }
+    if flush_trailing && !stmt_buf.trim().is_empty() {
+        inspect_css_declaration(
+            &stmt_buf,
+            line_number_at_offset(&cleaned, stmt_start),
+            rel,
+            &url_span_re,
+            &hex_re,
+            &fn_re,
+            &word_re,
+            errors,
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2041,8 +2125,14 @@ fn inspect_css_declaration(
         return;
     };
     let prop_name = prop.trim().to_ascii_lowercase();
-    // CSS `content: "#123"` is generated text content, not a color declaration.
-    if prop_name == "content" {
+    // CSS `content: "#123"` is generated text content, not a color declaration;
+    // also reject non-identifier left-hand sides (e.g. unbraced pseudo-class selectors).
+    if prop_name == "content"
+        || prop_name.is_empty()
+        || !prop_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '$'))
+    {
         return;
     }
     let val_without_urls = url_span_re.replace_all(raw_val, " ");
