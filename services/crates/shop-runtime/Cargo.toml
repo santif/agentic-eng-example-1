@@ -32,5 +32,27 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
+async-trait = "0.1"
+billing-application = { path = "../billing-application" }
+billing-domain = { path = "../billing-domain" }
+billing-infra = { path = "../billing-infra" }
+billing-presentation = { path = "../billing-presentation" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+mailkit = { path = "../../../kit/rust/mailkit" }
+notifications-application = { path = "../notifications-application" }
+notifications-domain = { path = "../notifications-domain" }
+notifications-infra = { path = "../notifications-infra" }
+ordering-application = { path = "../ordering-application" }
+ordering-domain = { path = "../ordering-domain" }
+ordering-infra = { path = "../ordering-infra" }
+ordering-presentation = { path = "../ordering-presentation" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shipping-application = { path = "../shipping-application" }
+shipping-domain = { path = "../shipping-domain" }
+shipping-infra = { path = "../shipping-infra" }
+shipping-presentation = { path = "../shipping-presentation" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+workflow = { path = "../../../kit/rust/workflow" }

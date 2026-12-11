@@ -2,13 +2,11 @@ target
 .git
 .github
 .agents
+.claude
 kb
-design
 tests
-kit/gleam
 kit/skills
 kit/kb-profile
 *.md
 Makefile
-mise.toml
 project.toml

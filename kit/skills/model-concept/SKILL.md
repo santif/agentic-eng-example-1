@@ -47,4 +47,4 @@ cargo run --quiet --package specctl -- profile check
 ## Handoff
 
 Proceed to `write-rule` for constraints/derivations governing this concept, or
-`design-types` once KB and contract layers are complete.
+`design-domain` once KB and contract layers are complete.

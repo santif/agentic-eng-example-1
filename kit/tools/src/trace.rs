@@ -8,23 +8,26 @@ use serde::Serialize;
 use serde_yaml_ng::Value as YamlValue;
 use walkdir::WalkDir;
 
+use crate::attest;
 use crate::config::WorkspacePaths;
 use crate::frontmatter::FieldValue;
 use crate::markdown;
 use crate::okf;
 
 #[derive(Debug, Clone, Serialize)]
-pub struct ContextTestParity {
-    pub gleam_domain_tests: usize,
+pub struct ContextDomainCoverage {
+    pub defined_rules: usize,
+    pub covered_rules: usize,
+    pub expected_example_rows: usize,
     pub rust_domain_tests: usize,
-    pub missing_in_rust: Vec<String>,
+    pub uncovered_rules: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SpecCoverage {
     pub contracts: Vec<String>,
-    pub gleam_modules: Vec<String>,
     pub rust_modules: Vec<String>,
+    pub rust_test_modules: Vec<String>,
     pub e2e_tests: Vec<String>,
     pub race_tests: Vec<String>,
     pub acceptance_tests: Vec<String>,
@@ -34,12 +37,12 @@ pub struct SpecCoverage {
 pub struct TraceReport {
     pub defined_ids: usize,
     pub contract_files_scanned: usize,
-    pub gleam_modules_scanned: usize,
     pub rust_modules_scanned: usize,
     pub e2e_files_scanned: usize,
     pub race_files_scanned: usize,
     pub acceptance_files_scanned: usize,
-    pub domain_test_parity: BTreeMap<String, ContextTestParity>,
+    pub domain_rule_coverage: BTreeMap<String, ContextDomainCoverage>,
+    pub general_rule_coverage: ContextDomainCoverage,
     pub coverage: BTreeMap<String, SpecCoverage>,
     #[serde(skip)]
     pub errors: Vec<String>,
@@ -48,11 +51,13 @@ pub struct TraceReport {
 struct DefinedIds {
     all: BTreeSet<String>,
     rules_and_ops: BTreeSet<String>,
+    rule_example_rows: BTreeMap<String, usize>,
 }
 
-/// Validates traceability across `contracts/`, `design/` (Gleam `@implements`), `services/` (Rust `@implements`),
-/// `tests/` (`# Design:` in Hurl/features and `@race:` in race scripts), checks by-name Gleam/Rust domain
-/// test parity, and writes `target/traceability.json`.
+/// Validates traceability across `contracts/`, `services/` (Rust `@implements`), and `tests/`
+/// (`# Design:` in Hurl/features and `@race:` in race scripts), verifies per-context and general
+/// Rust rule & `# Examples` unit-test coverage (ignoring comments and `#[ignore]`), and writes
+/// `target/traceability.json`.
 pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
     let defined = collect_defined_kb_ids(ws)?;
     let mut errors = Vec::new();
@@ -64,8 +69,8 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
                 id.clone(),
                 SpecCoverage {
                     contracts: Vec::new(),
-                    gleam_modules: Vec::new(),
                     rust_modules: Vec::new(),
+                    rust_test_modules: Vec::new(),
                     e2e_tests: Vec::new(),
                     race_tests: Vec::new(),
                     acceptance_tests: Vec::new(),
@@ -75,7 +80,6 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
         .collect();
 
     let mut contract_files_scanned = 0usize;
-    let mut gleam_modules_scanned = 0usize;
     let mut rust_modules_scanned = 0usize;
     let mut e2e_files_scanned = 0usize;
     let mut race_files_scanned = 0usize;
@@ -97,45 +101,45 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
         }
     }
 
-    // 2. Scan Gleam design source modules (design/src/**/*.gleam)
-    let gleam_src_dir = ws.design_dir().map(|d| d.join("src"));
-    let has_gleam_src = gleam_src_dir.as_ref().is_some_and(|d| d.is_dir());
-    if let Some(dir) = &gleam_src_dir
-        && dir.is_dir()
-    {
-        for path in collect_files_with_ext(dir, "gleam") {
-            gleam_modules_scanned += 1;
-            let rel = rel_display(&ws.root, &path);
-            let declared =
-                scan_tag_header(&path, &rel, "@implements", true, &defined.all, &mut errors)?;
-            for id in declared {
-                if let Some(entry) = coverage.get_mut(&id) {
-                    push_unique(&mut entry.gleam_modules, &rel);
-                }
-            }
-        }
-    }
-
-    // 3. Scan Rust service source & test modules (services/**/*.rs)
+    // 2. Scan Rust service source & test modules (services/**/*.rs)
     let services_dir = ws.services_dir();
-    let has_rust_services = services_dir.as_ref().is_some_and(|d| d.is_dir());
-    if let Some(dir) = &services_dir
-        && dir.is_dir()
-    {
-        for path in collect_files_with_ext(dir, "rs") {
-            rust_modules_scanned += 1;
-            let rel = rel_display(&ws.root, &path);
-            let declared =
-                scan_tag_header(&path, &rel, "@implements", true, &defined.all, &mut errors)?;
-            for id in declared {
-                if let Some(entry) = coverage.get_mut(&id) {
-                    push_unique(&mut entry.rust_modules, &rel);
+    let mut declared_by_rel: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut total_service_tests = 0usize;
+    if let Some(dir) = &services_dir {
+        if !dir.is_dir() {
+            errors.push(format!(
+                "trace: configured services_root '{}' does not exist",
+                rel_display(&ws.root, dir)
+            ));
+        } else {
+            for path in collect_files_with_ext(dir, "rs") {
+                rust_modules_scanned += 1;
+                let rel = rel_display(&ws.root, &path);
+                let is_test_file = is_integration_test_rel(&rel);
+                let declared =
+                    scan_tag_header(&path, &rel, "@implements", true, &defined.all, &mut errors)?;
+                for id in &declared {
+                    if let Some(entry) = coverage.get_mut(id) {
+                        if is_test_file {
+                            push_unique(&mut entry.rust_test_modules, &rel);
+                        } else {
+                            push_unique(&mut entry.rust_modules, &rel);
+                        }
+                    }
                 }
+                total_service_tests += count_active_rust_tests_in_file(&path)?;
+                declared_by_rel.insert(rel, declared);
+            }
+            if rust_modules_scanned == 0 {
+                errors.push(format!(
+                    "trace: configured services_root '{}' contains no Rust (.rs) modules",
+                    rel_display(&ws.root, dir)
+                ));
             }
         }
     }
 
-    // 4. Scan tests/ (Hurl `# Design:`, races `@race:`, acceptance `.feature` `# Design:`)
+    // 3. Scan tests/ (Hurl `# Design:`, races `@race:`, acceptance `.feature` `# Design:`)
     if let Some(tests_dir) = ws.tests_dir()
         && tests_dir.is_dir()
     {
@@ -188,90 +192,142 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
         }
     }
 
-    // 5. Ensure every Business Rule, Use Case, and Reaction defined in kb/ is implemented
-    if has_gleam_src && gleam_modules_scanned > 0 {
-        for id in &defined.rules_and_ops {
-            let covered = coverage
-                .get(id)
-                .is_some_and(|c| !c.gleam_modules.is_empty());
-            if !covered {
-                errors.push(format!(
-                    "trace: spec ID '{id}' is not referenced in @implements of any Gleam design module"
-                ));
-            }
-        }
-    }
-    if has_rust_services && rust_modules_scanned > 0 {
+    // 4. Ensure every Business Rule, Use Case, and Reaction defined in kb/ is implemented in production src/
+    if services_dir.is_some() {
         for id in &defined.rules_and_ops {
             let covered = coverage.get(id).is_some_and(|c| !c.rust_modules.is_empty());
             if !covered {
                 errors.push(format!(
-                    "trace: spec ID '{id}' is not referenced in @implements of any Rust service module"
+                    "trace: spec ID '{id}' is not referenced in @implements of any production Rust source module (src/)"
                 ));
             }
         }
     }
 
-    // 6. Per-context by-name domain test parity (every Gleam `pub fn <name>_test(` has Rust `fn <name>(`)
-    let mut domain_test_parity = BTreeMap::new();
-    let gleam_test_dir = ws.design_dir().map(|d| d.join("test"));
-    let rust_crates_dir = services_dir.as_ref().map(|d| d.join("crates"));
+    // 5. Per-context & general Rust domain rule coverage and # Examples unit-test floor
+    let mut domain_rule_coverage = BTreeMap::new();
+    let mut sum_context_example_rows = 0usize;
 
-    if let (Some(g_test), Some(r_crates)) = (&gleam_test_dir, &rust_crates_dir)
-        && g_test.is_dir()
-        && r_crates.is_dir()
-    {
-        let gleam_test_re =
-            Regex::new(r"(?m)^\s*pub\s+fn\s+([A-Za-z0-9_]+)_test\s*\(").expect("valid regex");
-        let rust_test_re = Regex::new(
-            r"(?s)#\[(?:tokio::)?test(?:\([^)]*\))?\]\s*(?:#\[[^\]]+\]\s*)*(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\(",
-        )
-        .expect("valid regex");
+    if let Some(s_dir) = &services_dir {
+        let r_crates = s_dir.join("crates");
+        if s_dir.is_dir() && !r_crates.is_dir() {
+            errors.push(format!(
+                "trace: missing crates directory '{}'",
+                rel_display(&ws.root, &r_crates)
+            ));
+        }
 
-        for ctx in ws.context_names() {
-            let g_domain_dir = g_test.join(&ctx).join("domain");
+        for (ctx, ctx_spec) in &ws.project.contexts {
+            let rule_prefix = format!("BR-{}-", ctx_spec.code);
+            let ctx_rules: Vec<(&String, &usize)> = defined
+                .rule_example_rows
+                .iter()
+                .filter(|(id, _)| id.starts_with(&rule_prefix))
+                .collect();
+
             let r_domain_dir = r_crates.join(format!("{ctx}-domain"));
+            let r_domain_src_prefix = format!("{}/src/", rel_display(&ws.root, &r_domain_dir));
 
-            let gleam_names = if g_domain_dir.is_dir() {
-                collect_captured_names(&g_domain_dir, "gleam", &gleam_test_re)?
-            } else {
-                BTreeSet::new()
-            };
-            let rust_names = if r_domain_dir.is_dir() {
-                collect_captured_names(&r_domain_dir, "rs", &rust_test_re)?
-            } else {
-                BTreeSet::new()
-            };
-
-            let missing_in_rust: Vec<String> =
-                gleam_names.difference(&rust_names).cloned().collect();
-
-            for missing in &missing_in_rust {
+            if s_dir.is_dir() && !r_domain_dir.is_dir() {
                 errors.push(format!(
-                    "trace: domain test parity gap for context '{ctx}': Gleam test '{missing}_test' has no matching Rust test 'fn {missing}' in services/crates/{ctx}-domain"
+                    "trace: missing domain crate directory '{}'",
+                    rel_display(&ws.root, &r_domain_dir)
                 ));
             }
 
-            domain_test_parity.insert(
+            let domain_src_declared_ids: BTreeSet<&str> = declared_by_rel
+                .iter()
+                .filter(|(rel, _)| rel.starts_with(&r_domain_src_prefix))
+                .flat_map(|(_, ids)| ids.iter().map(String::as_str))
+                .collect();
+
+            let mut uncovered_rules = Vec::new();
+            let mut expected_example_rows = 0usize;
+            for (rule_id, rows) in &ctx_rules {
+                expected_example_rows += **rows;
+                if !domain_src_declared_ids.contains(rule_id.as_str()) {
+                    uncovered_rules.push((*rule_id).clone());
+                }
+            }
+            sum_context_example_rows += expected_example_rows;
+
+            let rust_domain_tests = if r_domain_dir.is_dir() {
+                count_active_rust_tests_in_dir(&r_domain_dir)?
+            } else {
+                0
+            };
+
+            for missing_rule in &uncovered_rules {
+                errors.push(format!(
+                    "trace: domain rule coverage gap for context '{ctx}': rule '{missing_rule}' is not referenced in @implements inside {}/src/",
+                    rel_display(&ws.root, &r_domain_dir)
+                ));
+            }
+            if rust_domain_tests < expected_example_rows {
+                errors.push(format!(
+                    "trace: domain test coverage gap for context '{ctx}': {} defines {rust_domain_tests} active unit test(s), fewer than the {expected_example_rows} # Examples row(s) across {rule_prefix}* rules",
+                    rel_display(&ws.root, &r_domain_dir)
+                ));
+            }
+
+            let defined_rules = ctx_rules.len();
+            let covered_rules = defined_rules.saturating_sub(uncovered_rules.len());
+            domain_rule_coverage.insert(
                 ctx.clone(),
-                ContextTestParity {
-                    gleam_domain_tests: gleam_names.len(),
-                    rust_domain_tests: rust_names.len(),
-                    missing_in_rust,
+                ContextDomainCoverage {
+                    defined_rules,
+                    covered_rules,
+                    expected_example_rows,
+                    rust_domain_tests,
+                    uncovered_rules,
                 },
             );
         }
     }
 
+    // 6. General rules (BR-<GEN>-*) production coverage & workspace test floor
+    let gen_prefix = format!("BR-{}-", ws.project.taxonomy.general_code);
+    let gen_rules: Vec<(&String, &usize)> = defined
+        .rule_example_rows
+        .iter()
+        .filter(|(id, _)| id.starts_with(&gen_prefix))
+        .collect();
+    let mut gen_uncovered = Vec::new();
+    let mut gen_expected_rows = 0usize;
+    for (rule_id, rows) in &gen_rules {
+        gen_expected_rows += **rows;
+        if services_dir.is_some()
+            && !coverage
+                .get(*rule_id)
+                .is_some_and(|c| !c.rust_modules.is_empty())
+        {
+            gen_uncovered.push((*rule_id).clone());
+        }
+    }
+    let total_required_rows = sum_context_example_rows + gen_expected_rows;
+    if services_dir.is_some() && gen_expected_rows > 0 && total_service_tests < total_required_rows
+    {
+        errors.push(format!(
+            "trace: general rule test coverage gap: services/ defines {total_service_tests} active test(s), fewer than the {total_required_rows} total # Examples row(s) across context and {gen_prefix}* rules"
+        ));
+    }
+    let general_rule_coverage = ContextDomainCoverage {
+        defined_rules: gen_rules.len(),
+        covered_rules: gen_rules.len().saturating_sub(gen_uncovered.len()),
+        expected_example_rows: gen_expected_rows,
+        rust_domain_tests: total_service_tests.saturating_sub(sum_context_example_rows),
+        uncovered_rules: gen_uncovered,
+    };
+
     let report = TraceReport {
         defined_ids: defined.all.len(),
         contract_files_scanned,
-        gleam_modules_scanned,
         rust_modules_scanned,
         e2e_files_scanned,
         race_files_scanned,
         acceptance_files_scanned,
-        domain_test_parity,
+        domain_rule_coverage,
+        general_rule_coverage,
         coverage,
         errors,
     };
@@ -285,6 +341,10 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
     }
 
     Ok(report)
+}
+
+fn is_integration_test_rel(rel: &str) -> bool {
+    rel.contains("/tests/") || rel.starts_with("tests/")
 }
 
 fn push_unique(list: &mut Vec<String>, item: &str) {
@@ -303,6 +363,7 @@ fn collect_defined_kb_ids(ws: &WorkspacePaths) -> Result<DefinedIds> {
 
     let mut all = BTreeSet::new();
     let mut rules_and_ops = BTreeSet::new();
+    let mut rule_example_rows = BTreeMap::new();
 
     for kd in &scan.knowledge_docs {
         let Some(doc_type) = kd.doc.get_scalar("type").map(|s| s.value.as_str()) else {
@@ -318,7 +379,11 @@ fn collect_defined_kb_ids(ws: &WorkspacePaths) -> Result<DefinedIds> {
         });
         if let Some(id) = spec_id {
             all.insert(id.clone());
-            if matches!(doc_type, "Business Rule" | "Use Case") {
+            if doc_type == "Business Rule" {
+                let rows = attest::count_example_table_rows(&kd.doc.body, kd.doc.body_start_line);
+                rule_example_rows.insert(id.clone(), rows);
+                rules_and_ops.insert(id);
+            } else if doc_type == "Use Case" {
                 rules_and_ops.insert(id);
             }
         }
@@ -350,7 +415,11 @@ fn collect_defined_kb_ids(ws: &WorkspacePaths) -> Result<DefinedIds> {
         }
     }
 
-    Ok(DefinedIds { all, rules_and_ops })
+    Ok(DefinedIds {
+        all,
+        rules_and_ops,
+        rule_example_rows,
+    })
 }
 
 fn scan_contract_yaml_ids(
@@ -474,15 +543,136 @@ fn collect_files_with_ext(root: &Path, ext: &str) -> Vec<PathBuf> {
     out
 }
 
-fn collect_captured_names(dir: &Path, ext: &str, re: &Regex) -> Result<BTreeSet<String>> {
-    let mut names = BTreeSet::new();
-    for path in collect_files_with_ext(dir, ext) {
-        let content = fs::read_to_string(&path)?;
-        for cap in re.captures_iter(&content) {
-            names.insert(cap[1].to_owned());
+/// Counts active (non-commented, non-`#[ignore]`) `#[test]` and `#[tokio::test]` functions across all `.rs` files in `dir`.
+fn count_active_rust_tests_in_dir(dir: &Path) -> Result<usize> {
+    let mut count = 0usize;
+    for path in collect_files_with_ext(dir, "rs") {
+        count += count_active_rust_tests_in_file(&path)?;
+    }
+    Ok(count)
+}
+
+fn count_active_rust_tests_in_file(path: &Path) -> Result<usize> {
+    let raw = fs::read_to_string(path)?;
+    let stripped = strip_rust_comments_and_strings(&raw);
+    let attr_block_re = Regex::new(
+        r"(?s)((?:#\s*\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\(",
+    )
+    .expect("valid test block regex");
+    let test_attr_re = Regex::new(r"#\s*\[\s*(?:[A-Za-z0-9_]+::)*test(?:\s*\([^)]*\))?\s*\]")
+        .expect("valid regex");
+    let ignore_attr_re =
+        Regex::new(r"#\s*\[\s*ignore(?:\s*(?:=|\()[^\]]*)?\s*\]").expect("valid regex");
+
+    let mut count = 0usize;
+    for cap in attr_block_re.captures_iter(&stripped) {
+        let attrs = &cap[1];
+        if test_attr_re.is_match(attrs) && !ignore_attr_re.is_match(attrs) {
+            count += 1;
         }
     }
-    Ok(names)
+    Ok(count)
+}
+
+/// Replaces Rust line comments (`//...`), nested block comments (`/*...*/`), and string literals
+/// (`"..."`, `r#"..."#`) with spaces while preserving line structure so comment/string text never
+/// spoofs `#[test]` attributes.
+fn strip_rust_comments_and_strings(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        // Line comment
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        // Nested block comment
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            let mut depth = 1usize;
+            i += 2;
+            while i < bytes.len() && depth > 0 {
+                if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        // Raw string literal r#"..."# or br#"..."#
+        let raw_start = if bytes[i] == b'r' {
+            Some(i + 1)
+        } else if i + 1 < bytes.len() && bytes[i] == b'b' && bytes[i + 1] == b'r' {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(mut j) = raw_start {
+            let mut hashes = 0usize;
+            while j < bytes.len() && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'"' {
+                i = j + 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    if bytes[i] == b'"'
+                        && i + hashes < bytes.len()
+                        && bytes[i + 1..=i + hashes].iter().all(|b| *b == b'#')
+                    {
+                        i += hashes + 1;
+                        break;
+                    }
+                    i += 1;
+                }
+                out.push_str("\"\"");
+                continue;
+            }
+        }
+        // Normal string literal
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str("\"\"");
+            continue;
+        }
+
+        let ch = src[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
 }
 
 fn rel_display(root: &Path, path: &Path) -> String {

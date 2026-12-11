@@ -1741,6 +1741,7 @@ dependencies = [
  "clock",
  "mailkit",
  "notifications-domain",
+ "tokio",
  "workflow",
 ]
 
@@ -2997,18 +2998,40 @@ name = "shop-runtime"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "async-trait",
  "axum",
+ "billing-application",
+ "billing-domain",
+ "billing-infra",
+ "billing-presentation",
+ "chrono",
  "clock",
  "envcfg",
  "httpkit",
+ "mailkit",
  "natskit",
+ "notifications-application",
+ "notifications-domain",
+ "notifications-infra",
+ "ordering-application",
+ "ordering-domain",
+ "ordering-infra",
+ "ordering-presentation",
  "pgkit",
+ "serde",
+ "serde_json",
+ "shipping-application",
+ "shipping-domain",
+ "shipping-infra",
+ "shipping-presentation",
  "shop-envelope",
  "sqlx",
  "tokio",
  "toml 0.8.23",
+ "tower",
  "tracing",
  "tracing-subscriber",
+ "workflow",
 ]
 
 [[package]]

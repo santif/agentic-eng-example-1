@@ -1,4 +1,4 @@
-//! Domain parity tests mirroring every Gleam billing domain test (BR-BIL-001..BR-BIL-008 + payment invariants).
+//! Exhaustive domain rule and invariant unit tests covering every KB `# Examples` row (BR-BIL-001..BR-BIL-008).
 //! @implements BR-BIL-001, BR-BIL-002, BR-BIL-003, BR-BIL-004, BR-BIL-005, BR-BIL-006, BR-BIL-007, BR-BIL-008, BR-GEN-002, BIL-R001, BIL-R002, BIL-R003, BIL-R004, ADR-0007
 
 use billing_domain::payment::{
@@ -1262,6 +1262,75 @@ fn duplicate_held_refund_during_capturing_is_no_op() {
     let settled = payment::settle_capture_reply(&dup_hold.payment, &ProviderReply::Accepted, t0);
     assert_eq!(
         settled.instructions,
+        vec![ProviderInstruction::PayOut {
+            id: "REF-1".to_owned(),
+            order_number: "O-1001".to_owned(),
+            refund_reference: "REF-1".to_owned(),
+            amount_cents: 109,
+        }]
+    );
+}
+
+#[test]
+fn voiding_404_reissues_same_void_instruction_without_mutating_stage() {
+    let t0 = ts("2026-03-03T19:00:00Z");
+    let t_retry = ts("2026-03-03T19:00:05Z");
+    let auth = authorized_2491();
+
+    let void_started = payment::handle_order_cancelled(&auth, t0);
+    assert_eq!(
+        void_started.instructions,
+        vec![ProviderInstruction::Void {
+            id: "VOID-O-1001".to_owned(),
+            order_number: "O-1001".to_owned(),
+        }]
+    );
+
+    let void_404 =
+        payment::settle_void_reply(&void_started.payment, &ProviderReply::NotFound, t_retry);
+    assert_eq!(void_404.payment.stage, void_started.payment.stage);
+    assert!(void_404.events.is_empty());
+    assert!(void_404.escalations.is_empty());
+    assert_eq!(
+        void_404.instructions,
+        vec![ProviderInstruction::Void {
+            id: "VOID-O-1001".to_owned(),
+            order_number: "O-1001".to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn payout_404_reissues_same_payout_instruction_without_mutating_refund_state() {
+    let t0 = ts("2026-03-04T07:40:01Z");
+    let t_refund = ts("2026-03-05T09:00:00Z");
+    let t_retry = ts("2026-03-05T09:00:05Z");
+
+    let cap_started = payment::start_capture(&authorized_2491(), 2379, t0);
+    let captured =
+        payment::settle_capture_reply(&cap_started.payment, &ProviderReply::Accepted, t0);
+    let payout_started = payment::handle_refund_granted(&captured.payment, "REF-1", 109, t_refund);
+    assert_eq!(
+        payout_started.instructions,
+        vec![ProviderInstruction::PayOut {
+            id: "REF-1".to_owned(),
+            order_number: "O-1001".to_owned(),
+            refund_reference: "REF-1".to_owned(),
+            amount_cents: 109,
+        }]
+    );
+
+    let payout_404 = payment::settle_refund_reply(
+        &payout_started.payment,
+        "REF-1",
+        &ProviderReply::NotFound,
+        t_retry,
+    );
+    assert_eq!(payout_404.payment.stage, payout_started.payment.stage);
+    assert!(payout_404.events.is_empty());
+    assert!(payout_404.escalations.is_empty());
+    assert_eq!(
+        payout_404.instructions,
         vec![ProviderInstruction::PayOut {
             id: "REF-1".to_owned(),
             order_number: "O-1001".to_owned(),

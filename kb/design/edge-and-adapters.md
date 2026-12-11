@@ -4,7 +4,7 @@ title: "Edge security and external adapter contracts"
 description: "This guide specifies gateway authentication, uniform malformed-input refusals, payment provider protocol semantics, and mail delivery guarantees."
 tags: [ordering, billing, shipping, notifications, design, edge, payment, notification]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T12:05:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T12:10:00Z" }
 ---
 
 # Overview
@@ -20,7 +20,7 @@ Every HTTP-facing context (`Ordering`, `Billing`, `Shipping`) is exposed exclusi
 - **Rate limiting:** Sliding-window per-caller (`sub`) counter stored in Redis (`kit/rust/rediskit`) with configurable fail-open/fail-closed behavior.
 - **Uniform edge and malformed-input refusals:**
   - `401 not-authenticated` (missing/invalid/expired token), `403 not-authorised` (missing role or required claim), `404 route-not-found`, `405 method-not-allowed`, `429 rate-limited`, `502 upstream-unavailable`, `503 authentication-unavailable` / `rate-limit-unavailable`, `504 upstream-timeout`.
-  - Both Gleam (`design/`) and Rust (`services/`) return uniform `400 {"refusal":"request-unreadable"}` on malformed JSON bodies and `415` on non-JSON media types.
+  - Context presentation routers and gateways return uniform `400 {"refusal":"request-unreadable"}` on malformed JSON bodies and `415` on non-JSON media types.
   - Backend APIs still require identity headers and return `401 {"refusal":"requester-not-identified"}` if reached directly without them.
 
 # Payment provider adapter semantics

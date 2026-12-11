@@ -5,7 +5,6 @@ description = "Online greengrocer selling weighed and unit products across four 
 kb_root = "kb"
 profile = "kit/kb-profile/profile.toml"
 contracts_root = "contracts"
-design_root = "design"
 services_root = "services"
 tests_root = "tests"
 kit_root = "kit"

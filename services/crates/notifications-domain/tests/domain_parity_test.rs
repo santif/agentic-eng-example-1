@@ -1,4 +1,4 @@
-//! Domain parity tests mirroring every Gleam notifications domain test (BR-NTF-001..BR-NTF-003).
+//! Exhaustive domain rule and invariant unit tests covering every KB `# Examples` row (BR-NTF-001..BR-NTF-003).
 //! @implements BR-NTF-001, BR-NTF-002, BR-NTF-003, NTF-R001, NTF-R002, NTF-R003, NTF-R004, NTF-R006, NTF-R007, NTF-R009
 
 use chrono::{DateTime, Utc};

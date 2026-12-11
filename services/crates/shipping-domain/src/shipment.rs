@@ -583,7 +583,7 @@ pub fn dispatch(
             prior_picked_at, ..
         } => {
             // UC-007 3d: escalate only if previously picked, handover timestamp is within [picked_at, now],
-            // and the tracking number is not already taken by another shipment (matching Gleam reference).
+            // and the tracking number is not already taken by another shipment.
             let escalation = prior_picked_at.and_then(|picked_at| {
                 if handed_over_at >= picked_at
                     && handed_over_at <= now

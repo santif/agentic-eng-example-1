@@ -1,9 +1,0 @@
-name = "memstore"
-version = "0.1.0"
-description = "Project-agnostic in-memory transactional state cells, transactional outbox helpers, and deterministic ordered message bus."
-
-[dependencies]
-gleam_stdlib = ">= 0.55.0 and < 2.0.0"
-
-[dev-dependencies]
-gleeunit = ">= 1.0.0 and < 2.0.0"

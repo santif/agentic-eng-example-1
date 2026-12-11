@@ -1,0 +1,1617 @@
+//! Centralized contract golden-sample round-trip coverage test enforcing 100% coverage of
+//! `contracts/samples/manifest.json`, domain-to-DTO response projections, full consumer field
+//! assertions, shared fixture parity (`tests/fixtures/*.json`), and HTTP structural boundary checks.
+//! @implements ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0011
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, StatusCode};
+use axum::response::Response;
+use billing_application::ports::{
+    BillingStore, BillingTx, IncomingEvent as BilIncomingEvent, PaymentProviderPort,
+    RequestRecord as BilRequestRecord,
+};
+use billing_application::use_cases::BillingService;
+use billing_domain::payment::{
+    AttemptSummary, BillingEvent, Escalation as BilEscalation, Payment, ProviderInstruction,
+    ProviderReply,
+};
+use billing_infra::messaging::events_dto as bil_events;
+use billing_infra::provider::http_client::{WireInstructionReply, WireInstructionRequest};
+use billing_presentation::dto::AttemptStatusResponse;
+use chrono::{DateTime, NaiveDate, Utc};
+use clock::FixedClock;
+use notifications_application::ports::IncomingEvent as NtfIncomingEvent;
+use notifications_domain::recipient::{FinalizedLineSummary, FinalizedQuantity};
+use notifications_infra::messaging::events_dto as ntf_events;
+use ordering_application::ports::{
+    IncomingEvent as OrdIncomingEvent, OrderingStore, OrderingTx, RequestRecord as OrdRequestRecord,
+};
+use ordering_application::use_cases::{
+    CancelFailureRefusal, LineRefundFailureRefusal, OrderingService, PlaceFailureRefusal,
+};
+use ordering_domain::order::{
+    CancelRefusal, LineRefundRefusal, Order, OrderLine, OrderStage, OrderingEvent,
+    PlacementRefusal, PlacementViolation,
+};
+use ordering_domain::types::{
+    CancellationReason, DeliveryAddress, FailureReason as OrdFailureReason, HistoryEntry,
+    OfferStatus, PaymentDisplayStatus, PaymentFacts, PickedQuantity, Product, RefundCause,
+    RefundReason, RefundRecord, RefundStage, RequestedQuantity, SellingMethod,
+};
+use ordering_infra::messaging::events_dto as ord_events;
+use ordering_presentation::dto::{OrderViewResponse, PlaceOrderRequest, PlacedOrderResponse};
+use ordering_presentation::refusals as ord_refusals;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use shipping_application::ports::{
+    IncomingEvent as ShpIncomingEvent, RequestRecord as ShpRequestRecord, ShippingStore, ShippingTx,
+};
+use shipping_application::use_cases::{PickFailureRefusal, ShippingService};
+use shipping_domain::shipment::{
+    self, DeliveryAddress as ShpAddress, FailureReason as ShpFailureReason, PickRefusal,
+    PickingProblem, PickingViolation, Quantity, SellingMethod as ShpSellingMethod, ShipmentLine,
+    ShippingEscalation, ShippingEvent,
+};
+use shipping_infra::messaging::events_dto as shp_events;
+use shipping_presentation::dto::{PickingListResponse, PickingResultRequest};
+use shipping_presentation::refusals as shp_refusals;
+use tower::ServiceExt;
+use workflow::{CommitError, Failure};
+
+#[derive(Debug, Deserialize)]
+struct Manifest {
+    samples: Vec<ManifestEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManifestEntry {
+    file: String,
+}
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+fn read_sample(rel: &str) -> (String, Value) {
+    let path = repo_root().join("contracts/samples").join(rel);
+    let raw = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed reading {}: {e}", path.display()));
+    let val: Value = serde_json::from_str(&raw)
+        .unwrap_or_else(|e| panic!("invalid JSON in {}: {e}", path.display()));
+    (raw, val)
+}
+
+fn assert_dto_roundtrip<T>(rel: &str)
+where
+    T: DeserializeOwned + serde::Serialize,
+{
+    let (raw, expected) = read_sample(rel);
+    let decoded: T =
+        serde_json::from_str(&raw).unwrap_or_else(|e| panic!("decode failed on {rel}: {e}"));
+    let actual =
+        serde_json::to_value(&decoded).unwrap_or_else(|e| panic!("encode failed on {rel}: {e}"));
+    assert_eq!(actual, expected, "JSON roundtrip mismatch on {rel}");
+}
+
+async fn response_json(resp: Response) -> (StatusCode, Value) {
+    let status = resp.status();
+    let bytes = to_bytes(resp.into_body(), 64 * 1024).await.unwrap();
+    let val: Value = serde_json::from_slice(&bytes).unwrap();
+    (status, val)
+}
+
+#[tokio::test]
+async fn all_manifest_samples_decode_project_from_domain_and_reencode_without_diff() {
+    let manifest_raw =
+        fs::read_to_string(repo_root().join("contracts/samples/manifest.json")).unwrap();
+    let manifest: Manifest = serde_json::from_str(&manifest_raw).unwrap();
+    assert!(!manifest.samples.is_empty());
+
+    let mut verified = BTreeSet::new();
+    for f in verify_event_samples() {
+        verified.insert(f);
+    }
+    for f in verify_internal_http_samples() {
+        verified.insert(f);
+    }
+    for f in verify_provider_http_samples() {
+        verified.insert(f);
+    }
+    for f in verify_refusal_samples().await {
+        verified.insert(f);
+    }
+
+    let declared: BTreeSet<String> = manifest.samples.into_iter().map(|s| s.file).collect();
+    let uncovered: Vec<&String> = declared.difference(&verified).collect();
+    assert!(
+        uncovered.is_empty(),
+        "manifest.json samples missing Rust DTO roundtrip verification: {uncovered:?}"
+    );
+}
+
+#[test]
+fn shared_fixtures_match_contract_request_samples() {
+    let fixtures_dir = repo_root().join("tests/fixtures");
+    let wx: Value = serde_json::from_str(
+        &fs::read_to_string(fixtures_dir.join("worked-example-order.json")).unwrap(),
+    )
+    .unwrap();
+    let addr: Value = serde_json::from_str(
+        &fs::read_to_string(fixtures_dir.join("delivery-address.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(wx["order_request"]["delivery_address"], addr);
+
+    let place_req: PlaceOrderRequest =
+        serde_json::from_value(wx["order_request"].clone()).expect("decode fixture order_request");
+    let (_, expected_place) = read_sample("http/ordering-place-order-request.json");
+    assert_eq!(serde_json::to_value(&place_req).unwrap(), expected_place);
+
+    let pick_req: PickingResultRequest = serde_json::from_value(wx["picking_result"].clone())
+        .expect("decode fixture picking_result");
+    let (_, expected_pick) = read_sample("http/shipping-picking-result-request.json");
+    assert_eq!(serde_json::to_value(&pick_req).unwrap(), expected_pick);
+}
+
+fn verify_event_samples() -> Vec<String> {
+    let ts = |s: &str| clock::parse_rfc3339_utc(s).unwrap();
+    let delivery_date = NaiveDate::parse_from_str("2026-03-04", "%Y-%m-%d").unwrap();
+    let addr = DeliveryAddress {
+        recipient_name: "Ada Lovelace".to_owned(),
+        street_and_number: "12 High St".to_owned(),
+        city: "London".to_owned(),
+        postcode: "SW1A 1AA".to_owned(),
+    };
+    let lines = vec![
+        OrderLine {
+            product_code: "PEAR-CONF".to_owned(),
+            product_name: "Conference pears".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            requested_quantity: RequestedQuantity::Grams(500),
+            agreed_price_cents: 201,
+            estimated_amount_cents: 101,
+            picked_quantity: Some(PickedQuantity::Grams(540)),
+            final_amount_cents: Some(109),
+        },
+        OrderLine {
+            product_code: "APPL-GALA".to_owned(),
+            product_name: "Gala apples".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            requested_quantity: RequestedQuantity::Grams(500),
+            agreed_price_cents: 201,
+            estimated_amount_cents: 100,
+            picked_quantity: Some(PickedQuantity::Grams(0)),
+            final_amount_cents: Some(0),
+        },
+        OrderLine {
+            product_code: "OIL-OLIV-1L".to_owned(),
+            product_name: "Olive oil, 1 litre".to_owned(),
+            selling_method: SellingMethod::Unit,
+            requested_quantity: RequestedQuantity::Pieces(2),
+            agreed_price_cents: 890,
+            estimated_amount_cents: 1780,
+            picked_quantity: Some(PickedQuantity::Pieces(2)),
+            final_amount_cents: Some(1780),
+        },
+    ];
+    let base_order = Order {
+        order_number: "O-1001".to_owned(),
+        version: 1,
+        stage: OrderStage::AwaitingPayment,
+        customer_id: "CUST-1".to_owned(),
+        placed_at: ts("2026-03-02T10:15:00Z"),
+        delivery_date,
+        delivery_address: addr,
+        delivery_note: None,
+        order_cut_off: ts("2026-03-03T20:00:00Z"),
+        lines,
+        delivery_fee_cents: 490,
+        estimated_merchandise_total_cents: 1981,
+        estimated_total_cents: 2471,
+        maximum_merchandise_total_cents: 2001,
+        maximum_total_cents: 2491,
+        payment: PaymentFacts {
+            status: PaymentDisplayStatus::Open,
+            latest_decline_reason: None,
+            authorized_cents: None,
+            captured_cents: None,
+            released_cents: None,
+        },
+        refunds: Vec::new(),
+        history: Vec::new(),
+    };
+
+    // 1. ordering.order-placed — assert ALL decoded consumer fields!
+    let f1 = "events/ordering.order-placed.json";
+    let (raw1, exp1) = read_sample(f1);
+    assert_eq!(
+        bil_events::decode_incoming("ordering.order-placed", raw1.as_bytes()).unwrap(),
+        BilIncomingEvent::OrderPlaced {
+            event_id: "evt-0001".to_owned(),
+            order_number: "O-1001".to_owned(),
+            customer_id: "CUST-1".to_owned(),
+            maximum_total_cents: 2491,
+            order_cut_off: ts("2026-03-03T20:00:00Z"),
+        }
+    );
+    assert_eq!(
+        ntf_events::decode_incoming("ordering.order-placed", raw1.as_bytes()).unwrap(),
+        NtfIncomingEvent::OrderPlaced {
+            event_id: "evt-0001".to_owned(),
+            order_number: "O-1001".to_owned(),
+            customer_email: "ada@example.com".to_owned(),
+            estimated_total_cents: 2471,
+            maximum_total_cents: 2491,
+            order_cut_off: ts("2026-03-03T20:00:00Z"),
+            occurred_at: ts("2026-03-02T10:15:00Z"),
+        }
+    );
+    let enc1 = ord_events::encode_outgoing(
+        &OrderingEvent::OrderPlaced {
+            order: base_order.clone(),
+            customer_email: "ada@example.com".to_owned(),
+        },
+        "evt-0001".to_owned(),
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc1.payload).unwrap(), exp1);
+
+    // 2. ordering.order-confirmed & ordering.order-confirmed-with-note
+    let f2 = "events/ordering.order-confirmed.json";
+    let (raw2, exp2) = read_sample(f2);
+    let shp_conf =
+        shp_events::decode_incoming("ordering.order-confirmed", raw2.as_bytes()).unwrap();
+    let ShpIncomingEvent::OrderConfirmed {
+        event_id: ref sc_id,
+        order_number: ref sc_ord,
+        delivery_date: sc_dd,
+        order_cut_off: sc_co,
+        ref delivery_note,
+        lines: ref sc_lines,
+        ..
+    } = shp_conf
+    else {
+        panic!("expected OrderConfirmed");
+    };
+    assert_eq!(sc_id, "evt-0004");
+    assert_eq!(sc_ord, "O-1001");
+    assert_eq!(sc_dd, delivery_date);
+    assert_eq!(sc_co, ts("2026-03-03T20:00:00Z"));
+    assert_eq!(*delivery_note, None);
+    assert_eq!(sc_lines.len(), 3);
+    assert_eq!(
+        ntf_events::decode_incoming("ordering.order-confirmed", raw2.as_bytes()).unwrap(),
+        NtfIncomingEvent::OrderConfirmed {
+            event_id: "evt-0004".to_owned(),
+            order_number: "O-1001".to_owned(),
+            occurred_at: ts("2026-03-02T10:17:01Z"),
+        }
+    );
+    let mut confirmed = base_order.clone();
+    confirmed.stage = OrderStage::Confirmed {
+        confirmed_at: ts("2026-03-02T10:17:01Z"),
+    };
+    let enc2 = ord_events::encode_outgoing(
+        &OrderingEvent::OrderConfirmed {
+            order: confirmed.clone(),
+        },
+        "evt-0004".to_owned(),
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc2.payload).unwrap(), exp2);
+
+    let f2b = "events/ordering.order-confirmed-with-note.json";
+    let (raw2b, exp2b) = read_sample(f2b);
+    let ShpIncomingEvent::OrderConfirmed {
+        delivery_note: dn2b,
+        ..
+    } = shp_events::decode_incoming("ordering.order-confirmed", raw2b.as_bytes()).unwrap()
+    else {
+        panic!("expected OrderConfirmed");
+    };
+    assert_eq!(dn2b.as_deref(), Some("Leave by the back gate"));
+    assert_eq!(
+        ntf_events::decode_incoming("ordering.order-confirmed", raw2b.as_bytes()).unwrap(),
+        NtfIncomingEvent::OrderConfirmed {
+            event_id: "evt-0004-note".to_owned(),
+            order_number: "O-1001".to_owned(),
+            occurred_at: ts("2026-03-02T10:17:01Z"),
+        }
+    );
+    let mut confirmed_note = confirmed;
+    confirmed_note.delivery_note = Some("Leave by the back gate".to_owned());
+    let enc2b = ord_events::encode_outgoing(
+        &OrderingEvent::OrderConfirmed {
+            order: confirmed_note,
+        },
+        "evt-0004-note".to_owned(),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc2b.payload).unwrap(),
+        exp2b
+    );
+
+    // 3. ordering.order-cancelled
+    let f3 = "events/ordering.order-cancelled.json";
+    let (raw3, exp3) = read_sample(f3);
+    assert_eq!(
+        bil_events::decode_incoming("ordering.order-cancelled", raw3.as_bytes()).unwrap(),
+        BilIncomingEvent::OrderCancelled {
+            event_id: "evt-0100".to_owned(),
+            order_number: "O-1002".to_owned(),
+        }
+    );
+    assert_eq!(
+        shp_events::decode_incoming("ordering.order-cancelled", raw3.as_bytes()).unwrap(),
+        ShpIncomingEvent::OrderCancelled {
+            event_id: "evt-0100".to_owned(),
+            order_number: "O-1002".to_owned(),
+        }
+    );
+    assert_eq!(
+        ntf_events::decode_incoming("ordering.order-cancelled", raw3.as_bytes()).unwrap(),
+        NtfIncomingEvent::OrderCancelled {
+            event_id: "evt-0100".to_owned(),
+            order_number: "O-1002".to_owned(),
+            cancellation_reason: "customer-request".to_owned(),
+            occurred_at: ts("2026-03-03T19:00:00Z"),
+        }
+    );
+    let enc3 = ord_events::encode_outgoing(
+        &OrderingEvent::OrderCancelled {
+            order_number: "O-1002".to_owned(),
+            reason: CancellationReason::CustomerRequest,
+            occurred_at: ts("2026-03-03T19:00:00Z"),
+        },
+        "evt-0100".to_owned(),
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc3.payload).unwrap(), exp3);
+
+    // 4. ordering.order-total-finalized
+    let f4 = "events/ordering.order-total-finalized.json";
+    let (raw4, exp4) = read_sample(f4);
+    assert_eq!(
+        bil_events::decode_incoming("ordering.order-total-finalized", raw4.as_bytes()).unwrap(),
+        BilIncomingEvent::OrderTotalFinalized {
+            event_id: "evt-0006".to_owned(),
+            order_number: "O-1001".to_owned(),
+            final_total_cents: 2379,
+        }
+    );
+    assert_eq!(
+        ntf_events::decode_incoming("ordering.order-total-finalized", raw4.as_bytes()).unwrap(),
+        NtfIncomingEvent::OrderTotalFinalized {
+            event_id: "evt-0006".to_owned(),
+            order_number: "O-1001".to_owned(),
+            lines: vec![
+                FinalizedLineSummary {
+                    product_code: "PEAR-CONF".to_owned(),
+                    picked_quantity: FinalizedQuantity::Grams(540),
+                    final_amount_cents: 109,
+                },
+                FinalizedLineSummary {
+                    product_code: "APPL-GALA".to_owned(),
+                    picked_quantity: FinalizedQuantity::Grams(0),
+                    final_amount_cents: 0,
+                },
+                FinalizedLineSummary {
+                    product_code: "OIL-OLIV-1L".to_owned(),
+                    picked_quantity: FinalizedQuantity::Pieces(2),
+                    final_amount_cents: 1780,
+                },
+            ],
+            final_total_cents: 2379,
+            occurred_at: ts("2026-03-04T07:40:01Z"),
+        }
+    );
+    let mut finalized = base_order;
+    finalized.stage = OrderStage::Finalized {
+        confirmed_at: ts("2026-03-02T10:17:01Z"),
+        final_merchandise_total_cents: 1889,
+        final_total_cents: 2379,
+    };
+    let enc4 = ord_events::encode_outgoing(
+        &OrderingEvent::OrderTotalFinalized {
+            order: finalized,
+            occurred_at: ts("2026-03-04T07:40:01Z"),
+        },
+        "evt-0006".to_owned(),
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc4.payload).unwrap(), exp4);
+
+    // 5. ordering.order-undelivered
+    let f5 = "events/ordering.order-undelivered.json";
+    let (raw5, exp5) = read_sample(f5);
+    assert_eq!(
+        ntf_events::decode_incoming("ordering.order-undelivered", raw5.as_bytes()).unwrap(),
+        NtfIncomingEvent::OrderUndelivered {
+            event_id: "evt-0200".to_owned(),
+            order_number: "O-1003".to_owned(),
+            failure_reason: "parcel-lost".to_owned(),
+            refund_amount_cents: Some(2379),
+            occurred_at: ts("2026-03-04T11:20:01Z"),
+        }
+    );
+    let enc5 = ord_events::encode_outgoing(
+        &OrderingEvent::OrderUndelivered {
+            order_number: "O-1003".to_owned(),
+            failure_reason: OrdFailureReason::ParcelLost,
+            delivery_refund: Some(("REF-2".to_owned(), 2379)),
+            occurred_at: ts("2026-03-04T11:20:01Z"),
+        },
+        "evt-0200".to_owned(),
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc5.payload).unwrap(), exp5);
+
+    // 6. ordering.refund-granted
+    let f6 = "events/ordering.refund-granted.json";
+    let (raw6, exp6) = read_sample(f6);
+    assert_eq!(
+        bil_events::decode_incoming("ordering.refund-granted", raw6.as_bytes()).unwrap(),
+        BilIncomingEvent::RefundGranted {
+            event_id: "evt-0010".to_owned(),
+            order_number: "O-1001".to_owned(),
+            refund_reference: "REF-1".to_owned(),
+            amount_cents: 109,
+        }
+    );
+    let enc6 = ord_events::encode_outgoing(
+        &OrderingEvent::RefundGranted {
+            order_number: "O-1001".to_owned(),
+            refund: RefundRecord {
+                reference: "REF-1".to_owned(),
+                amount_cents: 109,
+                cause: RefundCause::LineRefund {
+                    product_code: "PEAR-CONF".to_owned(),
+                    reason: RefundReason::PoorQuality,
+                },
+                granted_at: ts("2026-03-05T09:00:00Z"),
+                stage: RefundStage::Granted,
+            },
+            occurred_at: ts("2026-03-05T09:00:00Z"),
+        },
+        "evt-0010".to_owned(),
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc6.payload).unwrap(), exp6);
+
+    // 7..12. billing.* events
+    let f7 = "events/billing.payment-authorized.json";
+    let (raw7, exp7) = read_sample(f7);
+    let OrdIncomingEvent::PaymentAuthorized {
+        event_id: id7,
+        order_number: onum7,
+        authorized_cents: amt7,
+        occurred_at: occ7,
+    } = ord_events::decode_incoming("billing.payment-authorized", raw7.as_bytes()).unwrap()
+    else {
+        panic!("expected PaymentAuthorized");
+    };
+    let enc7 = bil_events::encode_outgoing(
+        &BillingEvent::PaymentAuthorized {
+            order_number: onum7,
+            authorized_amount_cents: amt7,
+            occurred_at: occ7,
+        },
+        id7,
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc7.payload).unwrap(), exp7);
+
+    let f8 = "events/billing.payment-declined.json";
+    let (raw8, exp8) = read_sample(f8);
+    let OrdIncomingEvent::PaymentDeclined {
+        event_id: id8,
+        order_number: onum8,
+        reason: r8,
+        occurred_at: occ8,
+    } = ord_events::decode_incoming("billing.payment-declined", raw8.as_bytes()).unwrap()
+    else {
+        panic!("expected PaymentDeclined");
+    };
+    assert_eq!(
+        ntf_events::decode_incoming("billing.payment-declined", raw8.as_bytes()).unwrap(),
+        NtfIncomingEvent::PaymentDeclined {
+            event_id: id8.clone(),
+            order_number: onum8.clone(),
+            decline_reason: r8.clone(),
+            occurred_at: occ8,
+        }
+    );
+    let enc8 = bil_events::encode_outgoing(
+        &BillingEvent::PaymentDeclined {
+            order_number: onum8,
+            decline_reason: r8,
+            occurred_at: occ8,
+        },
+        id8,
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc8.payload).unwrap(), exp8);
+
+    let f9 = "events/billing.payment-lapsed.json";
+    let (raw9, exp9) = read_sample(f9);
+    let OrdIncomingEvent::PaymentLapsed {
+        event_id: id9,
+        order_number: onum9,
+        occurred_at: occ9,
+    } = ord_events::decode_incoming("billing.payment-lapsed", raw9.as_bytes()).unwrap()
+    else {
+        panic!("expected PaymentLapsed");
+    };
+    let enc9 = bil_events::encode_outgoing(
+        &BillingEvent::PaymentLapsed {
+            order_number: onum9,
+            occurred_at: occ9,
+        },
+        id9,
+    )
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&enc9.payload).unwrap(), exp9);
+
+    let f10 = "events/billing.payment-captured.json";
+    let (raw10, exp10) = read_sample(f10);
+    let OrdIncomingEvent::PaymentCaptured {
+        event_id: id10,
+        order_number: onum10,
+        captured_cents: cap10,
+        released_cents: rel10,
+        occurred_at: occ10,
+    } = ord_events::decode_incoming("billing.payment-captured", raw10.as_bytes()).unwrap()
+    else {
+        panic!("expected PaymentCaptured");
+    };
+    let enc10 = bil_events::encode_outgoing(
+        &BillingEvent::PaymentCaptured {
+            order_number: onum10,
+            captured_amount_cents: cap10,
+            released_amount_cents: rel10,
+            occurred_at: occ10,
+        },
+        id10,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc10.payload).unwrap(),
+        exp10
+    );
+
+    let f11 = "events/billing.payment-voided.json";
+    let (raw11, exp11) = read_sample(f11);
+    let OrdIncomingEvent::PaymentVoided {
+        event_id: id11,
+        order_number: onum11,
+        released_cents: rel11,
+        occurred_at: occ11,
+    } = ord_events::decode_incoming("billing.payment-voided", raw11.as_bytes()).unwrap()
+    else {
+        panic!("expected PaymentVoided");
+    };
+    let enc11 = bil_events::encode_outgoing(
+        &BillingEvent::PaymentVoided {
+            order_number: onum11,
+            released_amount_cents: rel11,
+            occurred_at: occ11,
+        },
+        id11,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc11.payload).unwrap(),
+        exp11
+    );
+
+    let f12 = "events/billing.payment-refunded.json";
+    let (raw12, exp12) = read_sample(f12);
+    let OrdIncomingEvent::PaymentRefunded {
+        event_id: id12,
+        order_number: onum12,
+        refund_reference: ref12,
+        occurred_at: occ12,
+    } = ord_events::decode_incoming("billing.payment-refunded", raw12.as_bytes()).unwrap()
+    else {
+        panic!("expected PaymentRefunded");
+    };
+    let amt12 = exp12["data"]["amount_cents"].as_i64().unwrap();
+    let cum12 = exp12["data"]["cumulative_refunded_cents"].as_i64().unwrap();
+    assert_eq!(
+        ntf_events::decode_incoming("billing.payment-refunded", raw12.as_bytes()).unwrap(),
+        NtfIncomingEvent::PaymentRefunded {
+            event_id: id12.clone(),
+            order_number: onum12.clone(),
+            amount_cents: amt12,
+            occurred_at: occ12,
+        }
+    );
+    let enc12 = bil_events::encode_outgoing(
+        &BillingEvent::PaymentRefunded {
+            order_number: onum12,
+            refund_reference: ref12,
+            amount_cents: amt12,
+            cumulative_refunded_cents: cum12,
+            occurred_at: occ12,
+        },
+        id12,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc12.payload).unwrap(),
+        exp12
+    );
+
+    // 13..17. shipping.* events
+    let f13 = "events/shipping.shipment-picked.json";
+    let (raw13, exp13) = read_sample(f13);
+    let OrdIncomingEvent::ShipmentPicked {
+        event_id: id13,
+        order_number: onum13,
+        lines: picked_lines13,
+        occurred_at: occ13,
+    } = ord_events::decode_incoming("shipping.shipment-picked", raw13.as_bytes()).unwrap()
+    else {
+        panic!("expected ShipmentPicked");
+    };
+    let shp_lines13 = picked_lines13
+        .into_iter()
+        .map(|(code, q)| {
+            let qty = match q {
+                PickedQuantity::Grams(g) => Quantity::Grams(i32::try_from(g).unwrap()),
+                PickedQuantity::Pieces(p) => Quantity::Pieces(i32::try_from(p).unwrap()),
+            };
+            (code, qty)
+        })
+        .collect();
+    let enc13 = shp_events::encode_outgoing(
+        &ShippingEvent::ShipmentPicked {
+            order_number: onum13,
+            lines: shp_lines13,
+            occurred_at: occ13,
+        },
+        id13,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc13.payload).unwrap(),
+        exp13
+    );
+
+    let f14 = "events/shipping.shipment-unfulfillable.json";
+    let (raw14, exp14) = read_sample(f14);
+    let OrdIncomingEvent::ShipmentUnfulfillable {
+        event_id: id14,
+        order_number: onum14,
+        occurred_at: occ14,
+    } = ord_events::decode_incoming("shipping.shipment-unfulfillable", raw14.as_bytes()).unwrap()
+    else {
+        panic!("expected ShipmentUnfulfillable");
+    };
+    let enc14 = shp_events::encode_outgoing(
+        &ShippingEvent::ShipmentUnfulfillable {
+            order_number: onum14,
+            occurred_at: occ14,
+        },
+        id14,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc14.payload).unwrap(),
+        exp14
+    );
+
+    let f15 = "events/shipping.shipment-dispatched.json";
+    let (raw15, exp15) = read_sample(f15);
+    let OrdIncomingEvent::ShipmentDispatched {
+        event_id: id15,
+        order_number: onum15,
+        carrier_id: cid15,
+        tracking_number: tn15,
+        handed_over_at: ho15,
+        occurred_at: occ15,
+    } = ord_events::decode_incoming("shipping.shipment-dispatched", raw15.as_bytes()).unwrap()
+    else {
+        panic!("expected ShipmentDispatched");
+    };
+    assert_eq!(
+        ntf_events::decode_incoming("shipping.shipment-dispatched", raw15.as_bytes()).unwrap(),
+        NtfIncomingEvent::ShipmentDispatched {
+            event_id: id15.clone(),
+            order_number: onum15.clone(),
+            carrier_id: cid15.clone(),
+            tracking_number: tn15.clone(),
+            occurred_at: occ15,
+        }
+    );
+    let enc15 = shp_events::encode_outgoing(
+        &ShippingEvent::ShipmentDispatched {
+            order_number: onum15,
+            carrier_id: cid15,
+            tracking_number: tn15,
+            handed_over_at: ho15,
+            occurred_at: occ15,
+        },
+        id15,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc15.payload).unwrap(),
+        exp15
+    );
+
+    let f16 = "events/shipping.shipment-delivered.json";
+    let (raw16, exp16) = read_sample(f16);
+    let OrdIncomingEvent::ShipmentDelivered {
+        event_id: id16,
+        order_number: onum16,
+        delivered_at: del16,
+        occurred_at: occ16,
+    } = ord_events::decode_incoming("shipping.shipment-delivered", raw16.as_bytes()).unwrap()
+    else {
+        panic!("expected ShipmentDelivered");
+    };
+    assert_eq!(
+        ntf_events::decode_incoming("shipping.shipment-delivered", raw16.as_bytes()).unwrap(),
+        NtfIncomingEvent::ShipmentDelivered {
+            event_id: id16.clone(),
+            order_number: onum16.clone(),
+            delivered_at: del16,
+            occurred_at: occ16,
+        }
+    );
+    let enc16 = shp_events::encode_outgoing(
+        &ShippingEvent::ShipmentDelivered {
+            order_number: onum16,
+            delivered_at: del16,
+            occurred_at: occ16,
+        },
+        id16,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc16.payload).unwrap(),
+        exp16
+    );
+
+    let f17 = "events/shipping.delivery-failed.json";
+    let (raw17, exp17) = read_sample(f17);
+    let OrdIncomingEvent::DeliveryFailed {
+        event_id: id17,
+        order_number: onum17,
+        failure_reason: fr17,
+        occurred_at: occ17,
+    } = ord_events::decode_incoming("shipping.delivery-failed", raw17.as_bytes()).unwrap()
+    else {
+        panic!("expected DeliveryFailed");
+    };
+    let shp_fr17 = match fr17 {
+        OrdFailureReason::RecipientAbsent => ShpFailureReason::RecipientAbsent,
+        OrdFailureReason::ParcelDamaged => ShpFailureReason::ParcelDamaged,
+        OrdFailureReason::ParcelLost => ShpFailureReason::ParcelLost,
+    };
+    let enc17 = shp_events::encode_outgoing(
+        &ShippingEvent::DeliveryFailed {
+            order_number: onum17,
+            failure_reason: shp_fr17,
+            occurred_at: occ17,
+        },
+        id17,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&enc17.payload).unwrap(),
+        exp17
+    );
+
+    vec![
+        f1, f2, f2b, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17,
+    ]
+    .into_iter()
+    .map(ToOwned::to_owned)
+    .collect()
+}
+
+fn verify_internal_http_samples() -> Vec<String> {
+    let ts = |s: &str| clock::parse_rfc3339_utc(s).unwrap();
+    let delivery_date = NaiveDate::parse_from_str("2026-03-04", "%Y-%m-%d").unwrap();
+
+    let f_place = "http/ordering-place-order-request.json";
+    let f_place_note = "http/ordering-place-order-request-with-note.json";
+    let f_place_null = "http/ordering-place-order-request-null-note.json";
+
+    assert_dto_roundtrip::<PlaceOrderRequest>(f_place);
+    assert_dto_roundtrip::<PlaceOrderRequest>(f_place_note);
+
+    let (raw_absent, exp_absent) = read_sample(f_place);
+    let (raw_null, _) = read_sample(f_place_null);
+    let req_absent: PlaceOrderRequest = serde_json::from_str(&raw_absent).unwrap();
+    let req_null: PlaceOrderRequest = serde_json::from_str(&raw_null).unwrap();
+    assert_eq!(req_null, req_absent);
+    assert_eq!(serde_json::to_value(&req_null).unwrap(), exp_absent);
+
+    let dd = req_absent.parse_delivery_date().unwrap();
+    let addr: DeliveryAddress = req_absent.delivery_address.clone().into();
+    assert_eq!(
+        ordering_application::fingerprints::place_order(
+            dd,
+            &addr,
+            req_absent.delivery_note.as_deref(),
+            &req_absent.to_domain_lines(),
+        ),
+        ordering_application::fingerprints::place_order(
+            dd,
+            &addr,
+            req_null.delivery_note.as_deref(),
+            &req_null.to_domain_lines(),
+        )
+    );
+
+    // Build real domain values and verify domain -> DTO projections (not just serde self-roundtrip!)
+    let placed_lines = vec![
+        OrderLine {
+            product_code: "PEAR-CONF".to_owned(),
+            product_name: "Conference pears".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            requested_quantity: RequestedQuantity::Grams(500),
+            agreed_price_cents: 201,
+            estimated_amount_cents: 101,
+            picked_quantity: None,
+            final_amount_cents: None,
+        },
+        OrderLine {
+            product_code: "APPL-GALA".to_owned(),
+            product_name: "Gala apples".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            requested_quantity: RequestedQuantity::Grams(500),
+            agreed_price_cents: 201,
+            estimated_amount_cents: 100,
+            picked_quantity: None,
+            final_amount_cents: None,
+        },
+        OrderLine {
+            product_code: "OIL-OLIV-1L".to_owned(),
+            product_name: "Olive oil, 1 litre".to_owned(),
+            selling_method: SellingMethod::Unit,
+            requested_quantity: RequestedQuantity::Pieces(2),
+            agreed_price_cents: 890,
+            estimated_amount_cents: 1780,
+            picked_quantity: None,
+            final_amount_cents: None,
+        },
+    ];
+    let mut domain_placed = Order {
+        order_number: "O-1001".to_owned(),
+        version: 1,
+        customer_id: "CUST-1".to_owned(),
+        placed_at: ts("2026-03-02T10:15:00Z"),
+        delivery_date,
+        delivery_address: addr.clone(),
+        delivery_note: None,
+        order_cut_off: ts("2026-03-03T20:00:00Z"),
+        lines: placed_lines,
+        delivery_fee_cents: 490,
+        estimated_merchandise_total_cents: 1981,
+        estimated_total_cents: 2471,
+        maximum_merchandise_total_cents: 2001,
+        maximum_total_cents: 2491,
+        stage: OrderStage::AwaitingPayment,
+        payment: PaymentFacts {
+            status: PaymentDisplayStatus::Open,
+            latest_decline_reason: None,
+            authorized_cents: None,
+            captured_cents: None,
+            released_cents: None,
+        },
+        refunds: Vec::new(),
+        history: vec![HistoryEntry {
+            event: "Order Placed".to_owned(),
+            occurred_at: ts("2026-03-02T10:15:00Z"),
+        }],
+    };
+
+    let f_placed = "http/ordering-placed-order-response.json";
+    let f_placed_note = "http/ordering-placed-order-response-with-note.json";
+    assert_eq!(
+        serde_json::to_value(PlacedOrderResponse::from(&domain_placed)).unwrap(),
+        read_sample(f_placed).1
+    );
+    domain_placed.delivery_note = Some("Leave by the back gate".to_owned());
+    assert_eq!(
+        serde_json::to_value(PlacedOrderResponse::from(&domain_placed)).unwrap(),
+        read_sample(f_placed_note).1
+    );
+
+    // Delivered order view domain projection (with and without delivery_note)
+    let mut domain_delivered = domain_placed;
+    domain_delivered.delivery_note = None;
+    domain_delivered.lines[0].picked_quantity = Some(PickedQuantity::Grams(540));
+    domain_delivered.lines[0].final_amount_cents = Some(109);
+    domain_delivered.lines[1].picked_quantity = Some(PickedQuantity::Grams(0));
+    domain_delivered.lines[1].final_amount_cents = Some(0);
+    domain_delivered.lines[2].picked_quantity = Some(PickedQuantity::Pieces(2));
+    domain_delivered.lines[2].final_amount_cents = Some(1780);
+    domain_delivered.stage = OrderStage::Delivered {
+        confirmed_at: ts("2026-03-02T10:17:01Z"),
+        final_merchandise_total_cents: 1889,
+        final_total_cents: 2379,
+        carrier_id: "C-1".to_owned(),
+        tracking_number: "TRACK-22".to_owned(),
+        handed_over_at: ts("2026-03-04T08:30:00Z"),
+        delivered_at: ts("2026-03-04T11:20:00Z"),
+    };
+    domain_delivered.payment = PaymentFacts {
+        status: PaymentDisplayStatus::Captured,
+        latest_decline_reason: Some("insufficient funds".to_owned()),
+        authorized_cents: Some(2491),
+        captured_cents: Some(2379),
+        released_cents: Some(112),
+    };
+    domain_delivered.refunds = vec![RefundRecord {
+        reference: "REF-1".to_owned(),
+        amount_cents: 109,
+        cause: RefundCause::LineRefund {
+            product_code: "PEAR-CONF".to_owned(),
+            reason: RefundReason::PoorQuality,
+        },
+        granted_at: ts("2026-03-05T09:00:00Z"),
+        stage: RefundStage::Paid(ts("2026-03-05T09:00:01Z")),
+    }];
+    domain_delivered.history = vec![
+        HistoryEntry {
+            event: "Order Placed".to_owned(),
+            occurred_at: ts("2026-03-02T10:15:00Z"),
+        },
+        HistoryEntry {
+            event: "Shipment Delivered".to_owned(),
+            occurred_at: ts("2026-03-04T11:20:00Z"),
+        },
+        HistoryEntry {
+            event: "Payment Refunded".to_owned(),
+            occurred_at: ts("2026-03-05T09:00:01Z"),
+        },
+    ];
+
+    let f_view = "http/ordering-order-view-delivered.json";
+    let f_view_note = "http/ordering-order-view-with-note.json";
+    let now_track = ts("2026-03-05T09:05:00Z");
+    assert_eq!(
+        serde_json::to_value(OrderViewResponse::from_order(&domain_delivered, now_track)).unwrap(),
+        read_sample(f_view).1
+    );
+    domain_delivered.delivery_note = Some("Leave by the back gate".to_owned());
+    assert_eq!(
+        serde_json::to_value(OrderViewResponse::from_order(&domain_delivered, now_track)).unwrap(),
+        read_sample(f_view_note).1
+    );
+
+    // Billing AttemptSummary -> AttemptStatusResponse domain projection
+    let f_attempt = "http/billing-attempt-authorized.json";
+    let domain_summary = AttemptSummary {
+        order_number: "O-1001".to_owned(),
+        attempt_status: "authorized".to_owned(),
+        authorized_cents: Some(2491),
+        decline_reason: None,
+    };
+    assert_eq!(
+        serde_json::to_value(AttemptStatusResponse::from(domain_summary)).unwrap(),
+        read_sample(f_attempt).1
+    );
+
+    // Shipping Shipment -> PickingListResponse domain projection (+ upper_weight_limit_grams check)
+    let shp_lines = vec![
+        ShipmentLine {
+            product_code: "PEAR-CONF".to_owned(),
+            product_name: "Conference pears".to_owned(),
+            selling_method: ShpSellingMethod::Weighed,
+            requested_quantity: Quantity::Grams(500),
+            picked_quantity: None,
+        },
+        ShipmentLine {
+            product_code: "APPL-GALA".to_owned(),
+            product_name: "Gala apples".to_owned(),
+            selling_method: ShpSellingMethod::Weighed,
+            requested_quantity: Quantity::Grams(500),
+            picked_quantity: None,
+        },
+        ShipmentLine {
+            product_code: "OIL-OLIV-1L".to_owned(),
+            product_name: "Olive oil, 1 litre".to_owned(),
+            selling_method: ShpSellingMethod::Unit,
+            requested_quantity: Quantity::Pieces(2),
+            picked_quantity: None,
+        },
+    ];
+    assert_eq!(shp_lines[0].upper_weight_limit_grams(), Some(550));
+    assert_eq!(shp_lines[2].upper_weight_limit_grams(), None);
+
+    let mut domain_shipment = shipment::create_shipment(
+        "O-1001".to_owned(),
+        delivery_date,
+        ts("2026-03-03T20:00:00Z"),
+        ShpAddress {
+            recipient_name: "Ada Lovelace".to_owned(),
+            street_and_number: "12 High St".to_owned(),
+            city: "London".to_owned(),
+            postcode: "SW1A 1AA".to_owned(),
+        },
+        None,
+        shp_lines,
+    );
+    let f_pick_list = "http/shipping-picking-list.json";
+    let f_pick_list_note = "http/shipping-picking-list-with-note.json";
+    assert_eq!(
+        serde_json::to_value(PickingListResponse::from_shipments(std::slice::from_ref(
+            &domain_shipment
+        )))
+        .unwrap(),
+        read_sample(f_pick_list).1
+    );
+    domain_shipment.delivery_note = Some("Leave by the back gate".to_owned());
+    assert_eq!(
+        serde_json::to_value(PickingListResponse::from_shipments(std::slice::from_ref(
+            &domain_shipment
+        )))
+        .unwrap(),
+        read_sample(f_pick_list_note).1
+    );
+
+    let f_pick_req = "http/shipping-picking-result-request.json";
+    assert_dto_roundtrip::<PickingResultRequest>(f_pick_req);
+
+    vec![
+        f_place,
+        f_place_note,
+        f_place_null,
+        f_placed,
+        f_placed_note,
+        f_view,
+        f_view_note,
+        f_attempt,
+        f_pick_list,
+        f_pick_list_note,
+        f_pick_req,
+    ]
+    .into_iter()
+    .map(ToOwned::to_owned)
+    .collect()
+}
+
+fn verify_provider_http_samples() -> Vec<String> {
+    let req_files = [
+        "http/provider-authorize-request.json",
+        "http/provider-capture-request.json",
+        "http/provider-void-request.json",
+        "http/provider-payout-request.json",
+    ];
+    for f in req_files {
+        assert_dto_roundtrip::<WireInstructionRequest>(f);
+    }
+    let f_reply = "http/provider-reply-accepted.json";
+    assert_dto_roundtrip::<WireInstructionReply>(f_reply);
+
+    let mut out: Vec<String> = req_files.into_iter().map(ToOwned::to_owned).collect();
+    out.push(f_reply.to_owned());
+    out
+}
+
+// Minimal stub stores to drive real Axum presentation routers for boundary & refusal sample checks
+#[derive(Clone, Default)]
+struct StubOrdStore(Arc<Mutex<HashMap<String, Product>>>);
+struct StubOrdTx(HashMap<String, Product>);
+
+#[async_trait]
+impl OrderingStore for StubOrdStore {
+    type Tx = StubOrdTx;
+    async fn begin(&self) -> Result<Self::Tx, CommitError> {
+        Ok(StubOrdTx(self.0.lock().unwrap().clone()))
+    }
+    async fn read_order(&self, _: &str) -> Result<Option<Order>, CommitError> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl OrderingTx for StubOrdTx {
+    async fn lookup_request(
+        &mut self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<OrdRequestRecord>, CommitError> {
+        Ok(None)
+    }
+    async fn record_request(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: DateTime<Utc>,
+    ) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn is_event_handled(&mut self, _: &str) -> Result<bool, CommitError> {
+        Ok(false)
+    }
+    async fn mark_event_handled(&mut self, _: &str, _: DateTime<Utc>) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn next_order_number(&mut self) -> Result<String, CommitError> {
+        Ok("O-1".to_owned())
+    }
+    async fn next_refund_reference(&mut self) -> Result<String, CommitError> {
+        Ok("REF-1".to_owned())
+    }
+    async fn load_products(
+        &mut self,
+        codes: &[String],
+    ) -> Result<HashMap<String, Product>, CommitError> {
+        Ok(codes
+            .iter()
+            .filter_map(|c| self.0.get(c).map(|p| (c.clone(), p.clone())))
+            .collect())
+    }
+    async fn load_product(&mut self, c: &str) -> Result<Option<Product>, CommitError> {
+        Ok(self.0.get(c).cloned())
+    }
+    async fn insert_product(&mut self, _: &Product) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn update_product(&mut self, _: &Product, _: i32) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn load_order(&mut self, _: &str) -> Result<Option<Order>, CommitError> {
+        Ok(None)
+    }
+    async fn insert_order(&mut self, _: &Order) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn update_order(&mut self, _: &Order, _: i32) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn append_events(
+        &mut self,
+        _: &[OrderingEvent],
+        _: DateTime<Utc>,
+    ) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn commit(self) -> Result<(), CommitError> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default)]
+struct StubBilStore(Option<Payment>);
+struct StubBilTx(Option<Payment>);
+
+#[async_trait]
+impl BillingStore for StubBilStore {
+    type Tx = StubBilTx;
+    async fn begin(&self) -> Result<Self::Tx, CommitError> {
+        Ok(StubBilTx(self.0.clone()))
+    }
+    async fn read_payment(&self, _: &str) -> Result<Option<Payment>, CommitError> {
+        Ok(self.0.clone())
+    }
+    async fn list_unsettled_order_numbers(&self) -> Result<Vec<String>, CommitError> {
+        Ok(Vec::new())
+    }
+    async fn list_open_due_for_lapse(&self, _: DateTime<Utc>) -> Result<Vec<String>, CommitError> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl BillingTx for StubBilTx {
+    async fn lookup_request(
+        &mut self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<BilRequestRecord>, CommitError> {
+        Ok(None)
+    }
+    async fn record_request(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: DateTime<Utc>,
+    ) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn is_event_handled(&mut self, _: &str) -> Result<bool, CommitError> {
+        Ok(false)
+    }
+    async fn mark_event_handled(&mut self, _: &str, _: DateTime<Utc>) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn load_payment(&mut self, _: &str) -> Result<Option<Payment>, CommitError> {
+        Ok(self.0.clone())
+    }
+    async fn insert_payment(&mut self, _: &Payment) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn update_payment(&mut self, _: &Payment, _: i32) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn record_escalations(&mut self, _: &[BilEscalation]) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn append_events(
+        &mut self,
+        _: &[BillingEvent],
+        _: DateTime<Utc>,
+    ) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn commit(self) -> Result<(), CommitError> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default)]
+struct StubProvider;
+
+#[async_trait]
+impl PaymentProviderPort for StubProvider {
+    async fn instruct(&self, _: &ProviderInstruction) -> ProviderReply {
+        ProviderReply::Accepted
+    }
+    async fn inquire(&self, _: &str) -> ProviderReply {
+        ProviderReply::Accepted
+    }
+}
+
+#[derive(Clone, Default)]
+struct StubShpStore;
+struct StubShpTx;
+
+#[async_trait]
+impl ShippingStore for StubShpStore {
+    type Tx = StubShpTx;
+    async fn begin(&self) -> Result<Self::Tx, CommitError> {
+        Ok(StubShpTx)
+    }
+    async fn list_awaiting_picking(
+        &self,
+        _: DateTime<Utc>,
+    ) -> Result<Vec<shipment::Shipment>, CommitError> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl ShippingTx for StubShpTx {
+    async fn lookup_request(
+        &mut self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<ShpRequestRecord>, CommitError> {
+        Ok(None)
+    }
+    async fn record_request(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: DateTime<Utc>,
+    ) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn is_event_handled(&mut self, _: &str) -> Result<bool, CommitError> {
+        Ok(false)
+    }
+    async fn mark_event_handled(&mut self, _: &str, _: DateTime<Utc>) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn load_shipment(&mut self, _: &str) -> Result<Option<shipment::Shipment>, CommitError> {
+        Ok(None)
+    }
+    async fn insert_shipment(&mut self, _: &shipment::Shipment) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn update_shipment(&mut self, _: &shipment::Shipment, _: i32) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn is_tracking_number_taken_by_other(
+        &mut self,
+        _: &str,
+        _: &str,
+    ) -> Result<bool, CommitError> {
+        Ok(false)
+    }
+    async fn record_escalation_once(&mut self, _: &ShippingEscalation) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn append_events(
+        &mut self,
+        _: &[ShippingEvent],
+        _: DateTime<Utc>,
+    ) -> Result<(), CommitError> {
+        Ok(())
+    }
+    async fn commit(self) -> Result<(), CommitError> {
+        Ok(())
+    }
+}
+
+fn boundary_router() -> Router {
+    let t0 = clock::parse_rfc3339_utc("2026-03-02T10:15:00Z").unwrap();
+    let cut_off = clock::parse_rfc3339_utc("2026-03-03T20:00:00Z").unwrap();
+    let clk = FixedClock(t0);
+
+    let ord_store = StubOrdStore::default();
+    ord_store.0.lock().unwrap().insert(
+        "PEAR-CONF".to_owned(),
+        Product {
+            code: "PEAR-CONF".to_owned(),
+            version: 1,
+            name: "Pears".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            price_cents: 201,
+            offer_status: OfferStatus::OnOffer,
+        },
+    );
+    let open_payment = billing_domain::payment::open_payment(
+        "O-1001".to_owned(),
+        "CUST-1".to_owned(),
+        2491,
+        cut_off,
+    );
+    let bil_store = StubBilStore(Some(open_payment));
+
+    let ord = Arc::new(OrderingService::new(ord_store, clk));
+    let bil = Arc::new(BillingService::new(bil_store, StubProvider, clk, 60, 10));
+    let shp = Arc::new(ShippingService::new(StubShpStore, clk));
+
+    Router::new()
+        .merge(ordering_presentation::router::router(ord))
+        .merge(billing_presentation::router::router(bil))
+        .merge(shipping_presentation::router::router(shp))
+}
+
+async fn send_raw(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Response {
+    let mut builder = Request::builder().method(method).uri(uri);
+    for (k, v) in headers {
+        builder = builder.header(*k, *v);
+    }
+    app.clone()
+        .oneshot(builder.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn structural_boundary_checks_over_real_routers() {
+    let app = boundary_router();
+
+    // 1. Structural-only HTTP decoders let invalid domain values reach the domain for 422
+    let (s_blank_pm, b_blank_pm) = response_json(
+        send_raw(
+            &app,
+            Method::POST,
+            "/billing/payments/O-1001/attempts",
+            &[
+                ("content-type", "application/json"),
+                ("x-customer-id", "CUST-1"),
+                ("idempotency-key", "K-1"),
+            ],
+            r#"{"payment_method":""}"#,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(s_blank_pm, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(b_blank_pm["refusal"], "payment-method-blank");
+
+    let (s_zero_price, b_zero_price) = response_json(
+        send_raw(
+            &app,
+            Method::PUT,
+            "/ordering/products/PEAR-CONF/price",
+            &[
+                ("content-type", "application/json"),
+                ("x-merchandiser-id", "M-1"),
+                ("idempotency-key", "K-2"),
+            ],
+            r#"{"price_cents":0}"#,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(s_zero_price, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(b_zero_price["refusal"], "product-price-below-one-cent");
+
+    // 2. Unknown fields & ambiguous untagged quantity rejected with 400 request-unreadable
+    for (method, uri, headers, payload) in [
+        (
+            Method::POST,
+            "/billing/payments/O-1001/attempts",
+            vec![
+                ("content-type", "application/json"),
+                ("x-customer-id", "CUST-1"),
+                ("idempotency-key", "K-3"),
+            ],
+            r#"{"payment_method":"pm-ok","unexpected":true}"#,
+        ),
+        (
+            Method::POST,
+            "/ordering/orders",
+            vec![
+                ("content-type", "application/json"),
+                ("x-customer-id", "CUST-1"),
+                ("x-customer-email", "ada@example.com"),
+                ("idempotency-key", "K-4"),
+            ],
+            r#"{"delivery_date":"2026-03-04","delivery_address":{"recipient_name":"Ada","street_and_number":"12 High St","city":"London","postcode":"SW1A 1AA","unexpected":true},"lines":[]}"#,
+        ),
+        (
+            Method::PUT,
+            "/shipping/shipments/O-1001/picking-result",
+            vec![
+                ("content-type", "application/json"),
+                ("x-picker-id", "P-1"),
+                ("idempotency-key", "K-5"),
+            ],
+            r#"{"lines":[{"product_code":"PEAR-CONF","picked_quantity":{"grams":500,"pieces":1}}]}"#,
+        ),
+        // 3. Non-UTC timestamp offset (+01:00 instead of trailing Z) rejected structurally (ADR-0011)
+        (
+            Method::PUT,
+            "/shipping/shipments/O-1001/dispatch",
+            vec![
+                ("content-type", "application/json"),
+                ("x-carrier-id", "C-1"),
+            ],
+            r#"{"tracking_number":"T1","handed_over_at":"2026-03-04T08:30:00+01:00"}"#,
+        ),
+    ] {
+        let (st, body) = response_json(send_raw(&app, method, uri, &headers, payload).await).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "expected 400 on {uri}");
+        assert_eq!(body["refusal"], "request-unreadable");
+    }
+}
+
+async fn verify_refusal_samples() -> Vec<String> {
+    let ts = |s: &str| clock::parse_rfc3339_utc(s).unwrap();
+    let app = boundary_router();
+
+    // Trigger 400 request-unreadable and 415 unsupported-media-type through the real Axum router
+    let resp_unreadable = send_raw(
+        &app,
+        Method::PUT,
+        "/shipping/shipments/O-1001/dispatch",
+        &[
+            ("content-type", "application/json"),
+            ("x-carrier-id", "C-1"),
+        ],
+        r#"{"tracking_number":"T1","handed_over_at":"2026-03-04T08:30:00+01:00"}"#,
+    )
+    .await;
+    let resp_415 = send_raw(
+        &app,
+        Method::POST,
+        "/billing/payments/O-1001/attempts",
+        &[
+            ("content-type", "text/plain"),
+            ("x-customer-id", "CUST-1"),
+            ("idempotency-key", "K-415"),
+        ],
+        "not json",
+    )
+    .await;
+
+    let cases: Vec<(&str, StatusCode, Response)> = vec![
+        (
+            "http/refusal-request-unreadable.json",
+            StatusCode::BAD_REQUEST,
+            resp_unreadable,
+        ),
+        (
+            "http/refusal-unsupported-media-type.json",
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            resp_415,
+        ),
+        (
+            "http/refusal-below-minimum-order-value.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ord_refusals::map_place_failure(Failure::Refusal(PlaceFailureRefusal::Invalid(
+                PlacementRefusal::BelowMinimumOrderValue {
+                    estimated_merchandise_total_cents: 101,
+                    minimum_cents: 1500,
+                },
+            ))),
+        ),
+        (
+            "http/refusal-order-request-invalid.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ord_refusals::map_place_failure(Failure::Refusal(PlaceFailureRefusal::Invalid(
+                PlacementRefusal::OrderRequestInvalid(vec![PlacementViolation::WeightOutOfBounds(
+                    "PEAR-CONF".to_owned(),
+                )]),
+            ))),
+        ),
+        (
+            "http/refusal-order-request-invalid-delivery-note.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ord_refusals::map_place_failure(Failure::Refusal(PlaceFailureRefusal::Invalid(
+                PlacementRefusal::OrderRequestInvalid(vec![
+                    PlacementViolation::DeliveryNoteInvalid,
+                ]),
+            ))),
+        ),
+        (
+            "http/refusal-order-cut-off-reached.json",
+            StatusCode::CONFLICT,
+            ord_refusals::map_cancel_failure(Failure::Refusal(CancelFailureRefusal::Failed(
+                CancelRefusal::OrderCutOffReached(ts("2026-03-03T20:00:00Z")),
+            ))),
+        ),
+        (
+            "http/refusal-outside-refund-window.json",
+            StatusCode::CONFLICT,
+            ord_refusals::map_line_refund_failure(Failure::Refusal(
+                LineRefundFailureRefusal::Failed(LineRefundRefusal::OutsideRefundWindow {
+                    from: ts("2026-03-04T11:20:00Z"),
+                    to: ts("2026-03-06T11:20:00Z"),
+                }),
+            )),
+        ),
+        (
+            "http/refusal-picking-result-invalid.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::PickingResultInvalid(vec![PickingViolation::WeightOutOfBounds {
+                    product_code: "PEAR-CONF".to_owned(),
+                    upper_weight_limit_grams: 550,
+                }]),
+            ))),
+        ),
+        (
+            "http/refusal-picking-result-unreadable.json",
+            StatusCode::BAD_REQUEST,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::PickingResultUnreadable(vec![PickingProblem::ProductCodeBlank {
+                    line_position: 2,
+                }]),
+            ))),
+        ),
+    ];
+
+    let mut out = Vec::with_capacity(cases.len());
+    for (file, expected_status, resp) in cases {
+        let (_, expected) = read_sample(file);
+        let (status, body) = response_json(resp).await;
+        assert_eq!(status, expected_status, "status mismatch on {file}");
+        assert_eq!(body, expected, "body mismatch on {file}");
+        out.push(file.to_owned());
+    }
+    out
+}

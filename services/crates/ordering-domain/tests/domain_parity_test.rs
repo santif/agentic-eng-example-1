@@ -1,6 +1,6 @@
-//! Domain parity tests mirroring every Gleam ordering domain test (BR-ORD-001..BR-ORD-026 + order & pricing invariants),
+//! Exhaustive domain rule and invariant unit tests covering every KB `# Examples` row (BR-ORD-001..BR-ORD-027),
 //! plus second-truncated clock history ordering verification.
-//! @implements BR-ORD-001, BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-005, BR-ORD-006, BR-ORD-007, BR-ORD-008, BR-ORD-009, BR-ORD-010, BR-ORD-011, BR-ORD-012, BR-ORD-013, BR-ORD-014, BR-ORD-015, BR-ORD-016, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-ORD-022, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-ORD-026, BR-GEN-002, FR-GEN-012, FR-GEN-013
+//! @implements BR-ORD-001, BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-005, BR-ORD-006, BR-ORD-007, BR-ORD-008, BR-ORD-009, BR-ORD-010, BR-ORD-011, BR-ORD-012, BR-ORD-013, BR-ORD-014, BR-ORD-015, BR-ORD-016, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-ORD-022, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-ORD-026, BR-ORD-027, BR-GEN-002, FR-GEN-012, FR-GEN-013
 
 use std::collections::HashMap;
 

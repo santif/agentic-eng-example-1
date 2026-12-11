@@ -4,7 +4,7 @@ title: "order cut-off"
 description: "An order cut-off is the timestamp in Shop time separating ordering, payment, and cancellation from picking."
 tags: [ordering, billing, shipping, temporal, time]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T13:40:00Z" }
 x-spec-concept-kind: temporal
 x-spec-owner-context: ordering
 ---
@@ -27,7 +27,7 @@ The timestamp in [Shop time](#shop-time) that concludes the window for placing, 
 
 ## Shop time
 
-The single local IANA time zone in which the Shop operates: **`Europe/London`** by default (configurable via `SHOP_TIME_ZONE`, see [ADR-0011](../decisions/adr-0011-shop-time-zone-and-wire-timestamps.md)). Every calendar date and wall-clock cut-off across all four bounded contexts is interpreted in Shop time ([FR-GEN-014](../requirements/general.md#history-and-time)) and serialized on wire contracts in RFC 3339 UTC (`Z`).
+The single local IANA time zone in which the Shop operates: **`Europe/London`** (see [ADR-0011](../decisions/adr-0011-shop-time-zone-and-wire-timestamps.md)). Every calendar date and wall-clock cut-off across all four bounded contexts is interpreted in Shop time ([FR-GEN-014](../requirements/general.md#history-and-time)) and serialized on wire contracts in RFC 3339 UTC (`Z`).
 
 # Examples
 

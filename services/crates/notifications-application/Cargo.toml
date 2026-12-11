@@ -20,3 +20,6 @@ clock = { path = "../../../kit/rust/clock" }
 mailkit = { path = "../../../kit/rust/mailkit" }
 notifications-domain = { path = "../notifications-domain" }
 workflow = { path = "../../../kit/rust/workflow" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

@@ -2,10 +2,10 @@
 name: add-requirement
 description: >-
   Orchestrate a new requirement or behavior change end to end across the
-  knowledge bundle, machine-readable contracts, executable functional design,
-  production services, verification suites, and deterministic attestation with
-  human checkpoints between phases. Use when adding or modifying domain
-  behavior across multiple layers of the repository.
+  knowledge bundle, machine-readable contracts, Rust DMMF domain and service
+  crates, verification suites, and deterministic attestation with human
+  checkpoints between phases. Use when adding or modifying domain behavior
+  across multiple layers of the repository.
 ---
 
 # Add Requirement
@@ -31,8 +31,8 @@ human approval at each one (even for additive or non-breaking changes):
 
 1. **Checkpoint 1 — After Phase 0 (`assess-impact`):** before editing any file.
 2. **Checkpoint 2 — After Phase 1 (Knowledge Bundle):** after `okf check` and
-   `profile check` pass, before editing contracts, design, or services.
-3. **Checkpoint 3 — Before Final Commit (in Phase 5):** after `attest`
+   `profile check` pass, before editing contracts or services.
+3. **Checkpoint 3 — Before Final Commit (in Phase 4):** after `attest`
    preparation, `e2e`, `check-drift`, and `review-change` pass, before
    committing changes and running clean-tree attestation.
 
@@ -72,7 +72,7 @@ cargo run --quiet --package specctl -- profile check
 
 **MANDATORY CHECKPOINT 2:** Stop after the KB gate passes. Present every KB
 change grouped by skill and wait for human confirmation before modifying
-contracts, design, or services.
+contracts or services.
 
 ### Phase 2 — Contracts and Fixtures (`<contracts_root>/`, `<tests_root>/fixtures/`)
 
@@ -86,28 +86,12 @@ contracts, design, or services.
 cargo run --quiet --package specctl -- contracts check
 ```
 
-### Phase 3 — Executable Functional Design (`<design_root>/`)
-
-- Run `design-types` to model or evolve DMMF types and `@implements` tags.
-- Run `design-workflow` to implement pure decision logic, ports, workflows,
-  in-memory adapters, HTTP/event presentation, and unit/blackbox/fault tests
-  covering every `# Examples` row.
-
-**Gate:**
-
-```sh
-make gleam-check
-cargo run --quiet --package specctl -- contracts check
-```
-
-### Phase 4 — Production Services (`<services_root>/`)
+### Phase 3 — Rust Domain and Service Implementation (`<services_root>/`)
 
 - If a reusable project-agnostic primitive is required first, run `add-building-block`.
-- Run `port-to-services` to translate layer by layer (`domain` with 100% by-name
-  domain test parity -> `application` -> relational migration & `infra` ->
-  `presentation` & gateway -> binaries/compose/env documentation).
-- Run `implement-adapter` if real external I/O adapters (HTTP client, SMTP,
-  Redis, JetStream, scheduler) are added or modified.
+- Run `design-domain` to model or evolve pure DMMF types, invariants, synchronous `decide` functions, `@implements` headers, and domain `# Examples` unit tests in `<services_root>/crates/<context>-domain/`.
+- Run `implement-service` to wire application ports and workflows, forward-only SQL migrations and persistence/event adapters, HTTP presentation and gateway policy, binaries/compose/env docs, and fast zero-container in-memory + golden-sample tests.
+- Run `implement-adapter` if real external I/O adapters (HTTP client, SMTP, Redis, JetStream, scheduler) are added or modified.
 
 **Gate:**
 
@@ -115,11 +99,12 @@ cargo run --quiet --package specctl -- contracts check
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo run --quiet --package specctl -- contracts check
 cargo run --quiet --package specctl -- trace
 cargo run --quiet --package specctl -- invariants
 ```
 
-### Phase 5 — Verification, Review, and Attestation
+### Phase 4 — Verification, Review, and Attestation
 
 1. **Prepare attestation (`attest` — preparation only, no commit yet):** bind
    every new or updated `# Examples` row in the deterministic rule executor,
@@ -134,7 +119,7 @@ cargo run --quiet --package specctl -- invariants
 4. **Cross-layer drift audit (`check-drift`):** audit alignment across all
    layers and remediate any genuine divergence (re-running affected checks and
    updating `attest` preparation if rules or examples changed).
-5. **Pre-commit four-layer review (`review-change`):** run the final pre-merge
+5. **Pre-commit multi-layer review (`review-change`):** run the final pre-merge
    checklist and full Definition of Done gate (`make check`, including
    `specctl check`).
 6. **MANDATORY CHECKPOINT 3 (before final commit):** Stop before committing.

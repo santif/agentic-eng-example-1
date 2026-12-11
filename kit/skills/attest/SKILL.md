@@ -53,7 +53,7 @@ cargo run --quiet --package specctl -- attest run --kind rule --receipts-dir tar
 rm -rf target/tmp-check-receipts
 ```
 
-Stop here when invoked inside `add-requirement` Phase 5 step 1 so `e2e`,
+Stop here when invoked inside `add-requirement` Phase 4 step 1 so `e2e`,
 `check-drift`, `review-change`, and the pre-commit checkpoint run before
 committing.
 

@@ -4,7 +4,7 @@ title: "ADR-0006 Single NATS JetStream stream with ordered per-context consumers
 description: "Deliver all business events through one NATS JetStream stream using transactional outbox relays and one durable pull consumer per bounded context with single-message in-flight ordering."
 tags: [ordering, billing, shipping, notifications, decision, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:30:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T13:40:00Z" }
 x-spec-id: ADR-0006
 ---
 
@@ -14,7 +14,7 @@ x-spec-id: ADR-0006
 
 # Decision
 
-Publish all context events (`ordering.>`, `billing.>`, `shipping.>`) onto one NATS JetStream stream (`SHOP`) via official `async-nats` (`kit/rust/msgbus-jetstream`):
+Publish all context events (`ordering.>`, `billing.>`, `shipping.>`) onto one NATS JetStream stream (`SHOP`) via official `async-nats` (`kit/rust/natskit`):
 
 - Each emitting context commits events to its local `outbox` table in the same PostgreSQL transaction as its state change; one `outbox-relay` per schema (under PostgreSQL advisory lock) publishes rows in `position` order setting `Nats-Msg-Id` to the event identifier.
 - Each consuming context runs one durable pull consumer (`ordering`, `billing`, `shipping`, `notifications`) configured with `max_ack_pending = 1` and explicit acknowledgement.
