@@ -45,19 +45,24 @@ a strict Gherkin-first, golden-sample-backed workflow.
      `src/main.tsx`, `src/App.tsx`, `src/router.tsx`, `src/index.tsx` only mount
      providers/routers and delegate to `src/features/`).
 2. **Forbidden-pattern static checks (`specctl trace`) + `@kit/testing` runtime golden-sample verification:**
-   - Every `<slice>.steps.ts(x)` / `<slice>.test.ts(x)` MUST have a runtime value
-     import (not `import type`) from `@kit/testing` and invoke `loadFeature`
-     (or `defineFeature` / `describeFeature`) targeting `<slice>.feature` in
-     executable code (no local `loadFeature` stubs or skipped/disabled tests).
+   - Every `<slice>.steps.ts(x)` / `<slice>.test.ts(x)` MUST import `loadFeature`
+     (or `defineFeature` / `describeFeature`) as a runtime value binding directly
+     from `@kit/testing` and invoke it on `<slice>.feature` in executable code
+     (no local or relative `loadFeature` stubs, no side-effect-only imports, and
+     no skipped/disabled tests).
    - `specctl trace` forbids direct `msw` imports, raw `HttpResponse.*` /
      `new HttpResponse(...)` / `Response.json(...)` / `new Response(...)`
-     constructors, `fetch` or `XMLHttpRequest` global redefinitions
-     (`defineProperty`, `Object.assign`, `['fetch']`, `stubGlobal`),
-     `vi.mock` / `jest.mock`, and `vi.spyOn` / `jest.spyOn` (outside narrow UI
-     browser APIs like `console` or `window.matchMedia`) across `<web_root>/`,
-     and `@kit/testing` enforces at runtime (`onUnhandledRequest: 'error'`) that
-     HTTP-exercising scenarios consume registered `<contracts_root>/samples/` or
-     `<contracts_root>/refusals.yaml` MSW handlers.
+     constructors, any `.fetch =` / `['fetch'] =` / `XMLHttpRequest` assignment
+     or `defineProperty` / `Object.assign` / `stubGlobal` override, manual query
+     cache seeding (`setQueryData` / `setQueriesData`), inline data-returning
+     fakes (`mockResolvedValue({...})`, `mockReturnValue([...])`,
+     `mockImplementation`), `vi.mock` / `jest.mock`, and `vi.spyOn` /
+     `jest.spyOn` (outside narrow UI browser APIs like `console` or
+     `window.matchMedia`) across `<web_root>/`, while `@kit/testing` enforces at
+     runtime (`onUnhandledRequest: 'error'`) that every scenario consumes at
+     least one registered `<contracts_root>/samples/` or
+     `<contracts_root>/refusals.yaml` MSW handler (unless explicitly tagged
+     `@no-http`, which fails if any HTTP request occurs).
 3. **Portal isolation and Design System token discipline (`specctl invariants`):**
    - Mount each portal under its assigned `<DesignSystemProvider>` (`atelier`,
      `ledger`, or `tactile`) and import `@kit/design-systems` theme CSS at runtime.

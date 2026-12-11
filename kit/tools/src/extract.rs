@@ -1074,10 +1074,7 @@ fn check_tsconfig_paths_stay_in_kit(
     // `extends` can reference a bare npm preset name (`@tsconfig/node22/tsconfig.json`);
     // treat as filesystem path whenever it starts with `.`/`/` or contains `..`.
     let check_extends = |target: &str, errors: &mut Vec<String>| {
-        if (target.starts_with('.')
-            || target.starts_with('/')
-            || target.contains("..")
-            || target.contains("${configDir}"))
+        if (target.starts_with('.') || target.starts_with('/') || target.contains(".."))
             && !path_stays_within(kit_dir, cfg_dir, target)
         {
             errors.push(format!(

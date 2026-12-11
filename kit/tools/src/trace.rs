@@ -14,9 +14,8 @@ use crate::frontmatter::FieldValue;
 use crate::markdown;
 use crate::okf;
 use crate::web_common::{
-    extract_module_specifiers, extract_runtime_import_specifiers, is_js_or_ts_ext,
-    is_web_test_file, mask_js_string_literals, should_skip_artifact_dir,
-    strip_js_comments_jsx_safe,
+    extract_module_specifiers, extract_runtime_value_bindings, is_js_or_ts_ext, is_web_test_file,
+    mask_js_string_literals, should_skip_artifact_dir, strip_js_comments_jsx_safe,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -448,15 +447,19 @@ fn check_web_traceability(
 
     let testing_pkg = ws.project.web.testing_package.as_str();
     let raw_mock_response_re = Regex::new(
-        r"(?s)(?:\bHttpResponse\s*\.|\bnew\s+HttpResponse\s*\(|\bResponse\s*\.\s*json\s*\(|\bnew\s+Response\s*\(|\b(?:res|ctx)\s*\.\s*json\s*\()",
+        r"(?s)(?:\bHttpResponse\s*\.|\bnew\s+HttpResponse\s*\(|\bResponse\s*\.\s*json\s*\(|\bnew\s+Response\s*\()",
     )
     .expect("valid raw mock response regex");
     let module_mock_re =
         Regex::new(r"(?s)\b(?:vi|jest)\s*\.\s*(?:mock|doMock)\s*\(").expect("valid module mock");
     let global_http_override_re = Regex::new(
-        r#"(?s)(?:\b(?:vi|jest)\s*\.\s*stubGlobal\s*\(\s*['"`](?:fetch|XMLHttpRequest)['"`]|\b(?:globalThis|window|global|self)\s*(?:\.\s*(?:fetch|XMLHttpRequest)\s*=|\[\s*['"`](?:fetch|XMLHttpRequest)['"`]\s*\]\s*=)|\b(?:Object\s*\.\s*defineProperty|Reflect\s*\.\s*set)\s*\([^,\n]+,\s*['"`](?:fetch|XMLHttpRequest)['"`]|\bObject\s*\.\s*(?:assign|defineProperties)\s*\(\s*(?:globalThis|window|global|self)\b[^;]*?\b(?:fetch|XMLHttpRequest)\b)"#,
+        r#"(?s)(?:\b(?:vi|jest)\s*\.\s*stubGlobal\s*\(\s*['"`](?:fetch|XMLHttpRequest)['"`]|\.\s*(?:fetch|XMLHttpRequest)\s*=(?:[^=]|$)|\[\s*['"`](?:fetch|XMLHttpRequest)['"`]\s*\]\s*=(?:[^=]|$)|\b(?:Object\s*\.\s*defineProperty|Reflect\s*\.\s*set)\s*\([^,\n]+,\s*['"`](?:fetch|XMLHttpRequest)['"`]|\bObject\s*\.\s*(?:assign|defineProperties)\s*\([^;]*?\b(?:fetch|XMLHttpRequest)\s*:)"#,
     )
     .expect("valid global http override regex");
+    let cache_or_fake_data_re = Regex::new(
+        r"(?s)(?:\b(?:setQueryData|setQueriesData)\s*(?:<[^>]*>)?\s*\(|\b(?:mockResolvedValue(?:Once)?|mockRejectedValue(?:Once)?|mockReturnValue(?:Once)?)\s*\(\s*(?:[\[{]|Promise\s*\.)|\bmockImplementation(?:Once)?\s*\(|\b(?:vi|jest)\s*\.\s*fn\s*(?:<[^>]*>)?\s*\(\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z0-9_$]+)\s*=>\s*(?:\(\s*\{|\{|\[|Promise\s*\.))",
+    )
+    .expect("valid cache/fake data bypass regex");
     let spy_call_start_re =
         Regex::new(r"\b(?:vi|jest)\s*\.\s*spyOn\s*\(").expect("valid spyOn start regex");
     let spy_two_arg_re = Regex::new(
@@ -471,19 +474,20 @@ fn check_web_traceability(
         r"\b(?:function\s+(?:loadFeature|defineFeature|describeFeature)\b|(?:const|let|var)\s+(?:loadFeature|defineFeature|describeFeature)\b)",
     )
     .expect("valid local feature stub regex");
-    let masked_load_call_re =
-        Regex::new(r"\b(?:loadFeature|defineFeature|describeFeature)\s*\(\s*__SPECLIT_(\d+)__")
-            .expect("valid masked loadFeature call regex");
+    let masked_call_with_lit_re = Regex::new(r"\b([A-Za-z0-9_$.]+)\s*\(\s*__SPECLIT_(\d+)__")
+        .expect("valid masked call with literal regex");
     let create_el_re = Regex::new(r"\b(?:(?:React\s*\.\s*)?createElement|jsx(?:s|DEV)?)\s*\(")
         .expect("valid createElement/jsx regex");
     let pascal_comp_decl_re = Regex::new(
-        r"\b(?:function\s+[A-Z][A-Za-z0-9_]*\s*\(|(?:const|let)\s+[A-Z][A-Za-z0-9_]*\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z0-9_]+)\s*=>)",
+        r"\b(?:function\s+([A-Z][A-Za-z0-9_]*)\s*\(([^)]*)\)|(?:const|let)\s+([A-Z][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?(?:\(([^)]*)\)|([A-Za-z0-9_]+))\s*=>)",
     )
     .expect("valid pascal component decl regex");
-    let inline_screen_markup_re = Regex::new(
-        r"<(?:main|form|table|input|select|textarea|button|dialog|section|article|h[1-6])\b",
-    )
-    .expect("valid inline screen markup regex");
+    let inline_screen_markup_re =
+        Regex::new(r"<(?:form|table|input|select|textarea|button|dialog|section|article|h[1-6])\b")
+            .expect("valid inline screen markup regex");
+    let masked_import_stmt_re =
+        Regex::new(r"(?ms)^\s*import\b[^;\n]*(?:from\s*__SPECLIT_\d+__|__SPECLIT_\d+__)\s*;?")
+            .expect("valid masked import stmt regex");
 
     // 1. Scan all JS/TS modules under web_dir
     let mut web_ts_records: Vec<(PathBuf, bool, Vec<String>)> = Vec::new();
@@ -515,10 +519,11 @@ fn check_web_traceability(
         });
         if module_mock_re.is_match(&code_only)
             || global_http_override_re.is_match(&code_only)
+            || cache_or_fake_data_re.is_match(&code_only)
             || has_disallowed_spy
         {
             errors.push(format!(
-                "trace: {rel}: module mocking, non-UI `spyOn`, and `fetch`/`XMLHttpRequest` overrides (`vi.mock`, `vi.spyOn` on clients, `stubGlobal`, `defineProperty`, `Object.assign`) are forbidden under web_root; exercise real modules and intercept HTTP through '{testing_pkg}' contract-sample handlers"
+                "trace: {rel}: module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides (`vi.mock`, `vi.spyOn` on clients, `setQueryData`, `mockResolvedValue`, `.fetch =`, `stubGlobal`, `defineProperty`, `Object.assign`) are forbidden under web_root; exercise real modules and intercept HTTP through '{testing_pkg}' contract-sample handlers"
             ));
         }
 
@@ -625,37 +630,67 @@ fn check_web_traceability(
                 let step_src = fs::read_to_string(&step_path)?;
                 let step_code = strip_js_comments_jsx_safe(&step_src);
                 let (masked_step, step_literals) = mask_js_string_literals(&step_code);
+                let runtime_bindings = extract_runtime_value_bindings(&step_code);
+                let testing_pkg_prefix = format!("{testing_pkg}/");
 
-                if local_feature_stub_re.is_match(&masked_step) {
+                let is_feature_loader_export = |name: &str| {
+                    matches!(name, "loadFeature" | "defineFeature" | "describeFeature")
+                };
+
+                let imports_loader_from_non_testing =
+                    runtime_bindings.iter().any(|(spec, exp, loc)| {
+                        let from_testing =
+                            spec == testing_pkg || spec.starts_with(&testing_pkg_prefix);
+                        !from_testing
+                            && (is_feature_loader_export(exp) || is_feature_loader_export(loc))
+                    });
+                if local_feature_stub_re.is_match(&masked_step) || imports_loader_from_non_testing {
                     errors.push(format!(
-                        "trace: step/test file {step_rel} must import `loadFeature` from '{testing_pkg}' rather than defining a local stub"
+                        "trace: step/test file {step_rel} must import `loadFeature` from '{testing_pkg}' rather than defining or importing a local stub"
                     ));
                 }
 
-                let has_exact_feature_call =
-                    masked_load_call_re.captures_iter(&masked_step).any(|cap| {
-                        cap[1]
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|idx| step_literals.get(idx))
-                            .is_some_and(|lit| {
-                                let clean = lit.trim().replace('\\', "/");
-                                clean.rsplit('/').next() == Some(feature_filename)
-                            })
+                let mut bound_loader_callees: BTreeSet<String> = BTreeSet::new();
+                for (spec, exp, loc) in &runtime_bindings {
+                    if spec == testing_pkg || spec.starts_with(&testing_pkg_prefix) {
+                        if is_feature_loader_export(exp) {
+                            bound_loader_callees.insert(loc.clone());
+                        } else if exp == "*" {
+                            for fn_name in ["loadFeature", "defineFeature", "describeFeature"] {
+                                bound_loader_callees.insert(format!("{loc}.{fn_name}"));
+                            }
+                        }
+                    }
+                }
+
+                if bound_loader_callees.is_empty() {
+                    errors.push(format!(
+                        "trace: step/test file {step_rel} must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '{testing_pkg}' in executable code to bind contract golden samples"
+                    ));
+                }
+
+                let has_exact_feature_call = masked_call_with_lit_re
+                    .captures_iter(&masked_step)
+                    .any(|cap| {
+                        let callee = &cap[1];
+                        let valid_callee = if bound_loader_callees.is_empty() {
+                            is_feature_loader_export(callee)
+                        } else {
+                            bound_loader_callees.contains(callee)
+                        };
+                        valid_callee
+                            && cap[2]
+                                .parse::<usize>()
+                                .ok()
+                                .and_then(|idx| step_literals.get(idx))
+                                .is_some_and(|lit| {
+                                    let clean = lit.trim().replace('\\', "/");
+                                    clean.rsplit('/').next() == Some(feature_filename)
+                                })
                     });
                 if !has_exact_feature_call {
                     errors.push(format!(
                         "trace: step/test file {step_rel} must call `loadFeature` (or `defineFeature`/`describeFeature`) on '{feature_filename}' in executable code"
-                    ));
-                }
-
-                let testing_pkg_prefix = format!("{testing_pkg}/");
-                let imports_testing_pkg = extract_runtime_import_specifiers(&step_code, false)
-                    .iter()
-                    .any(|(_, spec)| spec == testing_pkg || spec.starts_with(&testing_pkg_prefix));
-                if !imports_testing_pkg {
-                    errors.push(format!(
-                        "trace: step/test file {step_rel} must have a runtime value import from '{testing_pkg}' in executable code to bind contract golden samples"
                     ));
                 }
             }
@@ -787,34 +822,68 @@ fn check_web_traceability(
                     let entry_src = fs::read_to_string(path)?;
                     let entry_code = strip_js_comments_jsx_safe(&entry_src);
                     let (masked_entry, _) = mask_js_string_literals(&entry_code);
-                    let specs = extract_module_specifiers(&entry_code, false, false);
-                    let delegates_to_features_or_shell = specs.iter().any(|(_, spec)| {
-                        spec.contains("features/")
-                            || matches!(
-                                spec.as_str(),
-                                "./App"
-                                    | "./App.tsx"
-                                    | "./App.jsx"
-                                    | "./router"
-                                    | "./router.tsx"
-                                    | "./router.ts"
-                            )
-                    });
-                    let requires_direct_features =
-                        matches!(fname, "App.tsx" | "App.jsx" | "router.tsx" | "router.ts")
-                            && !specs.iter().any(|(_, spec)| {
-                                matches!(spec.as_str(), "./router" | "./router.tsx" | "./router.ts")
-                            });
-                    let has_direct_features =
-                        specs.iter().any(|(_, spec)| spec.contains("features/"));
-                    let comp_count = pascal_comp_decl_re.find_iter(&masked_entry).count();
-                    let embeds_screen =
-                        comp_count > 1 || inline_screen_markup_re.is_match(&masked_entry);
+                    let runtime_bindings = extract_runtime_value_bindings(&entry_code);
 
-                    if !delegates_to_features_or_shell
-                        || (requires_direct_features && !has_direct_features)
-                        || embeds_screen
-                    {
+                    let allows_app_or_router_hop = matches!(
+                        fname,
+                        "main.tsx" | "main.jsx" | "main.ts" | "index.tsx" | "index.jsx"
+                    ) || (matches!(fname, "App.tsx" | "App.jsx")
+                        && runtime_bindings.iter().any(|(spec, _, _)| {
+                            matches!(spec.as_str(), "./router" | "./router.tsx" | "./router.ts")
+                        }));
+
+                    let delegated_idents: Vec<&str> = runtime_bindings
+                        .iter()
+                        .filter(|(spec, _, _)| {
+                            spec.contains("features/")
+                                || (allows_app_or_router_hop
+                                    && matches!(
+                                        spec.as_str(),
+                                        "./App"
+                                            | "./App.tsx"
+                                            | "./App.jsx"
+                                            | "./router"
+                                            | "./router.tsx"
+                                            | "./router.ts"
+                                    ))
+                        })
+                        .map(|(_, _, loc)| loc.as_str())
+                        .collect();
+
+                    let body_without_imports =
+                        masked_import_stmt_re.replace_all(&masked_entry, " ");
+                    let uses_delegated_binding = delegated_idents.iter().any(|ident| {
+                        let pat = format!(r"\b{}\b", regex::escape(ident));
+                        Regex::new(&pat)
+                            .ok()
+                            .is_some_and(|re| re.is_match(&body_without_imports))
+                    });
+
+                    // Count PascalCase component declarations excluding `{ children }` provider wrappers
+                    let non_wrapper_comp_count = pascal_comp_decl_re
+                        .captures_iter(&body_without_imports)
+                        .filter(|cap| {
+                            let params = cap
+                                .get(2)
+                                .or_else(|| cap.get(4))
+                                .or_else(|| cap.get(5))
+                                .map(|m| m.as_str())
+                                .unwrap_or("");
+                            !params.contains("children")
+                        })
+                        .count();
+                    let max_allowed_non_wrapper_comps = if matches!(
+                        fname,
+                        "main.tsx" | "main.jsx" | "main.ts" | "index.tsx" | "index.jsx"
+                    ) {
+                        0
+                    } else {
+                        1
+                    };
+                    let embeds_screen = non_wrapper_comp_count > max_allowed_non_wrapper_comps
+                        || inline_screen_markup_re.is_match(&body_without_imports);
+
+                    if !uses_delegated_binding || embeds_screen {
                         errors.push(format!(
                             "trace: portal entrypoint '{}' must delegate UI slices to 'src/features/<slice>/' rather than embedding ungoverned screens",
                             rel_display(&ws.root, path)

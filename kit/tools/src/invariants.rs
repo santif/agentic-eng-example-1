@@ -959,19 +959,12 @@ fn check_web_invariants(
 
             if let Some(ext) = obj.get("extends") {
                 if let Some(s) = ext.as_str()
-                    && (s.starts_with('.')
-                        || s.starts_with('/')
-                        || s.contains("..")
-                        || s.contains("${configDir}"))
+                    && (s.starts_with('.') || s.starts_with('/') || s.contains(".."))
                 {
                     check_target("extends", s, cfg_dir);
                 } else if let Some(arr) = ext.as_array() {
                     for s in arr.iter().filter_map(serde_json::Value::as_str) {
-                        if s.starts_with('.')
-                            || s.starts_with('/')
-                            || s.contains("..")
-                            || s.contains("${configDir}")
-                        {
+                        if s.starts_with('.') || s.starts_with('/') || s.contains("..") {
                             check_target("extends", s, cfg_dir);
                         }
                     }
@@ -1199,14 +1192,15 @@ fn check_web_invariants(
                     candidate_paths.push(PathBuf::from(&spec));
                 }
                 for (alias_prefix, targets) in &unit.path_aliases {
-                    if spec == *alias_prefix {
+                    if alias_prefix.ends_with('/') {
+                        if let Some(rest) = spec.strip_prefix(alias_prefix.as_str()) {
+                            for t in targets {
+                                candidate_paths.push(t.join(rest));
+                            }
+                        }
+                    } else if spec == *alias_prefix {
                         for t in targets {
                             candidate_paths.push(t.clone());
-                        }
-                    } else if let Some(rest) = spec.strip_prefix(alias_prefix.as_str()) {
-                        let trimmed_rest = rest.trim_start_matches('/');
-                        for t in targets {
-                            candidate_paths.push(t.join(trimmed_rest));
                         }
                     }
                 }
@@ -1799,9 +1793,11 @@ fn check_design_system_tokens(
             r#"(?:['"`]--[A-Za-z0-9_-]+['"`]|\b(?:color|background(?:Color)?|border(?:(?:Top|Right|Bottom|Left)?Color)?|outline(?:Color)?|fill|stroke|caretColor|accentColor|textDecorationColor))\s*:\s*['"`]([A-Za-z]+)['"`]"#,
         )
         .expect("valid inline style named color regex");
-        // Multiline-capable lowercase native HTML/SVG tags (`<svg\n  fill="red"\n>`), avoiding Uppercase `<Badge color="green">` props!
-        let native_tag_re = Regex::new(r"(?s)<([a-z][a-z0-9-]*)\b([^<>]*)>")
-            .expect("valid lowercase native tag regex");
+        // Multiline-capable lowercase native HTML/SVG tags supporting `{...}` JSX handler expressions
+        // (`<svg onClick={() => go()} fill="red">`), while avoiding Uppercase `<Badge color="green">` props!
+        let native_tag_re =
+            Regex::new(r"(?s)<([a-z][a-z0-9-]*)\b((?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)>")
+                .expect("valid lowercase native tag regex");
         let native_color_attr_re = Regex::new(
             r#"\b(?:fill|stroke|color|bgcolor)\s*=\s*(?:\{\s*)?['"`]([A-Za-z]+)['"`](?:\s*\})?"#,
         )

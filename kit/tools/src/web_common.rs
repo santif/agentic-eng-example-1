@@ -523,28 +523,49 @@ pub fn extract_module_specifiers(
         }
     }
 
-    // 6. `(path.)resolve(...)` / `(path.)join(...)` (including bare imported `join`/`resolve`) and bundler `*.config.*` path literals
-    let path_call_re = Regex::new(r#"(?s)(?:\bpath\s*\.\s*)?\b(?:resolve|join)\s*\(([^)]*)\)"#)
-        .expect("valid path.resolve/join regex");
-    for cap in path_call_re.captures_iter(src) {
-        if let Some(args_m) = cap.get(1) {
-            let mut joined_rel = PathBuf::new();
-            let mut has_rel = false;
-            for lit in literal_re.captures_iter(args_m.as_str()) {
-                if let Some(m) = lit.get(1).or_else(|| lit.get(2)).or_else(|| lit.get(3)) {
-                    let expanded =
-                        normalize_js_concat_path(&expand_js_dir_interpolation(m.as_str()));
-                    let seg = expanded.split("${").next().unwrap_or(&expanded).trim();
-                    if !seg.is_empty() {
-                        joined_rel.push(seg);
-                        if seg.starts_with('.') || seg.starts_with('/') || seg.contains("..") {
-                            has_rel = true;
-                        }
+    // 6. `path.resolve(...)` / `path.join(...)`, plus bare `resolve(...)` / `join(...)` ONLY when
+    //    imported from `node:path` / `path` and NEVER preceded by `.` (preventing `arr.join('/')` and `Promise.resolve('/')` FPs).
+    let imports_node_path = out.iter().any(|(_, spec)| {
+        matches!(spec.as_str(), "node:path" | "path")
+            || spec.starts_with("node:path/")
+            || spec.starts_with("path/")
+    });
+    let collect_path_args = |args_str: &str,
+                             start_offset: usize,
+                             out: &mut Vec<(usize, String)>| {
+        let mut joined_rel = PathBuf::new();
+        let mut has_rel = false;
+        for lit in literal_re.captures_iter(args_str) {
+            if let Some(m) = lit.get(1).or_else(|| lit.get(2)).or_else(|| lit.get(3)) {
+                let expanded = normalize_js_concat_path(&expand_js_dir_interpolation(m.as_str()));
+                let seg = expanded.split("${").next().unwrap_or(&expanded).trim();
+                if !seg.is_empty() {
+                    joined_rel.push(seg);
+                    if seg.starts_with('.') || seg.starts_with('/') || seg.contains("..") {
+                        has_rel = true;
                     }
                 }
             }
-            if has_rel {
-                push_specifier(&mut out, src, args_m.start(), &joined_rel.to_string_lossy());
+        }
+        if has_rel {
+            push_specifier(out, src, start_offset, &joined_rel.to_string_lossy());
+        }
+    };
+
+    let path_member_call_re = Regex::new(r#"(?s)\bpath\s*\.\s*(?:resolve|join)\s*\(([^)]*)\)"#)
+        .expect("valid path.resolve/join regex");
+    for cap in path_member_call_re.captures_iter(src) {
+        if let Some(args_m) = cap.get(1) {
+            collect_path_args(args_m.as_str(), args_m.start(), &mut out);
+        }
+    }
+
+    if imports_node_path {
+        let bare_path_call_re = Regex::new(r#"(?s)(?:^|[^.\w$])(?:resolve|join)\s*\(([^)]*)\)"#)
+            .expect("valid bare resolve/join regex");
+        for cap in bare_path_call_re.captures_iter(src) {
+            if let Some(args_m) = cap.get(1) {
+                collect_path_args(args_m.as_str(), args_m.start(), &mut out);
             }
         }
     }
@@ -686,16 +707,6 @@ pub fn extract_runtime_import_specifiers(
             continue;
         };
         let clause = clause_m.as_str().trim();
-        // `import type ...` cannot match unless `type` was parsed as default identifier followed by nothing,
-        // e.g. `import type from 'pkg'` (which IS a default value import named `type`!), whereas
-        // `import type { X } from 'pkg'` or `import type X from 'pkg'` will NOT match `clause` except if we guard `type `:
-        if clause.starts_with("type ")
-            || clause.starts_with("type\t")
-            || clause.starts_with("type\n")
-            || clause.starts_with("type{")
-        {
-            continue;
-        }
         if clause.starts_with('{') && clause.ends_with('}') {
             let inner = &clause[1..clause.len() - 1];
             let has_value_binding = inner
@@ -727,6 +738,86 @@ pub fn extract_runtime_import_specifiers(
     out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     out.dedup();
     out
+}
+
+/// Extracts runtime ESM value bindings `(module_specifier, exported_name, local_ident)` from
+/// comment-stripped source (`exported_name` is `"default"` for default imports, `"*"` for namespace
+/// imports, or the original export name for `{ foo as bar }`, excluding `import type` and `{ type T }`).
+pub fn extract_runtime_value_bindings(code_no_comments: &str) -> Vec<(String, String, String)> {
+    let mut bindings = Vec::new();
+    let esm_import_re = Regex::new(
+        r#"(?s)\bimport\s+((?:\*\s+as\s+[A-Za-z0-9_$]+|[A-Za-z0-9_$]+(?:\s*,\s*(?:\*\s+as\s+[A-Za-z0-9_$]+|\{[^}]*\}))?|\{[^}]*\}))\s*from\s*['"`]([^'"`\n]+)['"`]"#,
+    )
+    .expect("valid runtime esm bindings regex");
+
+    let parse_named_brace =
+        |brace_str: &str, spec: &str, out: &mut Vec<(String, String, String)>| {
+            let inner = brace_str
+                .trim()
+                .trim_start_matches('{')
+                .trim_end_matches('}');
+            for raw_item in inner.split(',') {
+                let item = raw_item.trim();
+                if item.is_empty()
+                    || item.starts_with("type ")
+                    || item.starts_with("type\t")
+                    || item.starts_with("type\n")
+                {
+                    continue;
+                }
+                if let Some((orig, alias)) = item.split_once(" as ") {
+                    let o = orig.trim();
+                    let a = alias.trim();
+                    if !o.is_empty() && !a.is_empty() {
+                        out.push((spec.to_owned(), o.to_owned(), a.to_owned()));
+                    }
+                } else {
+                    out.push((spec.to_owned(), item.to_owned(), item.to_owned()));
+                }
+            }
+        };
+
+    for cap in esm_import_re.captures_iter(code_no_comments) {
+        let Some(clause_m) = cap.get(1) else {
+            continue;
+        };
+        let Some(spec_m) = cap.get(2) else {
+            continue;
+        };
+        let spec = spec_m.as_str().trim();
+        let clause = clause_m.as_str().trim();
+
+        if let Some(ns_rest) = clause.strip_prefix('*') {
+            if let Some((_, ns_ident)) = ns_rest.split_once("as") {
+                let ident = ns_ident.trim();
+                if !ident.is_empty() {
+                    bindings.push((spec.to_owned(), "*".to_owned(), ident.to_owned()));
+                }
+            }
+        } else if clause.starts_with('{') {
+            parse_named_brace(clause, spec, &mut bindings);
+        } else if let Some((def_part, rest_part)) = clause.split_once(',') {
+            let def_ident = def_part.trim();
+            if !def_ident.is_empty() {
+                bindings.push((spec.to_owned(), "default".to_owned(), def_ident.to_owned()));
+            }
+            let rest = rest_part.trim();
+            if let Some(ns_rest) = rest.strip_prefix('*') {
+                if let Some((_, ns_ident)) = ns_rest.split_once("as") {
+                    let ident = ns_ident.trim();
+                    if !ident.is_empty() {
+                        bindings.push((spec.to_owned(), "*".to_owned(), ident.to_owned()));
+                    }
+                }
+            } else if rest.starts_with('{') {
+                parse_named_brace(rest, spec, &mut bindings);
+            }
+        } else {
+            bindings.push((spec.to_owned(), "default".to_owned(), clause.to_owned()));
+        }
+    }
+
+    bindings
 }
 
 /// Replaces JS/TS string and template literals in comment-stripped source with `__SPECLIT_<idx>__`
