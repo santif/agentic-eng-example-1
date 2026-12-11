@@ -54,7 +54,15 @@ branch diff using the repository's four-layer architecture and coverage standard
      deduplication, retry/backoff branches, optimistic-concurrency conflict
      handling, or router boundary validations would still leave all tests green.
    - `<kit_root>/` maintains zero project vocabulary, valid single-line skill
-     frontmatter, and self-contained `Cargo.toml` files.
+     frontmatter, and self-contained `Cargo.toml` and `<kit_root>/typescript/`
+     `package.json` manifests passing `specctl extract-check`.
+5. **BFF Gateways and Gherkin-First Portals (`<web_root>/`, when touched):**
+   - Declarative BFF configurations contain zero embedded domain logic and keep
+     existing per-context gateways and attestations intact.
+   - Macro-components carry `# Design:` Gherkin `.feature` files paired with
+     `@implements` modules, bind MSW strictly to `<contracts_root>/samples/` and
+     `<contracts_root>/refusals.yaml` (no hand-rolled drifting mocks), pass
+     `vitest-axe`, and never hardcode arbitrary hex colors or cross-portal imports.
 
 ## Output Format
 

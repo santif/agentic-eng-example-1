@@ -1,12 +1,13 @@
 SHELL := /usr/bin/env bash
 SPECCTL := cargo run --quiet --package specctl --
+PNPM := $(shell if command -v pnpm >/dev/null 2>&1; then echo pnpm; elif command -v corepack >/dev/null 2>&1; then echo "corepack pnpm"; else echo "npx --yes pnpm@10"; fi)
 PROD_IMAGES := migrator outbox-relay ordering-gateway billing-gateway shipping-gateway \
 	ordering-api ordering-worker billing-api billing-worker billing-scheduler \
 	shipping-api shipping-worker notifications-worker notifications-mailer
 
-.PHONY: check build fmt lint test okf-check profile-check contracts-check trace invariants extract-check up down images test-e2e test-races attest-rules attest-all attest-verify
+.PHONY: check build fmt lint test web-check okf-check profile-check contracts-check trace invariants extract-check up down images test-e2e test-races attest-rules attest-all attest-verify
 
-check: fmt lint test
+check: fmt lint test web-check
 	$(SPECCTL) check
 
 build:
@@ -20,6 +21,10 @@ lint:
 
 test:
 	cargo test --workspace
+
+web-check:
+	@if [ -f kit/typescript/package.json ]; then $(PNPM) --dir kit/typescript run check; fi
+	@if [ -f web/package.json ]; then $(PNPM) --dir web run check; fi
 
 okf-check:
 	$(SPECCTL) okf check

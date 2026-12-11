@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -24,6 +24,9 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
 
     // 2. Self-contained Rust Cargo.toml check (no `.workspace = true`)
     let (rust_lib_crates, has_tools) = check_cargo_manifests(&kit_dir, &mut errors)?;
+
+    // 2b. Self-contained TypeScript package.json & tsconfig check inside kit/
+    let has_ts_root = check_ts_manifests(&kit_dir, &mut errors)?;
 
     if !errors.is_empty() {
         return Ok(errors);
@@ -94,6 +97,10 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
         }
     }
 
+    if has_ts_root {
+        run_standalone_ts_check(&copied_kit.join("typescript"), &mut errors)?;
+    }
+
     Ok(errors)
 }
 
@@ -122,6 +129,13 @@ fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -
             continue;
         }
         let path = entry.path();
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| matches!(n, "Cargo.lock" | "pnpm-lock.yaml" | "package-lock.json"))
+        {
+            continue;
+        }
         let Ok(content) = fs::read_to_string(path) else {
             continue; // skip binary files
         };
@@ -290,9 +304,446 @@ fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<()> {
 }
 
 fn should_skip_dir(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| matches!(n, "target" | "build" | ".git"))
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        matches!(
+            n,
+            "target" | "build" | ".git" | "node_modules" | "dist" | "coverage" | ".turbo" | ".vite"
+        )
+    })
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(Component::ParentDir);
+                }
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
+fn path_stays_in_kit(kit_dir: &Path, base_dir: &Path, raw_spec: &str) -> bool {
+    let candidate = Path::new(raw_spec);
+    if candidate.is_absolute() {
+        let norm_kit = normalize_lexical_path(kit_dir);
+        let norm_cand = normalize_lexical_path(candidate);
+        if !norm_cand.starts_with(&norm_kit) {
+            return false;
+        }
+    } else {
+        let norm_kit = normalize_lexical_path(kit_dir);
+        let norm_joined = normalize_lexical_path(&base_dir.join(candidate));
+        if !norm_joined.starts_with(&norm_kit) {
+            return false;
+        }
+    }
+    let joined = base_dir.join(candidate);
+    if joined.exists()
+        && let (Ok(canon_kit), Ok(canon_target)) = (kit_dir.canonicalize(), joined.canonicalize())
+        && !canon_target.starts_with(&canon_kit)
+    {
+        return false;
+    }
+    true
+}
+
+fn check_ts_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<bool> {
+    let ts_root = kit_dir.join("typescript");
+    let ts_root_pkg = ts_root.join("package.json");
+
+    let mut pkg_files = Vec::new();
+    let mut tsconfig_files = Vec::new();
+    for entry in WalkDir::new(kit_dir)
+        .into_iter()
+        .filter_entry(|e| !should_skip_dir(e.path()))
+    {
+        let entry = entry?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy();
+        if name == "package.json" {
+            pkg_files.push(entry.into_path());
+        } else if name == "tsconfig.json"
+            || (name.starts_with("tsconfig.") && name.ends_with(".json"))
+        {
+            tsconfig_files.push(entry.into_path());
+        }
+    }
+    pkg_files.sort();
+    tsconfig_files.sort();
+
+    let has_ts_assets = ts_root.is_dir() || !pkg_files.is_empty() || !tsconfig_files.is_empty();
+    if !has_ts_assets {
+        return Ok(false);
+    }
+
+    let mut has_valid_ts_root = false;
+    if !ts_root_pkg.is_file() {
+        errors.push(
+            "kit/typescript/package.json: missing root package.json for kit/typescript workspace"
+                .to_owned(),
+        );
+    } else {
+        has_valid_ts_root = true;
+    }
+
+    let mut parsed_pkgs: Vec<(PathBuf, String, serde_json::Value)> = Vec::new();
+    let mut internal_pkg_names = BTreeSet::new();
+
+    for path in &pkg_files {
+        let rel = crate::okf::rel_posix(kit_dir, path);
+        let content = fs::read_to_string(path)?;
+        let val: serde_json::Value = match serde_json::from_str(&content) {
+            Ok(v) => v,
+            Err(err) => {
+                errors.push(format!("kit/{rel}: invalid JSON in package.json: {err}"));
+                continue;
+            }
+        };
+        let Some(obj) = val.as_object() else {
+            errors.push(format!("kit/{rel}: package.json must be a JSON object"));
+            continue;
+        };
+
+        match obj.get("name").and_then(serde_json::Value::as_str) {
+            Some(name) if !name.trim().is_empty() => {
+                internal_pkg_names.insert(name.to_owned());
+            }
+            _ => errors.push(format!(
+                "kit/{rel}: package.json must declare a non-empty string `name`"
+            )),
+        }
+
+        let is_private = obj
+            .get("private")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if !is_private {
+            match obj.get("version").and_then(serde_json::Value::as_str) {
+                Some(v) if !v.trim().is_empty() => {}
+                _ => errors.push(format!(
+                    "kit/{rel}: non-private package.json must declare a non-empty string `version`"
+                )),
+            }
+        }
+
+        if path == &ts_root_pkg {
+            let check_script = obj
+                .get("scripts")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|s| s.get("check"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if check_script.is_empty() {
+                has_valid_ts_root = false;
+                errors.push(
+                    "kit/typescript/package.json: root package.json must define a non-empty `scripts.check` command for standalone verification"
+                        .to_owned(),
+                );
+            }
+        }
+
+        parsed_pkgs.push((path.clone(), rel, val));
+    }
+
+    for (path, rel, val) in &parsed_pkgs {
+        let manifest_dir = path.parent().unwrap_or(kit_dir);
+        let Some(obj) = val.as_object() else {
+            continue;
+        };
+        for section in [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ] {
+            let Some(deps_val) = obj.get(section) else {
+                continue;
+            };
+            let Some(deps_map) = deps_val.as_object() else {
+                errors.push(format!("kit/{rel}: `{section}` must be a JSON object"));
+                continue;
+            };
+            for (dep_name, spec_val) in deps_map {
+                let Some(spec) = spec_val.as_str() else {
+                    errors.push(format!(
+                        "kit/{rel}: dependency `{dep_name}` in `{section}` must have a string version specifier"
+                    ));
+                    continue;
+                };
+                let trimmed = spec.trim();
+                if let Some(local_path) = trimmed
+                    .strip_prefix("file:")
+                    .or_else(|| trimmed.strip_prefix("link:"))
+                    .or_else(|| trimmed.strip_prefix("portal:"))
+                {
+                    if !path_stays_in_kit(kit_dir, manifest_dir, local_path) {
+                        errors.push(format!(
+                            "kit/{rel}: dependency '{dep_name}' ('{trimmed}') escapes kit/"
+                        ));
+                    }
+                } else if trimmed.starts_with('.') || trimmed.starts_with('/') {
+                    if !path_stays_in_kit(kit_dir, manifest_dir, trimmed) {
+                        errors.push(format!(
+                            "kit/{rel}: dependency '{dep_name}' ('{trimmed}') escapes kit/"
+                        ));
+                    }
+                } else if trimmed.starts_with("workspace:")
+                    && !internal_pkg_names.contains(dep_name)
+                {
+                    errors.push(format!(
+                        "kit/{rel}: workspace dependency '{dep_name}' ('{trimmed}') is not defined inside kit/"
+                    ));
+                }
+            }
+        }
+    }
+
+    for path in &tsconfig_files {
+        let rel = crate::okf::rel_posix(kit_dir, path);
+        let cfg_dir = path.parent().unwrap_or(kit_dir);
+        let raw = fs::read_to_string(path)?;
+        let cleaned = strip_jsonc_comments_and_trailing_commas(&raw);
+        let val: serde_json::Value = match serde_json::from_str(&cleaned) {
+            Ok(v) => v,
+            Err(err) => {
+                errors.push(format!("kit/{rel}: invalid JSON/JSONC in tsconfig: {err}"));
+                continue;
+            }
+        };
+        check_tsconfig_paths_stay_in_kit(kit_dir, cfg_dir, &rel, &val, errors);
+    }
+
+    Ok(has_valid_ts_root)
+}
+
+fn check_tsconfig_paths_stay_in_kit(
+    kit_dir: &Path,
+    cfg_dir: &Path,
+    rel: &str,
+    val: &serde_json::Value,
+    errors: &mut Vec<String>,
+) {
+    let Some(obj) = val.as_object() else {
+        errors.push(format!("kit/{rel}: tsconfig must be a JSON object"));
+        return;
+    };
+
+    let check_rel_ref = |field: &str, target: &str, base: &Path, errors: &mut Vec<String>| {
+        let prefix = target.split('*').next().unwrap_or(target);
+        if (prefix.starts_with('.') || prefix.starts_with('/'))
+            && !path_stays_in_kit(kit_dir, base, prefix)
+        {
+            errors.push(format!(
+                "kit/{rel}: tsconfig `{field}` path '{target}' escapes kit/"
+            ));
+        }
+    };
+
+    if let Some(ext) = obj.get("extends") {
+        if let Some(s) = ext.as_str() {
+            check_rel_ref("extends", s, cfg_dir, errors);
+        } else if let Some(arr) = ext.as_array() {
+            for item in arr.iter().filter_map(serde_json::Value::as_str) {
+                check_rel_ref("extends", item, cfg_dir, errors);
+            }
+        }
+    }
+
+    if let Some(refs) = obj.get("references").and_then(serde_json::Value::as_array) {
+        for r in refs {
+            if let Some(p) = r.get("path").and_then(serde_json::Value::as_str) {
+                check_rel_ref("references", p, cfg_dir, errors);
+            }
+        }
+    }
+
+    for list_field in ["include", "files"] {
+        if let Some(items) = obj.get(list_field).and_then(serde_json::Value::as_array) {
+            for item in items.iter().filter_map(serde_json::Value::as_str) {
+                check_rel_ref(list_field, item, cfg_dir, errors);
+            }
+        }
+    }
+
+    if let Some(co) = obj
+        .get("compilerOptions")
+        .and_then(serde_json::Value::as_object)
+    {
+        let mut paths_base = cfg_dir.to_path_buf();
+        if let Some(base_url) = co.get("baseUrl").and_then(serde_json::Value::as_str) {
+            check_rel_ref("compilerOptions.baseUrl", base_url, cfg_dir, errors);
+            paths_base = cfg_dir.join(base_url);
+        }
+        if let Some(paths_map) = co.get("paths").and_then(serde_json::Value::as_object) {
+            for targets in paths_map.values() {
+                if let Some(arr) = targets.as_array() {
+                    for t in arr.iter().filter_map(serde_json::Value::as_str) {
+                        check_rel_ref("compilerOptions.paths", t, &paths_base, errors);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn strip_jsonc_comments_and_trailing_commas(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut no_comments = String::with_capacity(src.len());
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        if in_str {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                no_comments.push(bytes[i] as char);
+                no_comments.push(bytes[i + 1] as char);
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                in_str = false;
+            }
+            let ch = src[i..].chars().next().unwrap_or(' ');
+            no_comments.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if bytes[i] == b'"' {
+            in_str = true;
+            no_comments.push('"');
+            i += 1;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    no_comments.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        let ch = src[i..].chars().next().unwrap_or(' ');
+        no_comments.push(ch);
+        i += ch.len_utf8();
+    }
+
+    // Remove trailing commas immediately preceding `}` or `]` outside strings.
+    let cb = no_comments.as_bytes();
+    let mut out = String::with_capacity(no_comments.len());
+    let mut j = 0usize;
+    let mut str_mode = false;
+    while j < cb.len() {
+        if str_mode {
+            if cb[j] == b'\\' && j + 1 < cb.len() {
+                out.push(cb[j] as char);
+                out.push(cb[j + 1] as char);
+                j += 2;
+                continue;
+            }
+            if cb[j] == b'"' {
+                str_mode = false;
+            }
+            let ch = no_comments[j..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            j += ch.len_utf8();
+            continue;
+        }
+        if cb[j] == b'"' {
+            str_mode = true;
+            out.push('"');
+            j += 1;
+            continue;
+        }
+        if cb[j] == b',' {
+            let mut k = j + 1;
+            while k < cb.len() && cb[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if k < cb.len() && (cb[k] == b'}' || cb[k] == b']') {
+                j += 1;
+                continue;
+            }
+        }
+        let ch = no_comments[j..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        j += ch.len_utf8();
+    }
+    out
+}
+
+fn resolve_pnpm_launcher() -> Option<(String, Vec<String>)> {
+    let candidates: &[(&str, &[&str])] = &[
+        ("pnpm", &[]),
+        ("corepack", &["pnpm"]),
+        ("npx", &["--yes", "pnpm@10"]),
+    ];
+    for (bin, prefix) in candidates {
+        let mut cmd = Command::new(bin);
+        cmd.args(*prefix).arg("--version");
+        if cmd.output().is_ok_and(|out| out.status.success()) {
+            return Some((
+                (*bin).to_owned(),
+                prefix.iter().map(|s| (*s).to_owned()).collect(),
+            ));
+        }
+    }
+    None
+}
+
+fn run_standalone_ts_check(copied_ts_dir: &Path, errors: &mut Vec<String>) -> Result<()> {
+    let Some((bin, prefix_args)) = resolve_pnpm_launcher() else {
+        errors.push(
+            "standalone extraction requires `pnpm` (or `corepack` / `npx`) to verify kit/typescript"
+                .to_owned(),
+        );
+        return Ok(());
+    };
+
+    if copied_ts_dir.join("pnpm-lock.yaml").is_file() {
+        let install_status = Command::new(&bin)
+            .args(&prefix_args)
+            .args(["install", "--frozen-lockfile", "--prefer-offline"])
+            .current_dir(copied_ts_dir)
+            .status()
+            .context("failed to invoke pnpm install for standalone kit/typescript test")?;
+        if !install_status.success() {
+            errors.push(
+                "standalone extraction `pnpm install --frozen-lockfile` failed in kit/typescript"
+                    .to_owned(),
+            );
+            return Ok(());
+        }
+    }
+
+    let check_status = Command::new(&bin)
+        .args(&prefix_args)
+        .args(["run", "check"])
+        .current_dir(copied_ts_dir)
+        .status()
+        .context("failed to invoke pnpm run check for standalone kit/typescript test")?;
+    if !check_status.success() {
+        errors.push("standalone extraction `pnpm run check` failed in kit/typescript".to_owned());
+    }
+    Ok(())
 }
 
 fn check_skill_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<()> {

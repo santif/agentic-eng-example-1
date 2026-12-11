@@ -60,8 +60,9 @@ request into **one** primary track:
 - **No premature specialist jumps:** Never invoke phase specialists
   (`define-context`, `record-decision`, `model-concept`, `write-rule`,
   `model-operation`, `sync-contracts`, `design-domain`, `implement-service`,
-  `implement-adapter`, `add-building-block`, `attest`, `e2e`) as the first step
-  of an open request without selecting and following a track.
+  `implement-adapter`, `add-building-block`, `build-ui-kit`,
+  `implement-ui-feature`, `attest`, `e2e`) as the first step of an open request
+  without selecting and following a track.
 - **Zero double-gating:** One pre-edit impact analysis and at most one pre-edit
   human confirmation — never pause twice before the first edit.
 - **Escalate instead of patching specs silently:** If `fix-bug`,

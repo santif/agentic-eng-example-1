@@ -28,6 +28,8 @@ pub struct SpecCoverage {
     pub contracts: Vec<String>,
     pub rust_modules: Vec<String>,
     pub rust_test_modules: Vec<String>,
+    pub web_modules: Vec<String>,
+    pub web_features: Vec<String>,
     pub e2e_tests: Vec<String>,
     pub race_tests: Vec<String>,
     pub acceptance_tests: Vec<String>,
@@ -38,6 +40,8 @@ pub struct TraceReport {
     pub defined_ids: usize,
     pub contract_files_scanned: usize,
     pub rust_modules_scanned: usize,
+    pub web_modules_scanned: usize,
+    pub web_feature_files_scanned: usize,
     pub e2e_files_scanned: usize,
     pub race_files_scanned: usize,
     pub acceptance_files_scanned: usize,
@@ -71,6 +75,8 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
                     contracts: Vec::new(),
                     rust_modules: Vec::new(),
                     rust_test_modules: Vec::new(),
+                    web_modules: Vec::new(),
+                    web_features: Vec::new(),
                     e2e_tests: Vec::new(),
                     race_tests: Vec::new(),
                     acceptance_tests: Vec::new(),
@@ -81,6 +87,8 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
 
     let mut contract_files_scanned = 0usize;
     let mut rust_modules_scanned = 0usize;
+    let mut web_modules_scanned = 0usize;
+    let mut web_feature_files_scanned = 0usize;
     let mut e2e_files_scanned = 0usize;
     let mut race_files_scanned = 0usize;
     let mut acceptance_files_scanned = 0usize;
@@ -186,6 +194,109 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
                 for id in declared {
                     if let Some(entry) = coverage.get_mut(&id) {
                         push_unique(&mut entry.acceptance_tests, &rel);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3b. Scan web/ (when web_root is configured: TypeScript `@implements` and Gherkin `# Design:`)
+    if let Some(web_dir) = ws.web_dir() {
+        if !web_dir.is_dir() {
+            errors.push(format!(
+                "trace: configured web_root '{}' does not exist",
+                rel_display(&ws.root, &web_dir)
+            ));
+        } else {
+            let mut web_ts_records: Vec<(PathBuf, bool, Vec<String>)> = Vec::new();
+            for path in collect_web_files_with_exts(&web_dir, &["ts", "tsx"]) {
+                let rel = rel_display(&ws.root, &path);
+                if rel.ends_with(".d.ts") {
+                    continue;
+                }
+                web_modules_scanned += 1;
+                let is_test = is_web_test_file(&rel);
+                let declared =
+                    scan_tag_header(&path, &rel, "@implements", false, &defined.all, &mut errors)?;
+                if !is_test {
+                    for id in &declared {
+                        if let Some(entry) = coverage.get_mut(id) {
+                            push_unique(&mut entry.web_modules, &rel);
+                        }
+                    }
+                }
+                web_ts_records.push((path, is_test, declared));
+            }
+
+            let web_features = collect_web_files_with_exts(&web_dir, &["feature"]);
+            for path in &web_features {
+                web_feature_files_scanned += 1;
+                let rel = rel_display(&ws.root, path);
+                let declared =
+                    scan_tag_header(path, &rel, "# Design:", true, &defined.all, &mut errors)?;
+                for id in &declared {
+                    if let Some(entry) = coverage.get_mut(id) {
+                        push_unique(&mut entry.web_features, &rel);
+                    }
+                }
+
+                let content = fs::read_to_string(path)?;
+                let has_scenario = content.lines().any(|line| {
+                    let trimmed = line.trim_start();
+                    trimmed.starts_with("Scenario:")
+                        || trimmed.starts_with("Scenario Outline:")
+                        || trimmed.starts_with("Scenario Template:")
+                });
+                if !has_scenario {
+                    errors.push(format!(
+                        "trace: web feature {rel} defines no Scenario or Scenario Outline"
+                    ));
+                }
+
+                let feature_dir = path.parent().unwrap_or(&web_dir);
+                let dir_rel = rel_display(&ws.root, feature_dir);
+                let has_test_in_slice = web_ts_records
+                    .iter()
+                    .any(|(p, is_test, _)| *is_test && p.starts_with(feature_dir));
+                if !has_test_in_slice {
+                    errors.push(format!(
+                        "trace: web feature {rel} has no co-located test/steps file (*.steps.ts*, *.test.ts*, or *.spec.ts*) under {dir_rel}"
+                    ));
+                }
+
+                let slice_impl_ids: BTreeSet<&str> = web_ts_records
+                    .iter()
+                    .filter(|(p, is_test, _)| !*is_test && p.starts_with(feature_dir))
+                    .flat_map(|(_, _, ids)| ids.iter().map(String::as_str))
+                    .collect();
+                for id in &declared {
+                    if !slice_impl_ids.contains(id.as_str()) {
+                        errors.push(format!(
+                            "trace: web feature {rel} declares '{id}' in # Design: without a matching @implements in any implementation module under {dir_rel}"
+                        ));
+                    }
+                }
+            }
+
+            let apps_dir = web_dir.join("apps");
+            if apps_dir.is_dir()
+                && let Ok(entries) = fs::read_dir(&apps_dir)
+            {
+                let mut app_dirs: Vec<PathBuf> = entries
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.file_type().is_ok_and(|ft| ft.is_dir()))
+                    .map(|e| e.path())
+                    .collect();
+                app_dirs.sort();
+                for app_dir in app_dirs {
+                    if app_dir.join("src").is_dir() {
+                        let has_feature = web_features.iter().any(|f| f.starts_with(&app_dir));
+                        if !has_feature {
+                            errors.push(format!(
+                                "trace: web portal '{}' defines src/ without any Gherkin .feature specifications",
+                                rel_display(&ws.root, &app_dir)
+                            ));
+                        }
                     }
                 }
             }
@@ -323,6 +434,8 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
         defined_ids: defined.all.len(),
         contract_files_scanned,
         rust_modules_scanned,
+        web_modules_scanned,
+        web_feature_files_scanned,
         e2e_files_scanned,
         race_files_scanned,
         acceptance_files_scanned,
@@ -345,6 +458,43 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
 
 fn is_integration_test_rel(rel: &str) -> bool {
     rel.contains("/tests/") || rel.starts_with("tests/")
+}
+
+fn is_web_test_file(rel: &str) -> bool {
+    rel.ends_with(".test.ts")
+        || rel.ends_with(".test.tsx")
+        || rel.ends_with(".spec.ts")
+        || rel.ends_with(".spec.tsx")
+        || rel.ends_with(".steps.ts")
+        || rel.ends_with(".steps.tsx")
+        || rel.contains("/__tests__/")
+        || rel.contains("/e2e/")
+}
+
+fn should_skip_web_dir(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        matches!(
+            n,
+            "node_modules" | "dist" | "build" | "coverage" | ".turbo" | ".vite" | "target" | ".git"
+        )
+    })
+}
+
+fn collect_web_files_with_exts(root: &Path, exts: &[&str]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|e| !should_skip_web_dir(e.path()))
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| exts.contains(&ext))
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 fn push_unique(list: &mut Vec<String>, item: &str) {
@@ -509,7 +659,10 @@ fn scan_tag_header(
     }
     let declared: Vec<String> = matching_lines
         .into_iter()
-        .flat_map(|rest| rest.split([',', ' ']))
+        .flat_map(|rest| {
+            let without_close = rest.split("*/").next().unwrap_or(rest);
+            without_close.split([',', ' '])
+        })
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)

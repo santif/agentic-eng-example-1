@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::Result;
 use regex::Regex;
@@ -102,6 +102,17 @@ pub fn check_invariants(ws: &WorkspacePaths) -> Result<Vec<String>> {
             errors.push(format!(
                 "invariants: configured compose file '{}' does not exist",
                 compose_rel.display()
+            ));
+        }
+    }
+
+    if let Some(web_dir) = ws.web_dir() {
+        if web_dir.is_dir() {
+            check_web_invariants(ws, &web_dir, &mut errors)?;
+        } else {
+            errors.push(format!(
+                "invariants: configured web_root '{}' does not exist",
+                web_dir.display()
             ));
         }
     }
@@ -537,6 +548,318 @@ fn check_compose(ws: &WorkspacePaths, path: &Path, errors: &mut Vec<String>) -> 
                     errors.push(format!(
                         "invariants: compose service '{svc_name}' publishes non-localhost port {entry:?} (must bind 127.0.0.1)"
                     ));
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn should_skip_web_dir(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        matches!(
+            n,
+            "node_modules" | "dist" | "build" | "coverage" | ".turbo" | ".vite" | "target" | ".git"
+        )
+    })
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(Component::ParentDir);
+                }
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
+fn is_web_test_path(rel: &str) -> bool {
+    rel.ends_with(".test.ts")
+        || rel.ends_with(".test.tsx")
+        || rel.ends_with(".spec.ts")
+        || rel.ends_with(".spec.tsx")
+        || rel.ends_with(".steps.ts")
+        || rel.ends_with(".steps.tsx")
+        || rel.contains("/__tests__/")
+        || rel.contains("/e2e/")
+}
+
+fn strip_js_and_css_comments_preserving_lines(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+
+    while i < bytes.len() {
+        if let Some(q) = quote {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i] as char);
+                out.push(bytes[i + 1] as char);
+                i += 2;
+                continue;
+            }
+            if bytes[i] == q {
+                quote = None;
+            }
+            let ch = src[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if matches!(bytes[i], b'"' | b'\'' | b'`') {
+            quote = Some(bytes[i]);
+            out.push(bytes[i] as char);
+            i += 1;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        let ch = src[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn check_web_invariants(
+    ws: &WorkspacePaths,
+    web_dir: &Path,
+    errors: &mut Vec<String>,
+) -> Result<()> {
+    let apps_dir = web_dir.join("apps");
+    if !apps_dir.is_dir() {
+        return Ok(());
+    }
+
+    let mut portals: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for entry in fs::read_dir(&apps_dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with('.') {
+                portals.insert(name, entry.path());
+            }
+        }
+    }
+
+    let mut pkg_to_portal: BTreeMap<String, String> = BTreeMap::new();
+    let mut portal_pkgs: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    for (portal, dir) in &portals {
+        let pkg_path = dir.join("package.json");
+        if pkg_path.is_file() {
+            let content = fs::read_to_string(&pkg_path)?;
+            match serde_json::from_str::<serde_json::Value>(&content) {
+                Ok(val) => {
+                    if let Some(pkg_name) = val.get("name").and_then(serde_json::Value::as_str) {
+                        pkg_to_portal.insert(pkg_name.to_owned(), portal.clone());
+                    }
+                    portal_pkgs.insert(portal.clone(), val);
+                }
+                Err(err) => {
+                    let rel = pkg_path
+                        .strip_prefix(&ws.root)
+                        .unwrap_or(&pkg_path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    errors.push(format!("invariants: invalid JSON in {rel}: {err}"));
+                }
+            }
+        }
+    }
+
+    let norm_services = ws.services_dir().map(|p| normalize_lexical_path(&p));
+    let norm_portals: BTreeMap<String, PathBuf> = portals
+        .iter()
+        .map(|(k, v)| (k.clone(), normalize_lexical_path(v)))
+        .collect();
+
+    // 1. Check portal package.json dependencies
+    for (portal, val) in &portal_pkgs {
+        let portal_dir = &portals[portal];
+        let pkg_rel = portal_dir
+            .join("package.json")
+            .strip_prefix(&ws.root)
+            .unwrap_or(portal_dir)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if let Some(obj) = val.as_object() {
+            for section in [
+                "dependencies",
+                "devDependencies",
+                "peerDependencies",
+                "optionalDependencies",
+            ] {
+                let Some(deps) = obj.get(section).and_then(serde_json::Value::as_object) else {
+                    continue;
+                };
+                for (dep_name, spec_val) in deps {
+                    if let Some(other_portal) = pkg_to_portal.get(dep_name)
+                        && other_portal != portal
+                    {
+                        errors.push(format!(
+                            "invariants: {pkg_rel}: web portal '{portal}' must not depend on sibling portal package '{dep_name}'"
+                        ));
+                    }
+                    if let Some(spec) = spec_val.as_str() {
+                        let trimmed = spec.trim();
+                        let raw_path = trimmed
+                            .strip_prefix("file:")
+                            .or_else(|| trimmed.strip_prefix("link:"))
+                            .or_else(|| trimmed.strip_prefix("portal:"))
+                            .or_else(|| {
+                                if trimmed.starts_with('.') || trimmed.starts_with('/') {
+                                    Some(trimmed)
+                                } else {
+                                    None
+                                }
+                            });
+                        if let Some(p) = raw_path {
+                            let resolved = normalize_lexical_path(&portal_dir.join(p));
+                            for (other_portal, norm_other) in &norm_portals {
+                                if other_portal != portal && resolved.starts_with(norm_other) {
+                                    errors.push(format!(
+                                        "invariants: {pkg_rel}: web portal '{portal}' dependency '{dep_name}' ('{trimmed}') crosses into sibling portal '{other_portal}'"
+                                    ));
+                                }
+                            }
+                            if let Some(ref srv) = norm_services
+                                && resolved.starts_with(srv)
+                            {
+                                errors.push(format!(
+                                    "invariants: {pkg_rel}: web portal '{portal}' dependency '{dep_name}' ('{trimmed}') must not reference services_root"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Check portal TS/TSX imports and Design-System token discipline
+    let import_from_re = Regex::new(
+        r#"(?:\bfrom\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\))"#,
+    )
+    .expect("valid import regex");
+    let arbitrary_color_re = Regex::new(
+        r#"(?:bg|text|border|ring|fill|stroke|from|via|to|outline|decoration|accent|caret|divide|placeholder|shadow)-\[(?:#[0-9a-fA-F]{3,8}|rgba?\(|hsla?\(|oklch\()[^\]]*\]"#,
+    )
+    .expect("valid arbitrary color regex");
+    let inline_hex_style_re = Regex::new(
+        r##"(?:color|background(?:Color)?|border(?:Color|Top|Right|Bottom|Left)?|outline(?:Color)?|boxShadow|textShadow|fill|stroke)\s*:\s*['"`][^'"`\n]*#[0-9a-fA-F]{3,8}\b"##,
+    )
+    .expect("valid inline style hex regex");
+    let css_hex_re = Regex::new(r#":\s*[^;\n]*#[0-9a-fA-F]{3,8}\b"#).expect("valid css hex regex");
+
+    for (portal, portal_dir) in &portals {
+        let src_dir = portal_dir.join("src");
+        for entry in WalkDir::new(portal_dir)
+            .into_iter()
+            .filter_entry(|e| !should_skip_web_dir(e.path()))
+        {
+            let entry = entry?;
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.into_path();
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            if !matches!(ext, "ts" | "tsx" | "css") {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(&ws.root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let raw = fs::read_to_string(&path)?;
+            let stripped = strip_js_and_css_comments_preserving_lines(&raw);
+            let file_parent = path.parent().unwrap_or(portal_dir);
+
+            if matches!(ext, "ts" | "tsx") {
+                for (idx, line) in stripped.lines().enumerate() {
+                    let line_no = idx + 1;
+                    for cap in import_from_re.captures_iter(line) {
+                        let Some(spec_match) =
+                            cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3))
+                        else {
+                            continue;
+                        };
+                        let spec = spec_match.as_str();
+                        for (pkg_name, other_portal) in &pkg_to_portal {
+                            if other_portal != portal
+                                && (spec == pkg_name || spec.starts_with(&format!("{pkg_name}/")))
+                            {
+                                errors.push(format!(
+                                    "invariants: {rel}:{line_no}: web portal '{portal}' must not import sibling portal package '{spec}'"
+                                ));
+                            }
+                        }
+                        if spec.starts_with('.') {
+                            let resolved = normalize_lexical_path(&file_parent.join(spec));
+                            for (other_portal, norm_other) in &norm_portals {
+                                if other_portal != portal && resolved.starts_with(norm_other) {
+                                    errors.push(format!(
+                                        "invariants: {rel}:{line_no}: web portal '{portal}' must not import from sibling portal '{other_portal}' ('{spec}')"
+                                    ));
+                                }
+                            }
+                            if let Some(ref srv) = norm_services
+                                && resolved.starts_with(srv)
+                            {
+                                errors.push(format!(
+                                    "invariants: {rel}:{line_no}: web portal '{portal}' must not import directly from services_root ('{spec}')"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if path.starts_with(&src_dir) && !is_web_test_path(&rel) {
+                for (idx, line) in stripped.lines().enumerate() {
+                    let line_no = idx + 1;
+                    if let Some(m) = arbitrary_color_re.find(line) {
+                        errors.push(format!(
+                            "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of arbitrary color utility '{}'",
+                            m.as_str()
+                        ));
+                    }
+                    if matches!(ext, "ts" | "tsx") && inline_hex_style_re.is_match(line) {
+                        errors.push(format!(
+                            "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of hardcoded inline hex color"
+                        ));
+                    }
+                    if ext == "css" && css_hex_re.is_match(line) {
+                        errors.push(format!(
+                            "invariants: {rel}:{line_no}: portal stylesheet must use semantic design-system tokens instead of hardcoded hex color"
+                        ));
+                    }
                 }
             }
         }

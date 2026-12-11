@@ -39,12 +39,16 @@ bloat when the Knowledge Bundle (`<kb_root>/`) and machine-readable contracts
        zero-container in-memory / golden-sample integration test.
      - External I/O transport, container startup, or multi-process race ->
        adapter mock test and/or live scenario via `e2e`.
-     - Project-agnostic `<kit_root>/` crate or `specctl` validator -> synthetic
-       unit test inside `<kit_root>/` (following `add-building-block` purity rules).
+     - Portal macro-component, navigation, or refusal rendering under `<web_root>/` ->
+       failing Gherkin scenario / step test backed by `<contracts_root>/samples/`
+       via `implement-ui-feature`.
+     - Project-agnostic `<kit_root>/` crate, TypeScript UI primitive (`build-ui-kit`),
+       or `specctl` validator -> synthetic unit test inside `<kit_root>/`
+       (following `add-building-block` / `build-ui-kit` purity rules).
 3. **Apply the root-cause fix at the owning layer (Green):**
    - Load and obey the layer invariants of the owning specialist skill
-     (`design-domain`, `implement-service`, `implement-adapter`, or
-     `add-building-block`).
+     (`design-domain`, `implement-service`, `implement-adapter`,
+     `implement-ui-feature`, `build-ui-kit`, or `add-building-block`).
    - Keep `//! @implements ...` headers accurate on every touched module.
    - If persistence tables or constraints need correction, add a **new
      forward-only SQL migration** `NNNN_<description>.sql` (never edit an
