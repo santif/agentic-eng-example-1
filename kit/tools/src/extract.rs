@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -17,6 +18,9 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
 
     // 1. Purity check: zero forbidden project terms or ID prefixes inside kit/
     check_purity(&kit_dir, ws, &mut errors)?;
+
+    // 1b. Skill manifest check: valid single-line portable frontmatter on every kit/skills/*/SKILL.md
+    check_skill_manifests(&kit_dir, &mut errors)?;
 
     // 2. Self-contained Rust Cargo.toml check (no `.workspace = true`)
     let (rust_lib_crates, has_tools) = check_cargo_manifests(&kit_dir, &mut errors)?;
@@ -289,4 +293,145 @@ fn should_skip_dir(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| matches!(n, "target" | "build" | ".git"))
+}
+
+fn check_skill_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<()> {
+    let skills_dir = kit_dir.join("skills");
+    if !skills_dir.is_dir() {
+        return Ok(());
+    }
+
+    for entry in fs::read_dir(&skills_dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let dir_name = entry.file_name().to_string_lossy().into_owned();
+        if dir_name.starts_with('.') {
+            continue;
+        }
+        let skill_md = entry.path().join("SKILL.md");
+        let rel = format!("kit/skills/{dir_name}/SKILL.md");
+        if !skill_md.is_file() {
+            errors.push(format!("{rel}: missing SKILL.md in skill directory"));
+            continue;
+        }
+        let content = fs::read_to_string(&skill_md)?;
+        let normalized = content.replace("\r\n", "\n");
+        let Some(after_open) = normalized.strip_prefix("---\n") else {
+            errors.push(format!(
+                "{rel}: missing opening YAML frontmatter delimiter `---`"
+            ));
+            continue;
+        };
+        let Some((fm_block, _body)) = after_open.split_once("\n---\n") else {
+            errors.push(format!(
+                "{rel}: missing closing YAML frontmatter delimiter `---`"
+            ));
+            continue;
+        };
+
+        let mut seen_keys = BTreeSet::new();
+        let mut has_desc_syntax_error = false;
+
+        for (idx, line) in fm_block.lines().enumerate() {
+            let line_no = idx + 2;
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if line.starts_with(' ') || line.starts_with('\t') {
+                errors.push(format!(
+                    "{rel}:{line_no}: multi-line or indented frontmatter values are forbidden for cross-agent compatibility; use single-line `description: \"...\"`"
+                ));
+                continue;
+            }
+            let Some((raw_key, raw_val)) = line.split_once(':') else {
+                errors.push(format!("{rel}:{line_no}: malformed frontmatter line"));
+                continue;
+            };
+            let key = raw_key.trim();
+            if key.is_empty() {
+                errors.push(format!("{rel}:{line_no}: malformed frontmatter line"));
+                continue;
+            }
+            if !seen_keys.insert(key.to_owned()) {
+                errors.push(format!(
+                    "{rel}:{line_no}: duplicate frontmatter key `{key}`"
+                ));
+            }
+            let val = raw_val.trim();
+            if key == "description" {
+                if matches!(val, ">-" | ">" | "|" | "|-" | ">+" | "|+") {
+                    has_desc_syntax_error = true;
+                    errors.push(format!(
+                        "{rel}:{line_no}: block scalar `description: {val}` breaks line-oriented skill loaders; use single-line double-quoted `description: \"...\"`"
+                    ));
+                } else if !is_valid_single_line_double_quoted(val) {
+                    has_desc_syntax_error = true;
+                    errors.push(format!(
+                        "{rel}:{line_no}: `description` must be a properly escaped single-line double-quoted string (`description: \"...\"`)"
+                    ));
+                }
+            }
+        }
+
+        let parsed_yaml = match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(fm_block) {
+            Ok(v) => v,
+            Err(err) => {
+                errors.push(format!("{rel}: invalid YAML frontmatter: {err}"));
+                continue;
+            }
+        };
+        let Some(map) = parsed_yaml.as_mapping() else {
+            errors.push(format!("{rel}: YAML frontmatter must be a mapping"));
+            continue;
+        };
+
+        match map.get(serde_yaml_ng::Value::String("name".to_owned())) {
+            Some(serde_yaml_ng::Value::String(n)) if n == &dir_name => {}
+            Some(serde_yaml_ng::Value::String(n)) => errors.push(format!(
+                "{rel}: frontmatter `name: {n}` does not match directory name `{dir_name}`"
+            )),
+            Some(_) => errors.push(format!("{rel}: frontmatter `name` must be a string")),
+            None => errors.push(format!("{rel}: missing `name` in frontmatter")),
+        }
+
+        if !has_desc_syntax_error {
+            match map.get(serde_yaml_ng::Value::String("description".to_owned())) {
+                Some(serde_yaml_ng::Value::String(d))
+                    if !d.trim().is_empty() && d.chars().count() <= 1024 => {}
+                Some(serde_yaml_ng::Value::String(d)) if d.trim().is_empty() => {
+                    errors.push(format!("{rel}: `description` must not be empty"));
+                }
+                Some(serde_yaml_ng::Value::String(d)) => errors.push(format!(
+                    "{rel}: `description` exceeds 1024 characters ({} chars)",
+                    d.chars().count()
+                )),
+                Some(_) => errors.push(format!("{rel}: `description` must be a string")),
+                None => errors.push(format!("{rel}: missing valid `description` in frontmatter")),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_valid_single_line_double_quoted(val: &str) -> bool {
+    let bytes = val.as_bytes();
+    if bytes.len() < 2 || bytes[0] != b'"' {
+        return false;
+    }
+    let mut escaped = false;
+    for (idx, ch) in val[1..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return 1 + idx + ch.len_utf8() == val.len();
+        }
+    }
+    false
 }

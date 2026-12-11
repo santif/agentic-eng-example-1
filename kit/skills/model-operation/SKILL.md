@@ -1,10 +1,6 @@
 ---
 name: model-operation
-description: >-
-  Create or update Use Case, Reaction Catalog, Event Catalog, and Requirement
-  Set documents in the OKF v0.3 knowledge bundle with stage behavior matrices
-  and closed bidirectional traceability. Use when introducing or changing
-  commands, queries, scheduled actions, event reactions, or published events.
+description: "Phase-1 KB specialist (invoked via flow -> add-requirement or explicit /model-operation): create or update Use Case, Reaction Catalog, Event Catalog, and Requirement Set documents in <kb_root>/ with stage behavior matrices and closed bidirectional traceability. Do not trigger directly as initial entry point for open requests before routing via flow."
 ---
 
 # Model Operation
@@ -12,10 +8,18 @@ description: >-
 Author or update behavioral specifications in `<kb_root>/use-cases/`,
 `<kb_root>/reactions/`, `<kb_root>/events/`, and `<kb_root>/requirements/`.
 
+## Entry Contract
+
+- Phase-1 Knowledge Bundle specialist orchestrated by `add-requirement` after
+  `flow` + `assess-impact` approval (unless explicitly named by the user).
+- If a request spans contracts or Rust implementation, route via `flow` first so
+  `sync-contracts`, `design-domain`, `implement-service`, and `attest` run in
+  order.
+
 ## Inputs to Read
 
 - `project.toml` — bounded contexts, codes, `has_http`, `publishes_events`, and `topic_tags`.
-- `kit/kb-profile/profile.toml` — allowed `operation_kinds`, `triggers`, `validation_modes`, required extensions, and required sections.
+- `<kit_root>/kb-profile/profile.toml` — allowed `operation_kinds`, `triggers`, `validation_modes`, required extensions, and required sections.
 - `<kb_root>/CONVENTIONS.md`, `<kb_root>/use-cases/index.md`, `<kb_root>/reactions/index.md`, `<kb_root>/events/index.md`, and `<kb_root>/requirements/index.md`.
 - Affected rules under `<kb_root>/rules/` and concepts under `<kb_root>/concepts/`.
 

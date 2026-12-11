@@ -1,15 +1,25 @@
 ---
 name: assess-impact
-description: >-
-  Analyze a proposed requirement or change in read-only mode by querying the
-  knowledge bundle graph and specctl traceability report, classifying the
-  change, and producing a bounded slice impact map. Use before editing any
-  layer so subsequent skills load only the relevant contexts and files.
+description: "Read-only impact and blast-radius analyzer invoked by flow before any mutating track (add-requirement, fix-bug, safe-refactor) or for standalone blast-radius impact spikes. Queries the KB graph and specctl traceability index to bound affected contexts, files, and skills. Never edits repository files; do not use for simple conceptual or rule Q&A explanations."
 ---
 
 # Assess Impact
 
 Perform a strictly read-only impact analysis before any edits are made.
+
+## Entry Contract
+
+- Invoked automatically as the read-only triage step of `flow` before mutating
+  tracks, or directly when the user asks a pure impact question (*"what would
+  changing X affect?"*).
+- Supports two execution depths so there is **only one** impact analysis pass:
+  - **Full slice mode** (for `add-requirement`, feature retirement, or standalone
+    spikes): full multi-layer classification across KB, contracts, Rust crates,
+    migrations, adapters, and cross-context races.
+  - **Focused blast-radius mode** (for `fix-bug` and `safe-refactor`): refresh
+    `specctl trace`, verify that `<kb_root>/` and `<contracts_root>/` require
+    zero semantic changes (flagging escalation to `add-requirement` if they do),
+    and list only the affected crates, modules, and regression tests.
 
 ## Inputs to Read
 

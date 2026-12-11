@@ -1,19 +1,23 @@
 ---
 name: model-concept
-description: >-
-  Create or update a classified Noun Concept document in the OKF v0.3 knowledge
-  bundle with its x-spec-concept-kind, owning bounded context, structure, and
-  stage property tables. Use when introducing or refining domain vocabulary.
+description: "Phase-1 KB specialist (invoked via flow -> add-requirement or explicit /model-concept): create or update a classified Noun Concept document in <kb_root>/concepts/ with x-spec-concept-kind, owning bounded context, structure, and stage property tables. Do not use as initial entry point for open requests before routing via flow."
 ---
 
 # Model Concept
 
 Author or evolve a `Noun Concept` document under `<kb_root>/concepts/`.
 
+## Entry Contract
+
+- Phase-1 Knowledge Bundle specialist orchestrated by `add-requirement` after
+  `flow` + `assess-impact` approval (unless explicitly named by the user).
+- Owns declarative domain nouns only; invariants belong to `write-rule`,
+  operations/events to `model-operation`, and Rust ADTs to `design-domain`.
+
 ## Inputs to Read
 
 - `project.toml` — valid context names (`[contexts.*]`), `shared_owner`, and `topic_tags`.
-- `kit/kb-profile/profile.toml` — allowed `concept_kinds`, canonical frontmatter key order, required extensions, and required sections.
+- `<kit_root>/kb-profile/profile.toml` — allowed `concept_kinds`, canonical frontmatter key order, required extensions, and required sections.
 - `<kb_root>/CONVENTIONS.md` and `<kb_root>/concepts/index.md`.
 - Target bounded context doc `<kb_root>/contexts/<context>.md` and related existing concept docs.
 

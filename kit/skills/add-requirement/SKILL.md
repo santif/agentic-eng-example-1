@@ -1,18 +1,22 @@
 ---
 name: add-requirement
-description: >-
-  Orchestrate a new requirement or behavior change end to end across the
-  knowledge bundle, machine-readable contracts, Rust DMMF domain and service
-  crates, verification suites, and deterministic attestation with human
-  checkpoints between phases. Use when adding or modifying domain behavior
-  across multiple layers of the repository.
+description: "Internal multi-layer specification-to-attestation track orchestrated via flow (or explicit /add-requirement) for new business requirements, domain behavior or contract changes, and feature deprecations/retirements across <kb_root>/, <contracts_root>/, <services_root>/, <tests_root>/, and <kb_root>/computations/ with human checkpoints. Do not use for implementation-only bugfixes (use fix-bug), behavior-preserving refactors (use safe-refactor), PR/CI tasks, or releases."
 ---
 
 # Add Requirement
 
-Orchestrate a business requirement from discovery to verified delivery using
-the repository's specialized skills, without ad-hoc edits outside the skill
-chain.
+Orchestrate a business requirement, behavior change, or feature deprecation
+from discovery to verified delivery using the repository's phase-specialist
+skills, without ad-hoc edits outside the skill chain.
+
+## Entry Contract
+
+- Selected by `flow` when a request adds, modifies, or retires domain behavior,
+  business rules, or wire/data contracts across layers (or invoked directly via
+  `/add-requirement`).
+- **Not for:** defects where `<kb_root>/` and `<contracts_root>/` are already
+  accurate (`fix-bug`), structural code cleanups (`safe-refactor`), or PR/CI/release
+  operations (`open-pr`, `review-pr`, `triage-ci`, `release`).
 
 ## Bootstrap
 
@@ -41,9 +45,14 @@ observed, and open decisions before continuing.
 
 ### Phase 0 — Impact Analysis (read-only)
 
-1. Run `assess-impact` to classify the requirement, locate affected bounded
-   contexts and specification IDs via `specctl trace`, and draft a bounded
-   impact plan listing exact files and skills to invoke.
+> **Unified router handoff (zero double-gating):** If `flow` already executed
+> `assess-impact` and obtained explicit human approval on the bounded impact
+> plan in the current session, treat **Checkpoint 1 as satisfied** and proceed
+> directly to **Phase 1**.
+
+1. Otherwise, run `assess-impact` (full slice mode) to classify the change,
+   locate affected bounded contexts and specification IDs via `specctl trace`,
+   and draft a bounded impact plan listing exact files and skills to invoke.
 2. **MANDATORY CHECKPOINT 1:** Stop before modifying any file. Present the
    bounded impact map, scope assumptions, and skill chain, and wait for human
    confirmation.
@@ -97,7 +106,7 @@ cargo run --quiet --package specctl -- contracts check
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 cargo run --quiet --package specctl -- contracts check
 cargo run --quiet --package specctl -- trace
@@ -128,14 +137,50 @@ cargo run --quiet --package specctl -- invariants
 7. **Final commit and clean-tree attestation (`attest` finalization):** only
    after Checkpoint 3 approval:
    - Commit the clean changes.
-   - Run full clean-tree attestation (`make attest-all`). It verifies every
-     receipt against `HEAD` and leaves nothing to commit.
+   - When Docker is available locally, run full clean-tree attestation
+     (`rm -rf target/receipts && make up && make attest-all && make down`),
+     verifying every receipt against `HEAD` and tearing down containers cleanly.
+     When Docker is unavailable locally, run `make attest-rules` locally and
+     verify the full live `attestations` job in remote CI.
 8. **Optional human verification (`okf-verify`):** when a human reviewer is
    ready to sign off `human:<id>` and promote reviewed documents to
-   `status: stable`.
+   `status: stable`. Because promoting `status: draft` -> `status: stable` on
+   any attested subject or computation updates SHA-256 hashes and advances
+   `HEAD`, commit the approved `okf-verify` stamps + `<kb_root>/log.md` and
+   refresh clean-tree attestation receipts (`rm -rf target/receipts && make up && make attest-all && make down`,
+   or `make attest-rules` + remote CI `attestations` without local Docker).
+
+## Deprecation and Retirement Mode
+
+When `flow` routes a feature, endpoint, event, reaction, or rule retirement here,
+follow the same 4 phases and 3 human checkpoints with closed-world cleanup:
+
+1. **Phase 0 (`assess-impact`):** Enumerate every inbound and outbound reference
+   in `target/traceability.json` and across markdown/feature links (`contexts/`,
+   `concepts/`, `overview/`, rules, operations, requirement tables,
+   OpenAPI/external/edge routes, event producers/consumers, golden samples,
+   `@implements` headers, rule-executor bindings, E2E/race computations, and
+   `<tests_root>/acceptance/features/*.feature` `# Design:` headers).
+2. **Phase 1 (`<kb_root>/`):** Mark superseded ADRs `status: deprecated` with
+   `superseded_by`, update `<kb_root>/{contexts,concepts,overview}/*.md` so zero
+   dangling links remain, retire or re-scope any downstream `Business Rule` left
+   with zero operations in `# Applies in`, and update `# Rules applied`,
+   `Requirement Set` tables, directory `index.md` files, and `<kb_root>/log.md`
+   (stripping stale `verified:` entries whenever refreshing `generated.at`).
+3. **Phase 2 (`sync-contracts`):** Remove retired routes from OpenAPI,
+   `<contracts_root>/external/`, and `edge.yaml`, update `refusals.yaml` / event
+   schemas / `data/<context>.yaml`, and delete obsolete payloads from
+   `<contracts_root>/samples/manifest.json` and `<tests_root>/fixtures/`.
+4. **Phases 3–4 (`design-domain` -> `implement-service` -> `attest` -> `e2e` -> `check-drift` -> `review-change`):**
+   Remove retired domain/application/presentation code and `@implements` tags,
+   use **new forward-only SQL migrations** if retiring database columns/tables
+   (never edit historical migrations), update the deterministic rule executor,
+   `<kb_root>/computations/`, `<tests_root>/e2e/`, `<tests_root>/races/`, and
+   `<tests_root>/acceptance/features/*.feature` (`# Design:` headers and retired
+   scenarios), and verify zero dangling IDs via `make check`.
 
 ## Completion Criteria
 
 - Every touched layer passed its own gate and was modified through its owning skill.
 - `make check` and `specctl check` exit `0` with zero errors.
-- No manual edits sit outside the skill chain, and no domain vocabulary leaked into `kit/`.
+- No manual edits sit outside the skill chain, and no domain vocabulary leaked into `<kit_root>/`.

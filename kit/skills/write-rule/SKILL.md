@@ -1,20 +1,24 @@
 ---
 name: write-rule
-description: >-
-  Author or update an atomic Business Rule document in the OKF v0.3 knowledge
-  bundle with exhaustive boundary # Examples tables and bidirectional operation
-  traceability. Use when adding or modifying domain invariants, constraints,
-  classifications, or derivations.
+description: "Phase-1 KB specialist (invoked via flow -> add-requirement or explicit /write-rule): author or update an atomic Business Rule document in <kb_root>/rules/ with exhaustive boundary Examples tables and bidirectional operation traceability. Do not trigger directly on open feature or bug requests before routing via flow."
 ---
 
 # Write Rule
 
 Author or evolve an atomic `Business Rule` document under `<kb_root>/rules/`.
 
+## Entry Contract
+
+- Phase-1 Knowledge Bundle specialist orchestrated by `add-requirement` after
+  `flow` + `assess-impact` approval (unless explicitly named by the user).
+- If the request is an open feature change or bug report, route through `flow`
+  first so downstream contracts, Rust domain tests, and `attest` bindings are
+  never skipped.
+
 ## Inputs to Read
 
 - `project.toml` — bounded context codes (`[contexts.*.code]`), `general_code`, and `topic_tags`.
-- `kit/kb-profile/profile.toml` — allowed `rule_kinds`, `rule_scopes`, required sections, and frontmatter schema.
+- `<kit_root>/kb-profile/profile.toml` — allowed `rule_kinds`, `rule_scopes`, required sections, and frontmatter schema.
 - `<kb_root>/CONVENTIONS.md` and `<kb_root>/rules/index.md` (to allocate the next 3-digit ID `BR-<CTX>-<NNN>`).
 - Referenced concepts under `<kb_root>/concepts/` and operations under `<kb_root>/use-cases/` or `<kb_root>/reactions/`.
 
@@ -47,5 +51,5 @@ cargo run --quiet --package specctl -- profile check
 ## Handoff
 
 Invoke `model-operation` to wire `# Rules applied` and functional requirements,
-then later `attest` to bind every `# Examples` row into the deterministic rule
-executor.
+then `sync-contracts`, `design-domain` / `implement-service`, and `attest` to
+bind every `# Examples` row into the deterministic rule executor.
