@@ -14,8 +14,9 @@ use crate::frontmatter::FieldValue;
 use crate::markdown;
 use crate::okf;
 use crate::web_common::{
-    extract_module_specifiers, extract_runtime_value_bindings, is_js_or_ts_ext, is_web_test_file,
-    mask_js_string_literals, should_skip_artifact_dir, strip_js_comments_jsx_safe,
+    extract_module_specifiers, extract_runtime_value_bindings, find_balanced_paren_end,
+    is_js_or_ts_ext, is_web_test_file, is_web_test_or_support_file, mask_js_string_literals,
+    matches_clean_pkg_or_subpath, should_skip_artifact_dir, strip_js_comments_jsx_safe,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,6 +47,7 @@ pub struct TraceReport {
     pub rust_modules_scanned: usize,
     pub web_modules_scanned: usize,
     pub web_feature_files_scanned: usize,
+    pub web_no_http_scenarios: Vec<String>,
     pub e2e_files_scanned: usize,
     pub race_files_scanned: usize,
     pub acceptance_files_scanned: usize,
@@ -93,6 +95,7 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
     let mut rust_modules_scanned = 0usize;
     let mut web_modules_scanned = 0usize;
     let mut web_feature_files_scanned = 0usize;
+    let mut web_no_http_scenarios = Vec::new();
     let mut e2e_files_scanned = 0usize;
     let mut race_files_scanned = 0usize;
     let mut acceptance_files_scanned = 0usize;
@@ -213,6 +216,7 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
             &mut coverage,
             &mut web_modules_scanned,
             &mut web_feature_files_scanned,
+            &mut web_no_http_scenarios,
             &mut errors,
         )?;
     }
@@ -350,6 +354,7 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
         rust_modules_scanned,
         web_modules_scanned,
         web_feature_files_scanned,
+        web_no_http_scenarios,
         e2e_files_scanned,
         race_files_scanned,
         acceptance_files_scanned,
@@ -404,6 +409,7 @@ fn collect_web_feature_files(root: &Path) -> Vec<PathBuf> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_web_traceability(
     ws: &WorkspacePaths,
     web_dir: &Path,
@@ -411,6 +417,7 @@ fn check_web_traceability(
     coverage: &mut BTreeMap<String, SpecCoverage>,
     web_modules_scanned: &mut usize,
     web_feature_files_scanned: &mut usize,
+    web_no_http_scenarios: &mut Vec<String>,
     errors: &mut Vec<String>,
 ) -> Result<()> {
     let web_rel = rel_display(&ws.root, web_dir);
@@ -453,11 +460,18 @@ fn check_web_traceability(
     let module_mock_re =
         Regex::new(r"(?s)\b(?:vi|jest)\s*\.\s*(?:mock|doMock)\s*\(").expect("valid module mock");
     let global_http_override_re = Regex::new(
-        r#"(?s)(?:\b(?:vi|jest)\s*\.\s*stubGlobal\s*\(\s*['"`](?:fetch|XMLHttpRequest)['"`]|\.\s*(?:fetch|XMLHttpRequest)\s*=(?:[^=]|$)|\[\s*['"`](?:fetch|XMLHttpRequest)['"`]\s*\]\s*=(?:[^=]|$)|\b(?:Object\s*\.\s*defineProperty|Reflect\s*\.\s*set)\s*\([^,\n]+,\s*['"`](?:fetch|XMLHttpRequest)['"`]|\bObject\s*\.\s*(?:assign|defineProperties)\s*\([^;]*?\b(?:fetch|XMLHttpRequest)\s*:)"#,
+        r#"(?s)(?:\b(?:vi|jest)\s*\.\s*stubGlobal\s*\(|\.\s*(?:fetch|XMLHttpRequest)\s*(?:(?:\?\?|\|\||&&)=|=(?:[^=>]|$))|\b(?:fetch|XMLHttpRequest)\s*(?:\?\?|\|\||&&)=|\[\s*['"`](?:fetch|XMLHttpRequest)['"`]\s*\]\s*(?:(?:\?\?|\|\||&&)=|=(?:[^=>]|$))|\b(?:globalThis|window|self|global)\b(?:\s+as\s+[^)\n;={]+)?\s*\)?\s*\[[^\]]+\]\s*(?:(?:\?\?|\|\||&&)=|=(?:[^=>]|$))|\b(?:Object\s*\.\s*defineProperty|Reflect\s*\.\s*set)\s*\([^,\n]+,\s*['"`](?:fetch|XMLHttpRequest)['"`])"#,
     )
     .expect("valid global http override regex");
+    let object_assign_start_re = Regex::new(r"\bObject\s*\.\s*(?:assign|defineProperties)\s*\(")
+        .expect("valid Object.assign start regex");
+    let http_prop_key_re =
+        Regex::new(r"(?s)\b(?:fetch|XMLHttpRequest)\s*:").expect("valid http prop key regex");
+    let bare_test_fetch_assign_re =
+        Regex::new(r"(?m)(?:^|[;])\s*(?:fetch|XMLHttpRequest)\s*=(?:[^=>]|$)")
+            .expect("valid bare test fetch assign regex");
     let cache_or_fake_data_re = Regex::new(
-        r"(?s)(?:\b(?:setQueryData|setQueriesData)\s*(?:<[^>]*>)?\s*\(|\b(?:mockResolvedValue(?:Once)?|mockRejectedValue(?:Once)?|mockReturnValue(?:Once)?)\s*\(\s*(?:[\[{]|Promise\s*\.)|\bmockImplementation(?:Once)?\s*\(|\b(?:vi|jest)\s*\.\s*fn\s*(?:<[^>]*>)?\s*\(\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z0-9_$]+)\s*=>\s*(?:\(\s*\{|\{|\[|Promise\s*\.))",
+        r"(?s)(?:\b(?:setQueryData|setQueriesData)\s*(?:<[^>]*>)?\s*\(|\b(?:mockResolvedValue(?:Once)?|mockRejectedValue(?:Once)?|mockImplementation(?:Once)?)\s*(?:<[^>]*>)?\s*\(|\b[A-Za-z0-9_$]+\s*:\s*async\s*(?:\([^)]*\)|[A-Za-z0-9_$]+)\s*=>\s*(?:\(\s*\{|\[|[A-Za-z0-9_$]+\b))",
     )
     .expect("valid cache/fake data bypass regex");
     let spy_call_start_re =
@@ -466,6 +480,23 @@ fn check_web_traceability(
         r#"^\b(?:vi|jest)\s*\.\s*spyOn\s*\(\s*([A-Za-z0-9_.$]+)\s*,\s*['"`]([A-Za-z0-9_$]+)['"`]"#,
     )
     .expect("valid spyOn 2-arg regex");
+    let spy_var_assign_re = Regex::new(
+        r#"^\s*(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*(?:vi|jest)\s*\.\s*spyOn\s*\(\s*([A-Za-z0-9_.$]+)\s*,\s*['"`]([A-Za-z0-9_$]+)['"`]"#,
+    )
+    .expect("valid spy var assign regex");
+    let mock_chain_re = Regex::new(r"^\s*\.\s*mock[A-Za-z0-9_]*(?:\s*<[^>]*>)?\s*\(")
+        .expect("valid mock chain regex");
+    let mock_ret_start_re = Regex::new(r"\bmockReturnValue(?:Once)?\s*(?:<[^>]*>)?\s*\(")
+        .expect("valid mockReturnValue start regex");
+    let primitive_arg_re = Regex::new(
+        r#"^(?:undefined|null|true|false|-?\d+(?:\.\d+)?n?|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\$])*`)$"#,
+    )
+    .expect("valid primitive arg regex");
+    let mock_fn_start_re = Regex::new(r"\b(?:vi|jest)\s*\.\s*fn\s*(?:<[^>]*>)?\s*\(")
+        .expect("valid vi.fn start regex");
+    let noop_fn_arg_re =
+        Regex::new(r"^(?:\([^)]*\)|[A-Za-z0-9_$]+)\s*=>\s*(?:\{\s*\}|undefined|void\s+0)$")
+            .expect("valid noop fn arg regex");
     let skipped_test_re = Regex::new(
         r"(?:\b(?:test|it|describe|Scenario|Feature)\s*(?:\.\s*(?:concurrent|sequential|each)\b(?:\s*\([^)]*\))?)*\s*\.\s*(?:skip|skipIf|todo|only|fails)\b|\b(?:test|it|describe)\s*\.\s*runIf\s*\(\s*(?:false|0|!true)\s*\)|\.\s*skip\s*\(|\b(?:xit|xtest|xdescribe|fit|ftest|fdescribe)\s*\()",
     )
@@ -478,16 +509,7 @@ fn check_web_traceability(
         .expect("valid masked call with literal regex");
     let create_el_re = Regex::new(r"\b(?:(?:React\s*\.\s*)?createElement|jsx(?:s|DEV)?)\s*\(")
         .expect("valid createElement/jsx regex");
-    let pascal_comp_decl_re = Regex::new(
-        r"\b(?:function\s+([A-Z][A-Za-z0-9_]*)\s*\(([^)]*)\)|(?:const|let)\s+([A-Z][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?(?:\(([^)]*)\)|([A-Za-z0-9_]+))\s*=>)",
-    )
-    .expect("valid pascal component decl regex");
-    let inline_screen_markup_re =
-        Regex::new(r"<(?:form|table|input|select|textarea|button|dialog|section|article|h[1-6])\b")
-            .expect("valid inline screen markup regex");
-    let masked_import_stmt_re =
-        Regex::new(r"(?ms)^\s*import\b[^;\n]*(?:from\s*__SPECLIT_\d+__|__SPECLIT_\d+__)\s*;?")
-            .expect("valid masked import stmt regex");
+    let entrypoint_rules = EntrypointRegexes::new();
 
     // 1. Scan all JS/TS modules under web_dir
     let mut web_ts_records: Vec<(PathBuf, bool, Vec<String>)> = Vec::new();
@@ -498,6 +520,7 @@ fn check_web_traceability(
         }
         *web_modules_scanned += 1;
         let is_test = is_web_test_file(&rel);
+        let is_test_or_support = is_web_test_or_support_file(&rel);
         let content = fs::read_to_string(&path)?;
         let code_only = strip_js_comments_jsx_safe(&content);
         let declared = scan_web_implements_header(&content, &rel, known_ids, errors);
@@ -517,9 +540,32 @@ fn check_web_traceability(
                 None => true,
             }
         });
+        let has_global_http_override = global_http_override_re.is_match(&code_only)
+            || has_object_assign_http_override(
+                &code_only,
+                &object_assign_start_re,
+                &http_prop_key_re,
+            )
+            || (is_test_or_support && bare_test_fetch_assign_re.is_match(&code_only));
+
+        let has_test_cache_or_fake_data = if is_test_or_support {
+            let scrubbed = strip_allowlisted_ui_spy_chains(
+                &code_only,
+                &spy_call_start_re,
+                &spy_two_arg_re,
+                &spy_var_assign_re,
+                &mock_chain_re,
+            );
+            cache_or_fake_data_re.is_match(&scrubbed)
+                || has_non_primitive_mock_return(&scrubbed, &mock_ret_start_re, &primitive_arg_re)
+                || has_data_returning_mock_fn(&scrubbed, &mock_fn_start_re, &noop_fn_arg_re)
+        } else {
+            false
+        };
+
         if module_mock_re.is_match(&code_only)
-            || global_http_override_re.is_match(&code_only)
-            || cache_or_fake_data_re.is_match(&code_only)
+            || has_global_http_override
+            || has_test_cache_or_fake_data
             || has_disallowed_spy
         {
             errors.push(format!(
@@ -587,7 +633,7 @@ fn check_web_traceability(
             }
         }
 
-        validate_web_gherkin_scenarios(&content, &rel, errors);
+        validate_web_gherkin_scenarios(&content, &rel, web_no_http_scenarios, errors);
 
         let feature_dir = path.parent().unwrap_or(web_dir).to_path_buf();
         let dir_rel = rel_display(&ws.root, &feature_dir);
@@ -631,7 +677,6 @@ fn check_web_traceability(
                 let step_code = strip_js_comments_jsx_safe(&step_src);
                 let (masked_step, step_literals) = mask_js_string_literals(&step_code);
                 let runtime_bindings = extract_runtime_value_bindings(&step_code);
-                let testing_pkg_prefix = format!("{testing_pkg}/");
 
                 let is_feature_loader_export = |name: &str| {
                     matches!(name, "loadFeature" | "defineFeature" | "describeFeature")
@@ -639,8 +684,7 @@ fn check_web_traceability(
 
                 let imports_loader_from_non_testing =
                     runtime_bindings.iter().any(|(spec, exp, loc)| {
-                        let from_testing =
-                            spec == testing_pkg || spec.starts_with(&testing_pkg_prefix);
+                        let from_testing = matches_clean_pkg_or_subpath(spec, testing_pkg);
                         !from_testing
                             && (is_feature_loader_export(exp) || is_feature_loader_export(loc))
                     });
@@ -652,7 +696,7 @@ fn check_web_traceability(
 
                 let mut bound_loader_callees: BTreeSet<String> = BTreeSet::new();
                 for (spec, exp, loc) in &runtime_bindings {
-                    if spec == testing_pkg || spec.starts_with(&testing_pkg_prefix) {
+                    if matches_clean_pkg_or_subpath(spec, testing_pkg) {
                         if is_feature_loader_export(exp) {
                             bound_loader_callees.insert(loc.clone());
                         } else if exp == "*" {
@@ -821,69 +865,7 @@ fn check_web_traceability(
                 if has_portal_feature {
                     let entry_src = fs::read_to_string(path)?;
                     let entry_code = strip_js_comments_jsx_safe(&entry_src);
-                    let (masked_entry, _) = mask_js_string_literals(&entry_code);
-                    let runtime_bindings = extract_runtime_value_bindings(&entry_code);
-
-                    let allows_app_or_router_hop = matches!(
-                        fname,
-                        "main.tsx" | "main.jsx" | "main.ts" | "index.tsx" | "index.jsx"
-                    ) || (matches!(fname, "App.tsx" | "App.jsx")
-                        && runtime_bindings.iter().any(|(spec, _, _)| {
-                            matches!(spec.as_str(), "./router" | "./router.tsx" | "./router.ts")
-                        }));
-
-                    let delegated_idents: Vec<&str> = runtime_bindings
-                        .iter()
-                        .filter(|(spec, _, _)| {
-                            spec.contains("features/")
-                                || (allows_app_or_router_hop
-                                    && matches!(
-                                        spec.as_str(),
-                                        "./App"
-                                            | "./App.tsx"
-                                            | "./App.jsx"
-                                            | "./router"
-                                            | "./router.tsx"
-                                            | "./router.ts"
-                                    ))
-                        })
-                        .map(|(_, _, loc)| loc.as_str())
-                        .collect();
-
-                    let body_without_imports =
-                        masked_import_stmt_re.replace_all(&masked_entry, " ");
-                    let uses_delegated_binding = delegated_idents.iter().any(|ident| {
-                        let pat = format!(r"\b{}\b", regex::escape(ident));
-                        Regex::new(&pat)
-                            .ok()
-                            .is_some_and(|re| re.is_match(&body_without_imports))
-                    });
-
-                    // Count PascalCase component declarations excluding `{ children }` provider wrappers
-                    let non_wrapper_comp_count = pascal_comp_decl_re
-                        .captures_iter(&body_without_imports)
-                        .filter(|cap| {
-                            let params = cap
-                                .get(2)
-                                .or_else(|| cap.get(4))
-                                .or_else(|| cap.get(5))
-                                .map(|m| m.as_str())
-                                .unwrap_or("");
-                            !params.contains("children")
-                        })
-                        .count();
-                    let max_allowed_non_wrapper_comps = if matches!(
-                        fname,
-                        "main.tsx" | "main.jsx" | "main.ts" | "index.tsx" | "index.jsx"
-                    ) {
-                        0
-                    } else {
-                        1
-                    };
-                    let embeds_screen = non_wrapper_comp_count > max_allowed_non_wrapper_comps
-                        || inline_screen_markup_re.is_match(&body_without_imports);
-
-                    if !uses_delegated_binding || embeds_screen {
+                    if !entrypoint_rules.is_valid_portal_entrypoint(fname, &entry_code) {
                         errors.push(format!(
                             "trace: portal entrypoint '{}' must delegate UI slices to 'src/features/<slice>/' rather than embedding ungoverned screens",
                             rel_display(&ws.root, path)
@@ -921,6 +903,365 @@ fn check_web_traceability(
     }
 
     Ok(())
+}
+
+fn has_object_assign_http_override(
+    code: &str,
+    assign_start_re: &Regex,
+    http_prop_re: &Regex,
+) -> bool {
+    assign_start_re.find_iter(code).any(|m| {
+        let open_idx = m.end() - 1;
+        match find_balanced_paren_end(code, open_idx) {
+            Some(close_end) => http_prop_re.is_match(&code[open_idx + 1..close_end - 1]),
+            None => http_prop_re.is_match(&code[open_idx + 1..]),
+        }
+    })
+}
+
+fn strip_allowlisted_ui_spy_chains(
+    code: &str,
+    spy_call_start_re: &Regex,
+    spy_two_arg_re: &Regex,
+    spy_var_assign_re: &Regex,
+    mock_chain_re: &Regex,
+) -> String {
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut allowlisted_vars: BTreeSet<String> = BTreeSet::new();
+
+    for line in code.lines() {
+        if let Some(cap) = spy_var_assign_re.captures(line)
+            && is_allowlisted_ui_spy(&cap[2], &cap[3])
+        {
+            allowlisted_vars.insert(cap[1].to_owned());
+        }
+    }
+
+    for m in spy_call_start_re.find_iter(code) {
+        let tail = &code[m.start()..];
+        let Some(cap) = spy_two_arg_re.captures(tail) else {
+            continue;
+        };
+        if !is_allowlisted_ui_spy(&cap[1], &cap[2]) {
+            continue;
+        }
+        let open_idx = m.end() - 1;
+        let Some(mut cur_end) = find_balanced_paren_end(code, open_idx) else {
+            continue;
+        };
+        while let Some(cm) = mock_chain_re.find(&code[cur_end..]) {
+            let chain_open = cur_end + cm.end() - 1;
+            let Some(chain_end) = find_balanced_paren_end(code, chain_open) else {
+                break;
+            };
+            cur_end = chain_end;
+        }
+        ranges.push((m.start(), cur_end));
+    }
+
+    for var_name in &allowlisted_vars {
+        let pat = format!(
+            r"\b{}\s*\.\s*mock[A-Za-z0-9_]*(?:\s*<[^>]*>)?\s*\(",
+            regex::escape(var_name)
+        );
+        if let Ok(re) = Regex::new(&pat) {
+            for m in re.find_iter(code) {
+                let open_idx = m.end() - 1;
+                let Some(mut cur_end) = find_balanced_paren_end(code, open_idx) else {
+                    continue;
+                };
+                while let Some(cm) = mock_chain_re.find(&code[cur_end..]) {
+                    let chain_open = cur_end + cm.end() - 1;
+                    let Some(chain_end) = find_balanced_paren_end(code, chain_open) else {
+                        break;
+                    };
+                    cur_end = chain_end;
+                }
+                ranges.push((m.start(), cur_end));
+            }
+        }
+    }
+
+    if ranges.is_empty() {
+        return code.to_owned();
+    }
+
+    let mut bytes = code.as_bytes().to_vec();
+    let blen = bytes.len();
+    for (start, end) in ranges {
+        for b in &mut bytes[start..end.min(blen)] {
+            if *b != b'\n' {
+                *b = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| code.to_owned())
+}
+
+fn has_non_primitive_mock_return(
+    code: &str,
+    mock_ret_start_re: &Regex,
+    primitive_arg_re: &Regex,
+) -> bool {
+    mock_ret_start_re.find_iter(code).any(|m| {
+        let open_idx = m.end() - 1;
+        let Some(close_end) = find_balanced_paren_end(code, open_idx) else {
+            return true;
+        };
+        let arg = code[open_idx + 1..close_end - 1].trim();
+        !arg.is_empty() && !primitive_arg_re.is_match(arg)
+    })
+}
+
+fn has_data_returning_mock_fn(
+    code: &str,
+    mock_fn_start_re: &Regex,
+    noop_fn_arg_re: &Regex,
+) -> bool {
+    mock_fn_start_re.find_iter(code).any(|m| {
+        let open_idx = m.end() - 1;
+        let Some(close_end) = find_balanced_paren_end(code, open_idx) else {
+            return true;
+        };
+        let arg = code[open_idx + 1..close_end - 1].trim();
+        !arg.is_empty() && !noop_fn_arg_re.is_match(arg)
+    })
+}
+
+struct EntrypointRegexes {
+    pascal_comp_decl_re: Regex,
+    inline_screen_markup_re: Regex,
+    masked_import_stmt_re: Regex,
+    dyn_feature_bind_re: Regex,
+    inline_lazy_route_re: Regex,
+    jsx_upper_tag_re: Regex,
+    render_call_re: Regex,
+    children_word_re: Regex,
+}
+
+impl EntrypointRegexes {
+    fn new() -> Self {
+        Self {
+            pascal_comp_decl_re: Regex::new(
+                r"\b(?:function\s+([A-Z][A-Za-z0-9_]*)\s*\(([^)]*)\)|(?:const|let)\s+([A-Z][A-Za-z0-9_]*)\s*=\s*(?:async\s*)?(?:\(([^)]*)\)|([A-Za-z0-9_]+))\s*=>)",
+            )
+            .expect("valid pascal component decl regex"),
+            inline_screen_markup_re: Regex::new(
+                r"<(?:form|table|input|select|textarea|button|dialog|section|article|h[1-6])\b",
+            )
+            .expect("valid inline screen markup regex"),
+            masked_import_stmt_re: Regex::new(
+                r"(?ms)^\s*import\b[^;\n]*(?:from\s*__SPECLIT_\d+__|__SPECLIT_\d+__)\s*;?",
+            )
+            .expect("valid masked import stmt regex"),
+            dyn_feature_bind_re: Regex::new(
+                r"\b(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=[^;\n]*?\bimport\s*\(\s*__SPECLIT_(\d+)__\s*\)",
+            )
+            .expect("valid dynamic feature bind regex"),
+            inline_lazy_route_re: Regex::new(
+                r"\b(?:component|Component|element|lazy)\s*:[^,\n}]*?\bimport\s*\(\s*__SPECLIT_(\d+)__\s*\)",
+            )
+            .expect("valid inline lazy route regex"),
+            jsx_upper_tag_re: Regex::new(r"<(?:React\s*\.\s*)?([A-Z][A-Za-z0-9_]*)\b")
+                .expect("valid uppercase jsx tag regex"),
+            render_call_re: Regex::new(r"\.\s*render\s*\(").expect("valid .render( regex"),
+            children_word_re: Regex::new(r"\bchildren\b").expect("valid children word regex"),
+        }
+    }
+
+    fn is_valid_portal_entrypoint(&self, fname: &str, entry_code: &str) -> bool {
+        let (masked_entry, entry_literals) = mask_js_string_literals(entry_code);
+        let runtime_bindings = extract_runtime_value_bindings(entry_code);
+
+        let is_boot_entry = matches!(
+            fname,
+            "main.tsx" | "main.jsx" | "main.ts" | "index.tsx" | "index.jsx"
+        );
+        let is_app_entry = matches!(fname, "App.tsx" | "App.jsx");
+        let is_router_entry = matches!(fname, "router.tsx" | "router.ts");
+
+        let is_clean_features_spec = |spec: &str| -> bool {
+            spec.contains("features/") && !spec.starts_with("../") && !spec.contains("/../")
+        };
+
+        let allows_app_or_router_hop = is_boot_entry
+            || (is_app_entry
+                && runtime_bindings.iter().any(|(spec, _, _)| {
+                    matches!(spec.as_str(), "./router" | "./router.tsx" | "./router.ts")
+                }));
+
+        let mut delegated_idents: BTreeSet<String> = runtime_bindings
+            .iter()
+            .filter(|(spec, _, _)| {
+                is_clean_features_spec(spec)
+                    || (allows_app_or_router_hop
+                        && matches!(
+                            spec.as_str(),
+                            "./App"
+                                | "./App.tsx"
+                                | "./App.jsx"
+                                | "./router"
+                                | "./router.tsx"
+                                | "./router.ts"
+                        ))
+            })
+            .map(|(_, _, loc)| loc.clone())
+            .collect();
+
+        for cap in self.dyn_feature_bind_re.captures_iter(&masked_entry) {
+            if let Some(lit_idx) = cap.get(2).and_then(|m| m.as_str().parse::<usize>().ok())
+                && entry_literals
+                    .get(lit_idx)
+                    .is_some_and(|lit| is_clean_features_spec(lit))
+            {
+                delegated_idents.insert(cap[1].to_owned());
+            }
+        }
+
+        let has_inline_lazy_route = is_router_entry
+            && self
+                .inline_lazy_route_re
+                .captures_iter(&masked_entry)
+                .any(|cap| {
+                    cap.get(1)
+                        .and_then(|m| m.as_str().parse::<usize>().ok())
+                        .and_then(|idx| entry_literals.get(idx))
+                        .is_some_and(|lit| is_clean_features_spec(lit))
+                });
+
+        let body = self
+            .masked_import_stmt_re
+            .replace_all(&masked_entry, " ")
+            .into_owned();
+
+        if self.inline_screen_markup_re.is_match(&body) {
+            return false;
+        }
+
+        let is_allowed_shell_tag = |tag: &str| -> bool {
+            matches!(
+                tag,
+                "StrictMode"
+                    | "Fragment"
+                    | "Suspense"
+                    | "RouterProvider"
+                    | "Outlet"
+                    | "Routes"
+                    | "Route"
+                    | "Navigate"
+                    | "BrowserRouter"
+                    | "MemoryRouter"
+            ) || tag.ends_with("Provider")
+                || tag.ends_with("Boundary")
+        };
+
+        let mut pure_wrapper_names: BTreeSet<String> = BTreeSet::new();
+        let mut non_wrapper_comp_count = 0usize;
+
+        for cap in self.pascal_comp_decl_re.captures_iter(&body) {
+            let Some(whole) = cap.get(0) else {
+                continue;
+            };
+            let comp_name = cap
+                .get(1)
+                .or_else(|| cap.get(3))
+                .map(|m| m.as_str())
+                .unwrap_or("");
+            let params = cap
+                .get(2)
+                .or_else(|| cap.get(4))
+                .or_else(|| cap.get(5))
+                .map(|m| m.as_str())
+                .unwrap_or("");
+
+            let comp_body = extract_component_body_slice(&body, whole.end());
+            let is_pure_wrapper = self.children_word_re.is_match(params)
+                && self.children_word_re.is_match(comp_body)
+                && !self.inline_screen_markup_re.is_match(comp_body)
+                && self
+                    .jsx_upper_tag_re
+                    .captures_iter(comp_body)
+                    .all(|tc| is_allowed_shell_tag(&tc[1]));
+
+            if is_pure_wrapper {
+                pure_wrapper_names.insert(comp_name.to_owned());
+            } else {
+                non_wrapper_comp_count += 1;
+            }
+        }
+
+        let max_allowed_non_wrapper_comps = if is_boot_entry { 0 } else { 1 };
+        if non_wrapper_comp_count > max_allowed_non_wrapper_comps {
+            return false;
+        }
+
+        // Every uppercase JSX tag in the entrypoint must be a delegated binding, a verified
+        // pure `{ children }` wrapper, or a framework provider/router/boundary shell tag.
+        let all_upper_tags_allowed = self.jsx_upper_tag_re.captures_iter(&body).all(|cap| {
+            let tag = &cap[1];
+            delegated_idents.contains(tag)
+                || pure_wrapper_names.contains(tag)
+                || is_allowed_shell_tag(tag)
+        });
+        if !all_upper_tags_allowed {
+            return false;
+        }
+
+        let ident_is_mounted_in = |target_src: &str, ident: &str| -> bool {
+            let esc = regex::escape(ident);
+            let pat = format!(
+                r"(?:<\s*{esc}\b|\b(?:router|component|Component)\s*(?:=|:)\s*\{{?\s*{esc}\b|\bcreateElement\s*\(\s*{esc}\b)"
+            );
+            Regex::new(&pat)
+                .ok()
+                .is_some_and(|re| re.is_match(target_src))
+        };
+
+        if is_boot_entry {
+            self.render_call_re.find_iter(&body).any(|m| {
+                let open_idx = m.end() - 1;
+                find_balanced_paren_end(&body, open_idx).is_some_and(|close_end| {
+                    let render_arg = &body[open_idx + 1..close_end - 1];
+                    delegated_idents
+                        .iter()
+                        .any(|ident| ident_is_mounted_in(render_arg, ident))
+                })
+            })
+        } else {
+            has_inline_lazy_route
+                || delegated_idents
+                    .iter()
+                    .any(|ident| ident_is_mounted_in(&body, ident))
+        }
+    }
+}
+
+fn extract_component_body_slice(src: &str, after_decl_idx: usize) -> &str {
+    let tail = &src[after_decl_idx..];
+    let trimmed_offset = tail.len() - tail.trim_start().len();
+    let start = after_decl_idx + trimmed_offset;
+    let bytes = src.as_bytes();
+    if bytes.get(start) == Some(&b'{') {
+        let mut depth = 0usize;
+        for (rel, ch) in src[start..].char_indices() {
+            if ch == '{' {
+                depth += 1;
+            } else if ch == '}' {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return &src[start..start + rel + 1];
+                }
+            }
+        }
+        return &src[start..];
+    }
+    if bytes.get(start) == Some(&b'(')
+        && let Some(end) = find_balanced_paren_end(src, start)
+    {
+        return &src[start..end];
+    }
+    let end_rel = src[start..].find([';', '\n']).unwrap_or(src.len() - start);
+    &src[start..start + end_rel]
 }
 
 fn is_allowlisted_ui_spy(target: &str, method: &str) -> bool {
@@ -1120,17 +1461,47 @@ fn scan_web_feature_design_header(
     valid
 }
 
-fn validate_web_gherkin_scenarios(content: &str, rel: &str, errors: &mut Vec<String>) {
+fn validate_web_gherkin_scenarios(
+    content: &str,
+    rel: &str,
+    web_no_http_scenarios: &mut Vec<String>,
+    errors: &mut Vec<String>,
+) {
+    let no_http_comment_re =
+        Regex::new(r"(?i)^#\s*no-http\s*:\s*(.+)$").expect("valid no-http comment regex");
     let mut scenarios: Vec<(String, usize)> = Vec::new();
     let mut current_idx: Option<usize> = None;
+    let mut pending_no_http_comment: Option<String> = None;
+    let mut pending_no_http_tag_reason: Option<String> = None;
 
     for (line_idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            if let Some(cap) = no_http_comment_re.captures(trimmed) {
+                let reason = cap[1].trim();
+                if !reason.is_empty() {
+                    pending_no_http_comment = Some(reason.to_owned());
+                }
+            }
             continue;
         }
         if trimmed.starts_with('@') {
-            for tag in trimmed.split_whitespace() {
+            let (tag_part, inline_comment) =
+                trimmed.split_once('#').map_or((trimmed, None), |(t, c)| {
+                    (t, Some(format!("# {}", c.trim())))
+                });
+            if let Some(ref ic) = inline_comment
+                && let Some(cap) = no_http_comment_re.captures(ic)
+            {
+                let reason = cap[1].trim();
+                if !reason.is_empty() {
+                    pending_no_http_comment = Some(reason.to_owned());
+                }
+            }
+            for tag in tag_part.split_whitespace() {
                 let lower = tag.to_ascii_lowercase();
                 if matches!(
                     lower.as_str(),
@@ -1147,6 +1518,18 @@ fn validate_web_gherkin_scenarios(content: &str, rel: &str, errors: &mut Vec<Str
                         "trace: web feature {rel}:{}: forbidden tag '{tag}' in Gherkin specification",
                         line_idx + 1
                     ));
+                } else if lower == "@no-http" {
+                    match pending_no_http_comment.take() {
+                        Some(reason) => {
+                            pending_no_http_tag_reason = Some(reason);
+                        }
+                        None => {
+                            errors.push(format!(
+                                "trace: web feature {rel}:{}: '@no-http' tag requires an adjacent '# no-http: <reason>' justification comment",
+                                line_idx + 1
+                            ));
+                        }
+                    }
                 }
             }
             continue;
@@ -1158,12 +1541,19 @@ fn validate_web_gherkin_scenarios(content: &str, rel: &str, errors: &mut Vec<Str
             .or_else(|| trimmed.strip_prefix("Scenario:"))
             .or_else(|| trimmed.strip_prefix("Example:"))
         {
-            scenarios.push((title.trim().to_owned(), 0));
+            let clean_title = title.trim().to_owned();
+            if let Some(reason) = pending_no_http_tag_reason.take() {
+                web_no_http_scenarios.push(format!("{rel}::{clean_title} ({reason})"));
+            }
+            pending_no_http_comment = None;
+            scenarios.push((clean_title, 0));
             current_idx = Some(scenarios.len() - 1);
             continue;
         }
 
         if trimmed.starts_with("Background:") || trimmed.starts_with("Rule:") {
+            pending_no_http_comment = None;
+            pending_no_http_tag_reason = None;
             current_idx = None;
             continue;
         }

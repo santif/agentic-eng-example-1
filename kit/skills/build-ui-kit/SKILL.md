@@ -64,7 +64,7 @@ design-system presets, and frontend test harnesses inside `<kit_root>/typescript
 1. **Select the target package under `<kit_root>/typescript/`:**
    - Semantic token contract, CSS variables, theme presets, and `<DesignSystemProvider>` -> `packages/design-systems`.
    - Accessible `shadcn/ui` (Radix + Tailwind CSS + CVA) primitives and domain-neutral composite blocks (`AppShell`, `PageHeader`, `DataTable`, `ProblemBanner`, `EmptyState`, form controls) -> `packages/ui`.
-   - Reusable Gherkin step helpers (`loadFeature`), accessible Testing Library queries, MSW sample wiring utilities (configured with `onUnhandledRequest: 'error'` and asserting that every scenario consumes at least one registered contract golden sample or refusal handler unless explicitly tagged `@no-http`), and idempotent HTTP/problem client primitives -> `packages/testing` / `packages/http`.
+   - Reusable Gherkin step helpers (`loadFeature`), accessible Testing Library queries, MSW sample wiring utilities (configured with `onUnhandledRequest: 'error'` and asserting at runtime — verified with dedicated negative unit tests — that every scenario consumes at least one registered contract golden sample or refusal handler unless explicitly tagged `@no-http` with `# no-http: <reason>`, and that `@no-http` scenarios fail if any HTTP request is attempted), and idempotent HTTP/problem client primitives -> `packages/testing` / `packages/http`.
 2. **Write or update unit and accessibility tests first (or alongside new primitives):**
    - Assert real behavioral outcomes (keyboard dismissal, focus trap, disabled/loading refusal states, ARIA announcements) rather than snapshot-only or tautological render checks.
 3. **Verify standalone extraction before wiring consumers in `<web_root>/`:**

@@ -53,16 +53,19 @@ a strict Gherkin-first, golden-sample-backed workflow.
    - `specctl trace` forbids direct `msw` imports, raw `HttpResponse.*` /
      `new HttpResponse(...)` / `Response.json(...)` / `new Response(...)`
      constructors, any `.fetch =` / `['fetch'] =` / `XMLHttpRequest` assignment
-     or `defineProperty` / `Object.assign` / `stubGlobal` override, manual query
-     cache seeding (`setQueryData` / `setQueriesData`), inline data-returning
-     fakes (`mockResolvedValue({...})`, `mockReturnValue([...])`,
-     `mockImplementation`), `vi.mock` / `jest.mock`, and `vi.spyOn` /
-     `jest.spyOn` (outside narrow UI browser APIs like `console` or
-     `window.matchMedia`) across `<web_root>/`, while `@kit/testing` enforces at
-     runtime (`onUnhandledRequest: 'error'`) that every scenario consumes at
-     least one registered `<contracts_root>/samples/` or
-     `<contracts_root>/refusals.yaml` MSW handler (unless explicitly tagged
-     `@no-http`, which fails if any HTTP request occurs).
+     or `defineProperty` / `Object.assign` / `stubGlobal` override,
+     `vi.mock` / `jest.mock`, and `vi.spyOn` / `jest.spyOn` (outside narrow UI
+     browser APIs like `console`, `window.matchMedia`, or `window.scrollTo`)
+     across `<web_root>/`, and in web test and test-support modules
+     (`*.test.*`, `*.steps.*`, `setupTests*`, `test-support/`, `mocks/`)
+     additionally forbids manual query-cache seeding (`setQueryData` /
+     `setQueriesData`) and data-returning test fakes (`mockResolvedValue`,
+     non-primitive `mockReturnValue`, `mockImplementation`) outside allowlisted
+     UI spies. `@kit/testing` enforces at runtime (`onUnhandledRequest: 'error'`)
+     that every scenario consumes at least one registered
+     `<contracts_root>/samples/` or `<contracts_root>/refusals.yaml` MSW handler
+     (unless explicitly tagged `@no-http` with a `# no-http: <reason>` comment,
+     which fails if any HTTP request occurs).
 3. **Portal isolation and Design System token discipline (`specctl invariants`):**
    - Mount each portal under its assigned `<DesignSystemProvider>` (`atelier`,
      `ledger`, or `tactile`) and import `@kit/design-systems` theme CSS at runtime.

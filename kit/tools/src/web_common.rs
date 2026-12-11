@@ -230,6 +230,78 @@ pub fn is_web_test_file(rel: &str) -> bool {
     SUFFIXES.iter().any(|s| rel.ends_with(s))
 }
 
+/// Returns `true` for web test files (`*.test.*`, `*.spec.*`, `*.steps.*`) as well as test-support
+/// modules (`setupTests*`, `vitest.setup*`, `jest.setup*`, `*.test-utils.*`, `mocks/`, `test-support/`, `__tests__/`).
+pub fn is_web_test_or_support_file(rel: &str) -> bool {
+    if is_web_test_file(rel) {
+        return true;
+    }
+    let fname = rel.rsplit('/').next().unwrap_or(rel);
+    if fname.starts_with("setupTests.")
+        || fname.starts_with("setup-tests.")
+        || fname.starts_with("vitest.setup.")
+        || fname.starts_with("jest.setup.")
+        || fname.contains(".test-utils.")
+        || fname.contains(".test-support.")
+        || fname.contains(".mock.")
+        || fname.contains(".mocks.")
+    {
+        return true;
+    }
+    [
+        "/mocks/",
+        "/__mocks__/",
+        "/__tests__/",
+        "/test-support/",
+        "/test-utils/",
+        "/testing/",
+    ]
+    .iter()
+    .any(|seg| rel.contains(seg))
+}
+
+/// Matches `pkg` or a clean subpath `pkg/<sub>` while rejecting any `.` or `..` path-traversal segments
+/// (such as `@kit/testing/../../stub`).
+pub fn matches_clean_pkg_or_subpath(spec: &str, pkg: &str) -> bool {
+    let clean_no_traversal = !spec.split('/').any(|seg| seg == "." || seg == "..");
+    clean_no_traversal && (spec == pkg || spec.starts_with(&format!("{pkg}/")))
+}
+
+/// Given the byte index of an opening `'('` in `src`, returns the byte index immediately AFTER the
+/// matching closing `')'`, respecting `'...'`, `"..."`, and `` `...` `` string literals.
+pub fn find_balanced_paren_end(src: &str, open_paren_idx: usize) -> Option<usize> {
+    if src.as_bytes().get(open_paren_idx) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut chars = src[open_paren_idx..].char_indices().peekable();
+    while let Some((rel_idx, ch)) = chars.next() {
+        if let Some(q) = quote {
+            if ch == '\\' {
+                let _ = chars.next();
+                continue;
+            }
+            if ch == q || (ch == '\n' && (q == '\'' || q == '"')) {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' | '`' => quote = Some(ch),
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(open_paren_idx + rel_idx + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// UTF-8 safe JSONC comment (`//`, `/* */`) and trailing-comma stripper.
 /// Uses `char` iteration exclusively so escaped multibyte characters (`\é`, `\🚀`) never panic,
 /// and preserves `\"` inside strings so `//` inside string values is never stripped (`W-M26`).
@@ -523,13 +595,56 @@ pub fn extract_module_specifiers(
         }
     }
 
-    // 6. `path.resolve(...)` / `path.join(...)`, plus bare `resolve(...)` / `join(...)` ONLY when
-    //    imported from `node:path` / `path` and NEVER preceded by `.` (preventing `arr.join('/')` and `Promise.resolve('/')` FPs).
-    let imports_node_path = out.iter().any(|(_, spec)| {
-        matches!(spec.as_str(), "node:path" | "path")
+    // 6. `node:path` / `path` calls across default (`nodePath.resolve(...)`), namespace (`p.join(...)`),
+    //    ambient `path.join(...)` / `path.resolve(...)`, CJS `require('node:path')`, and named/aliased
+    //    `join` / `resolve` (`import { join as j } from 'node:path'; j(...)`), NEVER matching member calls
+    //    like `segments.join('/')` or `Promise.resolve('/')`.
+    let is_node_path_spec = |spec: &str| {
+        matches!(spec, "node:path" | "path")
             || spec.starts_with("node:path/")
             || spec.starts_with("path/")
-    });
+    };
+    let mut path_obj_idents = std::collections::BTreeSet::new();
+    path_obj_idents.insert("path".to_owned());
+    let mut path_fn_idents = std::collections::BTreeSet::new();
+
+    let code_for_bindings = strip_js_comments_jsx_safe(src);
+    for (spec, exported, local) in extract_runtime_value_bindings(&code_for_bindings) {
+        if is_node_path_spec(&spec) {
+            if matches!(exported.as_str(), "*" | "default") {
+                path_obj_idents.insert(local);
+            } else if matches!(exported.as_str(), "join" | "resolve") {
+                path_fn_idents.insert(local);
+            }
+        }
+    }
+
+    let cjs_path_obj_re = Regex::new(
+        r#"\b(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*require\s*\(\s*['"](?:node:)?path(?:/posix|/win32)?['"]\s*\)"#,
+    )
+    .expect("valid cjs path obj regex");
+    for cap in cjs_path_obj_re.captures_iter(&code_for_bindings) {
+        path_obj_idents.insert(cap[1].to_owned());
+    }
+    let cjs_path_destruct_re = Regex::new(
+        r#"\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"](?:node:)?path(?:/posix|/win32)?['"]\s*\)"#,
+    )
+    .expect("valid cjs path destruct regex");
+    for cap in cjs_path_destruct_re.captures_iter(&code_for_bindings) {
+        for raw_item in cap[1].split(',') {
+            let item = raw_item.trim();
+            if let Some((orig, alias)) = item.split_once(':') {
+                let o = orig.trim();
+                let a = alias.trim();
+                if matches!(o, "join" | "resolve") && !a.is_empty() {
+                    path_fn_idents.insert(a.to_owned());
+                }
+            } else if matches!(item, "join" | "resolve") {
+                path_fn_idents.insert(item.to_owned());
+            }
+        }
+    }
+
     let collect_path_args = |args_str: &str,
                              start_offset: usize,
                              out: &mut Vec<(usize, String)>| {
@@ -552,20 +667,39 @@ pub fn extract_module_specifiers(
         }
     };
 
-    let path_member_call_re = Regex::new(r#"(?s)\bpath\s*\.\s*(?:resolve|join)\s*\(([^)]*)\)"#)
-        .expect("valid path.resolve/join regex");
-    for cap in path_member_call_re.captures_iter(src) {
-        if let Some(args_m) = cap.get(1) {
-            collect_path_args(args_m.as_str(), args_m.start(), &mut out);
+    for obj_ident in &path_obj_idents {
+        let pat = format!(
+            r"(?s)\b{}\s*\.\s*(?:resolve|join)\s*\(",
+            regex::escape(obj_ident)
+        );
+        if let Ok(re) = Regex::new(&pat) {
+            for m in re.find_iter(src) {
+                let open_idx = m.end() - 1;
+                if let Some(close_end) = find_balanced_paren_end(src, open_idx) {
+                    collect_path_args(&src[open_idx + 1..close_end - 1], open_idx + 1, &mut out);
+                }
+            }
         }
     }
 
-    if imports_node_path {
-        let bare_path_call_re = Regex::new(r#"(?s)(?:^|[^.\w$])(?:resolve|join)\s*\(([^)]*)\)"#)
-            .expect("valid bare resolve/join regex");
-        for cap in bare_path_call_re.captures_iter(src) {
-            if let Some(args_m) = cap.get(1) {
-                collect_path_args(args_m.as_str(), args_m.start(), &mut out);
+    for fn_ident in &path_fn_idents {
+        let pat = format!(r"(?s)\b({})\s*\(", regex::escape(fn_ident));
+        if let Ok(re) = Regex::new(&pat) {
+            for cap in re.captures_iter(src) {
+                let Some(whole) = cap.get(0) else {
+                    continue;
+                };
+                let Some(id_m) = cap.get(1) else {
+                    continue;
+                };
+                let before_trimmed = src[..id_m.start()].trim_end();
+                if before_trimmed.ends_with('.') || before_trimmed.ends_with("function") {
+                    continue;
+                }
+                let open_idx = whole.end() - 1;
+                if let Some(close_end) = find_balanced_paren_end(src, open_idx) {
+                    collect_path_args(&src[open_idx + 1..close_end - 1], open_idx + 1, &mut out);
+                }
             }
         }
     }
@@ -608,7 +742,7 @@ pub fn extract_module_specifiers(
 /// `` `${__dirname}/...` ``, and plain relative literals) from bundler config files (`*.config.*`).
 pub fn extract_bundler_config_aliases(src: &str, cfg_dir: &Path) -> Vec<(String, PathBuf)> {
     let mut aliases = Vec::new();
-    let target_expr = r#"(?:(?:\bpath\s*\.\s*)?\b(?:resolve|join)\s*\([^)]*?,\s*['"`]([^'"`]+)['"`]\s*\)|fileURLToPath\s*\(\s*new\s+URL\s*\(\s*['"`]([^'"`]+)['"`][^)]*\)\s*\)|(?:__dirname|import\.meta\.dirname)\s*\+\s*['"`]([^'"`]+)['"`]|`([^`]+)`|['"](\.[^'"]+)['"])"#;
+    let target_expr = r#"(?:(?:[A-Za-z0-9_$]+\s*\.\s*)?\b(?:resolve|join)\s*\([^)]*?,\s*['"`]([^'"`]+)['"`]\s*\)|fileURLToPath\s*\(\s*new\s+URL\s*\(\s*['"`]([^'"`]+)['"`][^)]*\)\s*\)|(?:__dirname|import\.meta\.dirname)\s*\+\s*['"`]([^'"`]+)['"`]|`([^`]+)`|['"](\.[^'"]+)['"])"#;
     let obj_alias_re = Regex::new(&format!(
         r#"(?s)(?:['"](@?[A-Za-z0-9_./-]+)['"]|([A-Za-z0-9_$-]+))\s*:\s*{target_expr}"#
     ))

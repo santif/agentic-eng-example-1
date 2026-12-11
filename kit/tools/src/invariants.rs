@@ -11,8 +11,9 @@ use crate::config::WorkspacePaths;
 use crate::web_common::{
     expand_tsconfig_dir_placeholder, extract_bundler_config_aliases, extract_module_specifiers,
     extract_runtime_import_specifiers, is_bundler_config_filename, is_js_or_ts_ext, is_markup_ext,
-    is_style_ext, is_web_test_file, line_number_at_offset, normalize_lexical_path,
-    should_skip_artifact_dir, strip_js_comments_jsx_safe, strip_jsonc_comments_and_trailing_commas,
+    is_style_ext, is_web_test_file, line_number_at_offset, matches_clean_pkg_or_subpath,
+    normalize_lexical_path, should_skip_artifact_dir, strip_js_comments_jsx_safe,
+    strip_jsonc_comments_and_trailing_commas,
 };
 
 const FORBIDDEN_DOMAIN_DEPS: &[&str] = &[
@@ -1101,8 +1102,8 @@ fn check_web_invariants(
     // 4. Scan all source, stylesheet, and HTML files across every unit (raw fail-closed for imports)
     let html_asset_re =
         Regex::new(r#"\b(?:src|href)\s*=\s*['"]([^'"]+)['"]"#).expect("valid html asset regex");
+    let css_block_comment_re = Regex::new(r"(?s)/\*.*?\*/").expect("valid css block comment regex");
     let ds_pkg = ws.project.web.design_systems_package.as_str();
-    let ds_pkg_prefix = format!("{ds_pkg}/");
 
     for unit in &units {
         let mut portal_imports_design_systems = false;
@@ -1161,11 +1162,11 @@ fn check_web_invariants(
                 let runtime_src = if is_code {
                     strip_js_comments_jsx_safe(&raw)
                 } else {
-                    raw.clone()
+                    css_block_comment_re.replace_all(&raw, " ").into_owned()
                 };
                 if extract_runtime_import_specifiers(&runtime_src, is_style)
                     .iter()
-                    .any(|(_, spec)| spec == ds_pkg || spec.starts_with(&ds_pkg_prefix))
+                    .any(|(_, spec)| matches_clean_pkg_or_subpath(spec, ds_pkg))
                 {
                     portal_imports_design_systems = true;
                 }
@@ -1793,11 +1794,6 @@ fn check_design_system_tokens(
             r#"(?:['"`]--[A-Za-z0-9_-]+['"`]|\b(?:color|background(?:Color)?|border(?:(?:Top|Right|Bottom|Left)?Color)?|outline(?:Color)?|fill|stroke|caretColor|accentColor|textDecorationColor))\s*:\s*['"`]([A-Za-z]+)['"`]"#,
         )
         .expect("valid inline style named color regex");
-        // Multiline-capable lowercase native HTML/SVG tags supporting `{...}` JSX handler expressions
-        // (`<svg onClick={() => go()} fill="red">`), while avoiding Uppercase `<Badge color="green">` props!
-        let native_tag_re =
-            Regex::new(r"(?s)<([a-z][a-z0-9-]*)\b((?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)>")
-                .expect("valid lowercase native tag regex");
         let native_color_attr_re = Regex::new(
             r#"\b(?:fill|stroke|color|bgcolor)\s*=\s*(?:\{\s*)?['"`]([A-Za-z]+)['"`](?:\s*\})?"#,
         )
@@ -1899,11 +1895,9 @@ fn check_design_system_tokens(
         }
 
         // 3. Multiline-aware native lowercase HTML/SVG tag color attributes (`fill`, `stroke`, `color`, `bgcolor`)
-        for tag_cap in native_tag_re.captures_iter(&code_sanitized) {
-            let Some(attrs_m) = tag_cap.get(2) else {
-                continue;
-            };
-            for attr_cap in native_color_attr_re.captures_iter(attrs_m.as_str()) {
+        //    with arbitrary `{ ... }` JSX expression depth (`<svg onClick={() => { track({ id: 1 }); }} fill="red" />`).
+        for (attrs_start, masked_attrs) in extract_native_opening_tag_attrs(&code_sanitized) {
+            for attr_cap in native_color_attr_re.captures_iter(&masked_attrs) {
                 let val = &attr_cap[1];
                 if !matches!(
                     val.to_ascii_lowercase().as_str(),
@@ -1915,8 +1909,7 @@ fn check_design_system_tokens(
                         | "context-stroke"
                 ) && is_css_named_color(val)
                 {
-                    let attr_offset =
-                        attrs_m.start() + attr_cap.get(0).map(|m| m.start()).unwrap_or(0);
+                    let attr_offset = attrs_start + attr_cap.get(0).map(|m| m.start()).unwrap_or(0);
                     let line_no = line_number_at_offset(&code_sanitized, attr_offset);
                     errors.push(format!(
                         "invariants: {rel}:{line_no}: portal markup must use semantic tokens or `currentColor` instead of named color '{val}'"
@@ -1943,6 +1936,155 @@ fn check_design_system_tokens(
             }
         }
     }
+}
+
+/// Extracts `(attrs_byte_start, masked_attrs)` for every lowercase native HTML/SVG opening tag
+/// (`<svg ...>`, `<path ...>`, `<div ...>`), supporting arbitrary `{ ... }` JSX nesting depth.
+/// Complex `{ ... }` JSX expressions are blanked to spaces (preserving `\n` and exact byte offsets)
+/// while simple quoted attribute expressions like `fill={'red'}` are preserved intact.
+fn extract_native_opening_tag_attrs(src: &str) -> Vec<(usize, String)> {
+    let simple_quoted_word_re =
+        Regex::new(r#"^['"`][A-Za-z]+['"`]$"#).expect("valid simple quoted word regex");
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+
+    'outer: while i < len {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if i + 1 >= len || !bytes[i + 1].is_ascii_lowercase() {
+            i += 1;
+            continue;
+        }
+        let mut name_end = i + 2;
+        while name_end < len
+            && (bytes[name_end].is_ascii_lowercase()
+                || bytes[name_end].is_ascii_digit()
+                || bytes[name_end] == b'-')
+        {
+            name_end += 1;
+        }
+        if name_end >= len {
+            break;
+        }
+        if bytes[name_end] == b'>' {
+            i = name_end + 1;
+            continue;
+        }
+        if bytes[name_end] == b'/' && bytes.get(name_end + 1) == Some(&b'>') {
+            i = name_end + 2;
+            continue;
+        }
+        if !bytes[name_end].is_ascii_whitespace() {
+            i = name_end;
+            continue;
+        }
+
+        let attrs_start = name_end;
+        let mut cur = attrs_start;
+        let mut masked = Vec::with_capacity(64);
+        let mut attr_quote: Option<u8> = None;
+
+        while cur < len {
+            let b = bytes[cur];
+            if let Some(q) = attr_quote {
+                masked.push(b);
+                cur += 1;
+                if b == b'\\' && cur < len {
+                    masked.push(bytes[cur]);
+                    cur += 1;
+                    continue;
+                }
+                if b == q || b == b'\n' {
+                    attr_quote = None;
+                }
+                continue;
+            }
+
+            match b {
+                b'\'' | b'"' => {
+                    attr_quote = Some(b);
+                    masked.push(b);
+                    cur += 1;
+                }
+                b'{' => {
+                    let brace_open = cur;
+                    let mut depth = 0usize;
+                    let mut expr_quote: Option<u8> = None;
+                    let mut j = cur;
+                    let mut closed = None;
+                    while j < len {
+                        let eb = bytes[j];
+                        if let Some(eq) = expr_quote {
+                            j += 1;
+                            if eb == b'\\' && j < len {
+                                j += 1;
+                                continue;
+                            }
+                            if eb == eq || (eb == b'\n' && (eq == b'\'' || eq == b'"')) {
+                                expr_quote = None;
+                            }
+                            continue;
+                        }
+                        match eb {
+                            b'\'' | b'"' | b'`' => {
+                                expr_quote = Some(eb);
+                                j += 1;
+                            }
+                            b'{' => {
+                                depth += 1;
+                                j += 1;
+                            }
+                            b'}' => {
+                                depth = depth.saturating_sub(1);
+                                j += 1;
+                                if depth == 0 {
+                                    closed = Some(j);
+                                    break;
+                                }
+                            }
+                            _ => j += 1,
+                        }
+                    }
+                    let Some(brace_end) = closed else {
+                        break 'outer;
+                    };
+                    let inner_str = &src[brace_open + 1..brace_end - 1];
+                    if simple_quoted_word_re.is_match(inner_str.trim()) {
+                        masked.extend_from_slice(&bytes[brace_open..brace_end]);
+                    } else {
+                        masked.push(b'{');
+                        for &ib in &bytes[brace_open + 1..brace_end - 1] {
+                            masked.push(if ib == b'\n' { b'\n' } else { b' ' });
+                        }
+                        masked.push(b'}');
+                    }
+                    cur = brace_end;
+                }
+                b'>' => {
+                    if let Ok(s) = String::from_utf8(masked) {
+                        out.push((attrs_start, s));
+                    }
+                    i = cur + 1;
+                    continue 'outer;
+                }
+                b'<' => {
+                    i = cur;
+                    continue 'outer;
+                }
+                _ => {
+                    masked.push(b);
+                    cur += 1;
+                }
+            }
+        }
+        break;
+    }
+
+    out
 }
 
 fn blank_theme_color_meta_content(src: &str) -> String {

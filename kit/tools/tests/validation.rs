@@ -2481,7 +2481,9 @@ fn extract_check_validates_typescript_manifests_tsconfig_escapes_and_standalone_
         "kit/typescript/packages/ui/tsconfig.cfgdir.json",
         r#"{"extends": "${configDir}/../../../../tsconfig.cfgdir-ext.json"}"#,
     );
-    // Relative source import and bare `join(__dirname, ...)` escaping kit/ (M1 + Round-3 L1)
+    // Relative source import, bare `join(__dirname, ...)`, namespace `p.join(...)`, default `nodePath.resolve(...)`,
+    // aliased `import { join as j }`, CJS destructured `require('node:path')`, and nested-call `p.join(process.cwd(), ...)`
+    // escaping kit/ (M1 + Round-3 L1 + Round-5 M3)
     tmp.write(
         "kit/typescript/packages/ui/src/index.ts",
         "import { x } from '../../../../../outside/x';\nexport const y = x;\n",
@@ -2489,6 +2491,30 @@ fn extract_check_validates_typescript_manifests_tsconfig_escapes_and_standalone_
     tmp.write(
         "kit/typescript/packages/ui/src/read-escape.ts",
         "import { join } from 'node:path';\nimport { readFileSync } from 'node:fs';\nexport const leaked = readFileSync(join(__dirname, '../../../../../contracts/samples/a.json'));\n",
+    );
+    tmp.write(
+        "kit/typescript/packages/ui/src/ns-path-escape.ts",
+        "import * as p from 'node:path';\nexport const ns = p.join(__dirname, '../../../../../contracts/samples/ns.json');\n",
+    );
+    tmp.write(
+        "kit/typescript/packages/ui/src/default-path-escape.ts",
+        "import nodePath from 'node:path';\nexport const def = nodePath.resolve(__dirname, '../../../../../contracts/samples/def.json');\n",
+    );
+    tmp.write(
+        "kit/typescript/packages/ui/src/aliased-join-escape.ts",
+        "import { join as j } from 'node:path';\nexport const al = j(__dirname, '../../../../../contracts/samples/aliased.json');\n",
+    );
+    tmp.write(
+        "kit/typescript/packages/ui/src/cjs-destruct-escape.ts",
+        "const { resolve: r } = require('node:path');\nexport const cj = r(__dirname, '../../../../../contracts/samples/cjs.json');\n",
+    );
+    tmp.write(
+        "kit/typescript/packages/ui/src/cjs-obj-and-plain-escape.ts",
+        "const cjsPath = require('node:path');\nconst { join } = require('path');\nexport const a = cjsPath.resolve(__dirname, '../../../../../contracts/samples/cjs-obj.json');\nexport const b = join(__dirname, '../../../../../contracts/samples/cjs-plain.json');\n",
+    );
+    tmp.write(
+        "kit/typescript/packages/ui/src/nested-paren-escape.ts",
+        "import * as p from 'node:path';\nexport const np = p.join(process.cwd(), '../../../../../contracts/samples/nested.json');\n",
     );
     // Direct `readFileSync('../../../...')` without `join(...)` (`R4-W4`)
     tmp.write(
@@ -2912,6 +2938,41 @@ fn extract_check_validates_typescript_manifests_tsconfig_escapes_and_standalone_
         ),
         "got: {errs:?}"
     );
+    for (file_needle, sample_needle) in [
+        (
+            "packages/ui/src/ns-path-escape.ts:2:",
+            "../../../../../contracts/samples/ns.json",
+        ),
+        (
+            "packages/ui/src/default-path-escape.ts:2:",
+            "../../../../../contracts/samples/def.json",
+        ),
+        (
+            "packages/ui/src/aliased-join-escape.ts:2:",
+            "../../../../../contracts/samples/aliased.json",
+        ),
+        (
+            "packages/ui/src/cjs-destruct-escape.ts:2:",
+            "../../../../../contracts/samples/cjs.json",
+        ),
+        (
+            "packages/ui/src/cjs-obj-and-plain-escape.ts:3:",
+            "../../../../../contracts/samples/cjs-obj.json",
+        ),
+        (
+            "packages/ui/src/cjs-obj-and-plain-escape.ts:4:",
+            "../../../../../contracts/samples/cjs-plain.json",
+        ),
+        (
+            "packages/ui/src/nested-paren-escape.ts:2:",
+            "../../../../../contracts/samples/nested.json",
+        ),
+    ] {
+        assert!(
+            has_all(&errs, &[file_needle, sample_needle, "escapes kit/"]),
+            "missing Round-5 M3 error for {file_needle}, got: {errs:?}"
+        );
+    }
     assert!(
         has_all(
             &errs,
@@ -3103,10 +3164,15 @@ fn extract_check_validates_typescript_manifests_tsconfig_escapes_and_standalone_
   }
 }"#,
     );
-    // `segments.join('/')` and `Promise.resolve('/')` inside `kit/typescript` must NOT trigger `escapes kit/` (`Round-4 M2`)
+    // `segments.join('/')` WITH `import { join } from 'node:path'` (`R5-W3`), `Promise.resolve('/')` (`Round-4 M2`),
+    // and a local `function resolve(p: string)` WITHOUT `node:path` import (`R5-W2`) must NOT trigger `escapes kit/`!
     clean_tmp.write(
         "kit/typescript/packages/tokens/src/breadcrumbs.ts",
-        "export const joinCrumb = (segments: string[]) => segments.join('/');\nexport const rootHref = () => Promise.resolve('/');\n",
+        "import { join } from 'node:path';\nexport const joinCrumb = (segments: string[]) => segments.join('/');\nexport const internalPath = () => join('.', 'sub');\nexport const rootHref = () => Promise.resolve('/');\n",
+    );
+    clean_tmp.write(
+        "kit/typescript/packages/tokens/src/local-resolve.ts",
+        "function resolve(p: string) { return p; }\nexport const custom = resolve('../../../../../not-node-path');\n",
     );
     clean_tmp.write(
         "kit/typescript/packages/tokens/tokens.test.mjs",
@@ -3289,6 +3355,94 @@ topic_tags = ["intake", "audit"]
     tmp.write(
         "web/apps/intake-portal/src/shared/dynamic-spy.test.ts",
         "const methodName = 'warn';\nvi.spyOn(console, methodName as never);\n",
+    );
+    // Round-5 M1, M4 (R5-T7, R5-T8, R5-T13, R5-W5), and L2 dedicated negative probes:
+    tmp.write(
+        "web/apps/intake-portal/src/shared/mock-impl.test.ts",
+        "const fn = vi.fn();\nfn.mockImplementation(() => ({ id: 1 }));\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/fn-arrow-lit.test.ts",
+        "export const f = vi.fn(async () => ({ id: 1 }));\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/fn-sync-lit.test.ts",
+        "export const f = vi.fn(() => ({ id: 1 }));\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/mock-ret-var.test.ts",
+        "const items = [{ id: 1 }];\nconst f = vi.fn();\nf.mockReturnValue(items);\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/bare-fetch-assign.test.ts",
+        "fetch = (async () => ({})) as unknown as typeof fetch;\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/fn-var-payload.test.ts",
+        "const items = [{ id: 1 }];\nexport const f = vi.fn().mockResolvedValue(items);\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/fn-async-var.test.ts",
+        "const items = [{ id: 1 }];\nexport const f = vi.fn(async () => items);\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/plain-di-fake.test.ts",
+        "export const fake = { list: async () => [{ id: 1, status: 'invented' }] };\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/test-support/seed.ts",
+        "export const seed = (qc: { setQueryData: (k: unknown, v: unknown) => void }) => qc.setQueryData(['cart'], []);\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/nullish-fetch.ts",
+        "fetch ??= (async () => ({})) as unknown as typeof fetch;\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/dyn-key-fetch.ts",
+        "const k = 'fetch';\n(globalThis as Record<string, unknown>)[k] = async () => ({});\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/shared/dyn-stub-global.test.ts",
+        "const n = 'fetch';\nvi.stubGlobal(n, async () => ({}));\n",
+    );
+    // `R5-T13`: imports `loadFeature` from `@kit/testing` but passes `.feature` literal to `readFile` instead of `loadFeature`
+    tmp.write(
+        "web/apps/intake-portal/src/features/wrong-callee/wrong-callee.feature",
+        "# Design: UC-001\nFeature: Wrong callee\n  @no-http\n  Scenario: Unjustified no-http tag\n    Given step one\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/wrong-callee/WrongCallee.tsx",
+        "// @implements UC-001\nexport function WrongCallee() { return null; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/wrong-callee/wrong-callee.steps.tsx",
+        "import { loadFeature } from '@kit/testing';\nconst readFile = (_p: string) => {};\nreadFile('./wrong-callee.feature');\nvoid loadFeature;\n",
+    );
+    // `R5-W5`: inline `{ type loadFeature }` must NOT count as a runtime value binding
+    tmp.write(
+        "web/apps/intake-portal/src/features/type-binding/type-binding.feature",
+        "# Design: UC-001\nFeature: Type-only binding\n  Scenario: S\n    Given step one\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/type-binding/TypeBinding.tsx",
+        "// @implements UC-001\nexport function TypeBinding() { return null; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/type-binding/type-binding.steps.tsx",
+        "import { type loadFeature } from '@kit/testing';\nexport type Loader = typeof loadFeature;\n",
+    );
+    // `Round-5 L2`: `@kit/testing/../../stub` subpath traversal must be rejected as non-testing stub
+    tmp.write(
+        "web/apps/intake-portal/src/features/trav-loader/trav-loader.feature",
+        "# Design: UC-001\nFeature: Traversal loader\n  Scenario: S\n    Given step one\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/trav-loader/TravLoader.tsx",
+        "// @implements UC-001\nexport function TravLoader() { return null; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/trav-loader/trav-loader.steps.tsx",
+        "import { loadFeature } from '@kit/testing/../../stub';\nloadFeature('./trav-loader.feature');\n",
     );
     // Slice importing `loadFeature` from a local stub alongside side-effect `import '@kit/testing'` (`Round-4 M3.5`)
     tmp.write(
@@ -3481,6 +3635,74 @@ topic_tags = ["intake", "audit"]
             "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
         ],
         &[
+            "mock-impl.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "fn-arrow-lit.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "fn-sync-lit.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "mock-ret-var.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "bare-fetch-assign.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "fn-var-payload.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "fn-async-var.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "plain-di-fake.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "src/test-support/seed.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "nullish-fetch.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "dyn-key-fetch.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "dyn-stub-global.test.ts:",
+            "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
+        ],
+        &[
+            "wrong-callee.feature:3:",
+            "'@no-http' tag requires an adjacent '# no-http: <reason>' justification comment",
+        ],
+        &[
+            "wrong-callee.steps.tsx",
+            "must call `loadFeature` (or `defineFeature`/`describeFeature`) on 'wrong-callee.feature' in executable code",
+        ],
+        &[
+            "type-binding.steps.tsx",
+            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+        ],
+        &[
+            "trav-loader.steps.tsx",
+            "must import `loadFeature` from '@kit/testing' rather than defining or importing a local stub",
+        ],
+        &[
+            "trav-loader.steps.tsx",
+            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+        ],
+        &[
             "fetch-spy.test.ts:",
             "skipped/todo/only test modifiers are forbidden",
         ],
@@ -3600,21 +3822,37 @@ topic_tags = ["intake", "audit"]
         rev_report.errors
     );
 
-    // 3. Clean slice: verifies `Providers({ children })` + `<main>` landmark in `src/App.tsx` (Round-4 L2),
-    //    `res.json()` in `api.ts` (Round-4 M1), `Example:` synonym (L1), JSDoc `@implements {Interface}` ignore (L1),
-    //    `@implements` inside string literal ignore (L1), `.d.ts` exclusion (M19), and test module exclusion from web_modules (M20)
+    // 3. Clean portal slices & dedicated entrypoint mutant probes (`Round-5 M1, M2, M4, L1, L2, L3`):
     fs::remove_dir_all(tmp.path().join("web")).expect("reset web for clean run");
+    // `R5-T19` + `R5-W7`: `main.tsx` default-importing `App` from `./App` and rendering `<StrictMode><App /></StrictMode>`
+    tmp.write(
+        "web/apps/intake-portal/src/main.tsx",
+        "import App from './App';\ncreateRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);\n",
+    );
+    // `App.tsx` with pure `Providers({ children })` wrapper + `<main>` landmark delegating to `./router`
     tmp.write(
         "web/apps/intake-portal/src/App.tsx",
-        "import { TicketFormScreen } from './features/ticket-form/TicketFormScreen';\nfunction Providers({ children }: { children: unknown }) { return <>{children}</>; }\nexport function App() { return <Providers><main><TicketFormScreen /></main></Providers>; }\n",
+        "import { router } from './router';\nfunction Providers({ children }: { children: unknown }) { return <QueryClientProvider>{children}</QueryClientProvider>; }\nexport default function App() { return <Providers><main><RouterProvider router={router} /></main></Providers>; }\n",
+    );
+    // `router.tsx` exercising BOTH static feature imports AND `lazy(() => import('./features/...'))` code-splitting (`Round-5 L1.2`)
+    tmp.write(
+        "web/apps/intake-portal/src/router.tsx",
+        "import { TicketFormScreen } from './features/ticket-form/TicketFormScreen';\nconst NsLoaderScreen = lazy(() => import('./features/ns-loader/NsLoaderScreen'));\nconst SubpathScreen = lazy(() => import('./features/subpath-loader/SubpathScreen'));\nexport const router = [\n  { path: '/', component: TicketFormScreen },\n  { path: '/ns', component: NsLoaderScreen },\n  { path: '/sub', element: <SubpathScreen /> },\n];\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/ticket-form/types.d.ts",
         "// @implements UC-999\nexport interface TicketProps { id: string; }\n",
     );
+    // `Round-4 M1` (`res.json()`), `R5-T3` (`a.fetch === b.fetch`), `Round-5 L1.1` (`Object.assign(el, s)` without semicolons followed by `{ fetch: ... }`),
+    // and multiline parameter destructuring default `{\n  fetch = globalThis.fetch\n}` in production code
     tmp.write(
         "web/apps/intake-portal/src/features/ticket-form/api.ts",
-        "// @implements UC-001\nexport async function fetchTicketDraft() {\n  const res = await fetch('/api/tickets/draft');\n  return res.json();\n}\n",
+        "// @implements UC-001\nexport const sameFetch = (a: { fetch: unknown }, b: { fetch: unknown }) => a.fetch === b.fetch\nexport function withDefaultFetch({\n  fetch = globalThis.fetch,\n}: { fetch?: typeof globalThis.fetch } = {}) {\n  return fetch\n}\nexport function styleAndClient(el: { style: object }, s: object) {\n  Object.assign(el.style, s)\n  return { baseUrl: '/api', fetch: globalThis.fetch }\n}\nexport async function fetchTicketDraft() {\n  const res = await fetch('/api/tickets/draft');\n  return res.json();\n}\n",
+    );
+    // `Round-5 M1`: canonical TanStack Query `qc.setQueryData` synchronization in production hook `useSave.ts`
+    tmp.write(
+        "web/apps/intake-portal/src/features/ticket-form/useSave.ts",
+        "// @implements UC-001\nexport function syncTicketCache(qc: { setQueryData: (k: unknown, v: unknown) => void }, data: { qty: number }) {\n  qc.setQueryData(['cart'], data);\n  qc.setQueryData(['cart'], (old: { qty: number }) => ({ ...old, qty: old.qty + 1 }));\n}\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/ticket-form/ticket-form.feature",
@@ -3624,15 +3862,41 @@ topic_tags = ["intake", "audit"]
         "web/apps/intake-portal/src/features/ticket-form/TicketFormScreen.tsx",
         "/* @implements UC-001, BR-ALP-001 */\n/** @implements {TicketViewInterface} */\nimport { FieldRow } from './components/FieldRow';\nexport function TicketFormScreen() {\n  const literal = '@implements UC-999';\n  return <FieldRow label={literal} />;\n}\n",
     );
-    // Presentational helper subcomponent inside `features/ticket-form/components/` governed by ancestor `.feature` (Round-3 L3)
     tmp.write(
         "web/apps/intake-portal/src/features/ticket-form/components/FieldRow.tsx",
         "export function FieldRow({ label }: { label: string }) { return <div>{label}</div>; }\n",
     );
-    // Comment mentioning `from 'msw'` (Round-3 L3) and allowlisted UI `vi.spyOn(console, 'warn')` / `vi.spyOn(window, 'matchMedia')` (Round-3 H1)
+    // `Round-5 M2`: allowlisted UI spies with `.mockImplementation(...)` and `.mockReturnValue({ matches: true, ... })` + empty & noop `vi.fn()`
     tmp.write(
         "web/apps/intake-portal/src/features/ticket-form/ticket-form.steps.tsx",
-        "// @implements UC-001\n// Note: migrated away from import { http } from 'msw' to @kit/testing\nimport { createContractSampleHandler, loadFeature } from '@kit/testing';\nconst feature = loadFeature('./ticket-form.feature');\nvi.spyOn(console, 'warn');\nvi.spyOn(window, 'matchMedia');\nvoid createContractSampleHandler;\nvoid feature;\n",
+        "// @implements UC-001\n// Note: migrated away from import { http } from 'msw' to @kit/testing\nimport { createContractSampleHandler, loadFeature } from '@kit/testing';\nconst feature = loadFeature('./ticket-form.feature');\nconst onDismiss = vi.fn();\nconst noopCallback = vi.fn(() => {});\nconst primSpy = vi.fn();\nprimSpy.mockReturnValue('ok');\nvi.spyOn(console, 'error').mockImplementation(() => {});\nvi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);\nvi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList);\nconst warnSpy = vi.spyOn(console, 'warn');\nwarnSpy.mockImplementation(() => {});\nvoid createContractSampleHandler;\nvoid feature;\nvoid onDismiss;\nvoid noopCallback;\n",
+    );
+    // `R5-T12` + `R5-W8`: namespace `import * as T from '@kit/testing'; T.loadFeature('./ns-loader.feature')`
+    tmp.write(
+        "web/apps/intake-portal/src/features/ns-loader/ns-loader.feature",
+        "# Design: UC-001\nFeature: Namespace loader\n  Scenario: Loads via namespace\n    Given namespace step\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/ns-loader/NsLoaderScreen.tsx",
+        "// @implements UC-001\nexport default function NsLoaderScreen() { return <div />; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/ns-loader/ns-loader.steps.tsx",
+        "import * as T from '@kit/testing';\nexport const f = T.loadFeature('./ns-loader.feature');\n",
+    );
+    // `R5-T14`, `R5-W6`, `R5-T15`, and justified `@no-http` (`Round-5 L2`):
+    // `import { loadFeature as lf } from '@kit/testing/gherkin'; lf('./subpath-loader.feature')`
+    tmp.write(
+        "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.feature",
+        "# Design: BR-ALP-001\nFeature: Subpath aliased loader\n  # no-http: pure client-side required-field validation\n  @no-http\n  Scenario: Client validation\n    Given empty required input\n    Then inline validation message appears\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/subpath-loader/SubpathScreen.tsx",
+        "// @implements BR-ALP-001\nexport default function SubpathScreen() { return <div />; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.steps.tsx",
+        "import { loadFeature as lf } from '@kit/testing/gherkin';\nexport const f = lf('./subpath-loader.feature');\n",
     );
 
     let clean_report = trace::check_traceability(&ws).expect("trace clean web");
@@ -3641,21 +3905,109 @@ topic_tags = ["intake", "audit"]
         "expected clean web trace, got: {:?}",
         clean_report.errors
     );
-    assert_eq!(clean_report.web_feature_files_scanned, 1);
-    // Exactly 5 non-.d.ts modules scanned (`App.tsx`, `api.ts`, `TicketFormScreen.tsx`, `components/FieldRow.tsx`, `ticket-form.steps.tsx`), killing M19!
-    assert_eq!(clean_report.web_modules_scanned, 5);
+    assert_eq!(clean_report.web_feature_files_scanned, 3);
+    assert_eq!(clean_report.web_modules_scanned, 12);
+    assert_eq!(
+        clean_report.web_no_http_scenarios,
+        vec![
+            "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.feature::Client validation (pure client-side required-field validation)"
+        ]
+    );
     assert_eq!(
         clean_report.coverage["UC-001"].web_features,
-        vec!["web/apps/intake-portal/src/features/ticket-form/ticket-form.feature"]
+        vec![
+            "web/apps/intake-portal/src/features/ns-loader/ns-loader.feature",
+            "web/apps/intake-portal/src/features/ticket-form/ticket-form.feature",
+        ]
     );
     // Only non-test `@implements` modules appear in `web_modules` (kills M20!)
     assert_eq!(
         clean_report.coverage["UC-001"].web_modules,
         vec![
+            "web/apps/intake-portal/src/features/ns-loader/NsLoaderScreen.tsx",
             "web/apps/intake-portal/src/features/ticket-form/TicketFormScreen.tsx",
             "web/apps/intake-portal/src/features/ticket-form/api.ts",
+            "web/apps/intake-portal/src/features/ticket-form/useSave.ts",
         ]
     );
+
+    // 4. Dedicated entrypoint mutant-killing negative probes (`R5-T16`, `R5-T18`, `R5-T20`, `L3.1`, `L3.2`, `L3.3`):
+    for (target_rel, bad_src, label) in [
+        (
+            "web/apps/intake-portal/src/main.tsx",
+            "import './features/ticket-form/TicketFormScreen';\ncreateRoot(document.getElementById('root')!).render(null);\n",
+            "R5-T16 side-effect import with render(null)",
+        ),
+        (
+            "web/apps/intake-portal/src/main.tsx",
+            "import { TicketFormScreen } from './features/ticket-form/TicketFormScreen';\nconst Shell = () => <div><TicketFormScreen /></div>;\ncreateRoot(document.getElementById('root')!).render(<Shell />);\n",
+            "R5-T18 main.tsx declaring local non-wrapper Shell",
+        ),
+        (
+            "web/apps/intake-portal/src/main.tsx",
+            "import { TicketFormScreen } from './features/ticket-form/TicketFormScreen';\nvoid TicketFormScreen;\ncreateRoot(document.getElementById('root')!).render(<Card><Input name=\"card\" /></Card>);\n",
+            "L3.1 main.tsx void A + render(<Card><Input/></Card>)",
+        ),
+        (
+            "web/apps/intake-portal/src/App.tsx",
+            "import { TicketFormScreen } from './features/ticket-form/TicketFormScreen';\nexport default function App() { return <div />; }\n",
+            "R5-T20 App.tsx unused feature import",
+        ),
+        (
+            "web/apps/intake-portal/src/App.tsx",
+            "import { TicketFormScreen } from './features/ticket-form/TicketFormScreen';\nexport default function App() { return <Card><Input /><DataTable rows={[]} /><TicketFormScreen /></Card>; }\n",
+            "L3.2 App.tsx embedding @kit/ui screen widgets",
+        ),
+        (
+            "web/apps/intake-portal/src/App.tsx",
+            "import { TicketFormScreen } from './features/ticket-form/TicketFormScreen';\nfunction FakeScreen({ children }: { children?: unknown }) { return <div>hijacked screen</div>; }\nexport default function App() { return <FakeScreen><TicketFormScreen /></FakeScreen>; }\n",
+            "L3.3 App.tsx fake { children } parameter without pure children rendering",
+        ),
+        (
+            "web/apps/intake-portal/src/main.tsx",
+            "import { EscScreen } from '../other-portal/features/x/EscScreen';\ncreateRoot(document.getElementById('root')!).render(<EscScreen />);\n",
+            "parent-traversal `../` features import in main.tsx",
+        ),
+        (
+            "web/apps/intake-portal/src/router.tsx",
+            "export const router = [{ path: '/', lazy: () => import('./shared/Ungoverned') }];\n",
+            "inline lazy route pointing outside features/",
+        ),
+    ] {
+        let orig = fs::read_to_string(tmp.path().join(target_rel)).expect("read orig entry");
+        tmp.write(target_rel, bad_src);
+        let probe_rep = trace::check_traceability(&ws).expect("entrypoint probe");
+        tmp.write(target_rel, &orig);
+        assert!(
+            has_all(
+                &probe_rep.errors,
+                &[
+                    target_rel,
+                    "must delegate UI slices to 'src/features/<slice>/'"
+                ]
+            ),
+            "expected entrypoint error for {label}, got: {:?}",
+            probe_rep.errors
+        );
+    }
+
+    // Positive inline lazy route probe (`router.tsx` using `{ lazy: () => import('./features/...') }` without static binding)
+    {
+        let orig_router =
+            fs::read_to_string(tmp.path().join("web/apps/intake-portal/src/router.tsx"))
+                .expect("read orig router");
+        tmp.write(
+            "web/apps/intake-portal/src/router.tsx",
+            "export const router = [{ path: '/', lazy: () => import('./features/ticket-form/TicketFormScreen') }];\n",
+        );
+        let inline_lazy_rep = trace::check_traceability(&ws).expect("inline lazy router probe");
+        tmp.write("web/apps/intake-portal/src/router.tsx", &orig_router);
+        assert!(
+            inline_lazy_rep.errors.is_empty(),
+            "expected inline lazy route to pass, got: {:?}",
+            inline_lazy_rep.errors
+        );
+    }
 }
 
 #[test]
@@ -3825,11 +4177,15 @@ topic_tags = ["intake", "audit"]
   "private": true
 }"#,
     );
-    // Commented-out import (`R4-I2`), `import type` (`Round-3 L2`), and `{ type Tokens }` (`R4-W6`)
-    // must NOT satisfy the runtime `@kit/design-systems` theme import requirement!
+    // Commented-out named & block imports (`R4-I2`), `import type` (`Round-3 L2`), `{ type Tokens }` (`R4-W6`),
+    // and traversal `@kit/design-systems/../../Empty` (`Round-5 L2`) must NOT satisfy `@kit/design-systems`!
     tmp.write(
         "web/apps/portal-b/src/Empty.ts",
-        "// import '@kit/design-systems/theme.css';\nimport type { DsId } from '@kit/design-systems';\nimport { type Tokens } from '@kit/design-systems';\nexport type { DsId, Tokens };\nexport const b = 1;\n",
+        "// import { tokens } from '@kit/design-systems';\n/*\nimport '@kit/design-systems/theme.css';\n*/\nimport '@kit/design-systems/../../portal-b/src/Empty';\nimport '@kit/design-systems/./../../portal-b/src/Empty';\nimport type { DsId } from '@kit/design-systems';\nimport { type Tokens } from '@kit/design-systems';\nexport type { DsId, Tokens };\nexport const b = 1;\n",
+    );
+    tmp.write(
+        "web/apps/portal-b/src/commented.css",
+        "/* @import \"@kit/design-systems/theme.css\"; */\n.box { color: var(--fg); }\n",
     );
 
     #[cfg(unix)]
@@ -3958,6 +4314,7 @@ export async function Screen(c: boolean) {
         stroke={'blue'}
       />
       <svg onClick={() => { void 0; }} fill="purple" />
+      <svg onClick={() => { const t = { nested: { id: 1 } }; void t; }} fill="teal" />
       {cssBlock}{styledBox}
     </div>
   );
@@ -4232,6 +4589,7 @@ export async function Screen(c: boolean) {
         &["MultilineAndTemplates.tsx:16:", "named color 'red'"],
         &["MultilineAndTemplates.tsx:17:", "named color 'blue'"],
         &["MultilineAndTemplates.tsx:19:", "named color 'purple'"],
+        &["MultilineAndTemplates.tsx:20:", "named color 'teal'"],
         &[
             "ExactAndConcatAlias.ts:1 ('@exact-ts-b')",
             "must not reference portal 'portal-b'",
@@ -4337,7 +4695,7 @@ export function Screen() {
     <div data-ref="#dead">
       <Badge color="green" />
       <a href="#feed" className="bg-primary text-primary-foreground">
-        <svg fill="none" stroke="currentColor"><path d="M0 0" /></svg>
+        <svg onClick={() => { const st = { nested: { id: 1 } }; void st; }} fill="none" stroke="currentColor"><path d="M0 0" /></svg>
         Don't panic {c} {breadcrumb} {String(Boolean(node && rootPromise))}
       </a>
     </div>
