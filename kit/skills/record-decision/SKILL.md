@@ -1,16 +1,19 @@
 ---
 name: record-decision
-description: >-
-  Record an Architecture Decision Record (ADR) in kb/decisions/ or update a
-  Design Guide in kb/design/ following the OKF v0.3 profile. Use when making,
-  revising, or superseding architectural, persistence, messaging, security, or
-  verification decisions.
+description: "Phase-1 KB architecture specialist (invoked via flow -> add-requirement or safe-refactor, or explicit /record-decision): author or supersede an Architecture Decision Record (ADR) in <kb_root>/decisions/ or update a Design Guide in <kb_root>/design/. Do not use as initial entry point for open requests before routing via flow."
 ---
 
 # Record Decision
 
 Document architectural decisions in `<kb_root>/decisions/` and technical design
 standards in `<kb_root>/design/`.
+
+## Entry Contract
+
+- Phase specialist orchestrated via `flow` (`add-requirement` or `safe-refactor`)
+  once impact scope is confirmed, unless explicitly invoked by name.
+- For domain vocabulary use `model-concept`; for business invariants use
+  `write-rule`; for commands/reactions/events use `model-operation`.
 
 ## Inputs to Read
 

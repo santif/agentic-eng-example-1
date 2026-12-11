@@ -1,15 +1,18 @@
 ---
 name: define-context
-description: >-
-  Define a new autonomous bounded context or modify ownership boundaries between
-  existing contexts across project.toml and the OKF v0.3 knowledge bundle. Use
-  when introducing a new context or reassigning concept, operation, or event
-  ownership.
+description: "Phase-1 KB specialist (invoked via flow -> add-requirement or explicit /define-context): define a new autonomous bounded context or modify ownership boundaries between existing contexts across project.toml and <kb_root>/contexts/. Do not use as initial entry point for open requests before routing via flow."
 ---
 
 # Define Context
 
 Register a new bounded context or evolve boundaries between existing contexts.
+
+## Entry Contract
+
+- Phase-1 Knowledge Bundle specialist orchestrated by `add-requirement` after
+  `flow` + `assess-impact` approval (unless explicitly invoked by name).
+- If the user request is open-ended or spans contracts/code, route through
+  `flow` first.
 
 ## Inputs to Read
 
@@ -43,5 +46,6 @@ cargo run --quiet --package specctl -- extract-check
 
 ## Handoff
 
-Follow with `model-concept`, `write-rule`, `model-operation`, and `sync-contracts`
-to populate the context's specification and contracts.
+Follow with `model-concept`, `write-rule`, `model-operation`, `sync-contracts`,
+`design-domain`, and `implement-service` to populate the context's
+specification, contracts, and Cargo crates.

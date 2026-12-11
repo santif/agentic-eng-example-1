@@ -1,16 +1,21 @@
 ---
 name: add-building-block
-description: >-
-  Promote a reusable, project-agnostic technical primitive or validator into
-  kit/rust/, kit/tools/, kit/kb-profile/, or kit/skills/ while preserving
-  standalone extractability and zero domain vocabulary. Use when two or more
-  bounded contexts share a technical infrastructure pattern.
+description: "Toolkit extraction specialist (invoked via flow -> safe-refactor or add-requirement, or explicit /add-building-block): promote or author a reusable, project-agnostic library, CLI validator, profile rule, or skill inside <kit_root>/ (<kit_root>/rust/, <kit_root>/tools/, <kit_root>/kb-profile/, <kit_root>/skills/) with zero domain vocabulary and standalone extract-check verification. Not for project-specific refactoring inside <services_root>/ (use safe-refactor)."
 ---
 
 # Add Building Block
 
 Extract or add a project-agnostic technical library, tool check, or profile
 capability inside `kit/`.
+
+## Entry Contract
+
+- Invoked via `flow` (`safe-refactor` or `add-requirement`) when two or more
+  bounded contexts share a domain-neutral technical primitive or when extending
+  `kit/tools/`, `kit/kb-profile/`, or `kit/skills/`.
+- **Distinct from `safe-refactor`:** `safe-refactor` restructures project crates
+  under `<services_root>/` or `<tests_root>/`; `add-building-block` governs
+  assets inside `kit/` subject to `specctl extract-check`.
 
 ## Inputs to Read
 
@@ -38,10 +43,11 @@ capability inside `kit/`.
    - Rust runtime/infra library -> `kit/rust/<crate>/` (add self-contained `Cargo.toml`, `src/`, unit tests, and register in root workspace `Cargo.toml` members if used by services).
    - CLI validator or workflow gate -> `kit/tools/` (`specctl`) with synthetic domain-neutral tests in `kit/tools/tests/validation.rs`.
    - Reusable OKF profile extension -> `kit/kb-profile/profile.toml` + `README.md`.
-   - Reusable agent runbook -> `kit/skills/<skill-name>/SKILL.md` (automatically exposed via `.agents/skills` and `.claude/skills`).
+   - Reusable agent runbook -> `<kit_root>/skills/<skill-name>/SKILL.md` with single-line double-quoted `description: "..."` (exposed via `.agents/skills`, `.claude/skills`, and `.cursor/skills`).
 2. **Design clean, minimal public APIs:**
    - Prefer explicit inputs/traits over hidden globals.
    - Forbid `unsafe_code` and enforce `clippy::all` warnings-as-errors.
+   - When adding a new I/O crate in `<kit_root>/rust/`, check `FORBIDDEN_*_DEPS` in `<kit_root>/tools/src/invariants.rs` (and update `<kb_root>/design/` via `record-decision` if layer permissions change).
 3. **Wire consumers in the project** only after the standalone kit crate passes `extract-check`.
 
 ## Verification Gate
@@ -49,5 +55,5 @@ capability inside `kit/`.
 ```sh
 cargo run --quiet --package specctl -- extract-check
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```

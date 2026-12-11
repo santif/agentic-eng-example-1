@@ -1,16 +1,22 @@
 ---
 name: e2e
-description: >-
-  Run, diagnose, or extend deterministic end-to-end Hurl scenarios and
-  container-control race scripts against the containerized local stack under
-  exclusive lock. Use when verifying live multi-process behavior, HTTP gateway
-  flows, asynchronous event convergence, or fault/ordering races.
+description: "Phase-4 live-stack verification specialist (invoked via flow -> add-requirement, fix-bug, or triage-ci, or explicit /e2e): run, diagnose, or extend deterministic Hurl scenarios (<tests_root>/e2e/) and container fault/ordering race scripts (<tests_root>/races/) against the containerized local stack under exclusive lock. Distinct from attest and acceptance-test; do not trigger directly on CI failures before routing via flow / triage-ci."
 ---
 
 # End-to-End and Race Verification
 
 Execute or extend deterministic live-stack tests in `<tests_root>/e2e/`
 (Hurl) and `<tests_root>/races/` (container fault/ordering scripts).
+
+## Entry Contract
+
+- Invoked during Phase-4 verification of `add-requirement`, live regression
+  reproduction/verification in `fix-bug`, live failure diagnosis from
+  `triage-ci`, or explicit `/e2e`.
+- **Sharp boundary:** `e2e` executes and authors deterministic Hurl and
+  container-race tests; `attest` binds `kb/computations/ac-*.md` and emits
+  clean-tree SHA-256 receipts; `acceptance-test` runs exploratory stakeholder
+  Gherkin outside OKF §10.
 
 ## Inputs to Read
 
@@ -46,7 +52,9 @@ make test-races
 ```
 
 3. When diagnosing a failure, inspect `docker compose logs <service>`, `GET /events`, `GET /settled`, and `GET /consumers/{name}` before modifying code.
-4. Tear down the stack once verification and live attestation finish:
+4. Tear down the stack once verification and any immediately following live
+   `attest` Part B run have finished (skip teardown here if `attest` Part B
+   runs next in the same session):
 
 ```sh
 make down

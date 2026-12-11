@@ -94,6 +94,17 @@ forbidden_terms = [
   "PEAR-CONF",
   "APPL-GALA",
   "OIL-OLIV",
+  "shop_runtime",
+  "shop_envelope",
+  "ordering_domain",
+  "ordering_application",
+  "ordering_infra",
+  "ordering_presentation",
+  "ordering_api",
+  "ordering_worker",
+  "ordering_gateway",
+  "delivery_note",
+  "offer_status",
 ]
 forbidden_id_prefixes = [
   "BR-ORD-",
@@ -108,6 +119,10 @@ forbidden_id_prefixes = [
   "FR-BIL-",
   "FR-SHP-",
   "FR-NTF-",
+  "AC-RULE-ORDERING",
+  "AC-RULE-BILLING",
+  "AC-RULE-SHIPPING",
+  "AC-RULE-NOTIFICATIONS",
 ]
 
 [invariants]

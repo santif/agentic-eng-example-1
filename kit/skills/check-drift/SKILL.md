@@ -1,16 +1,20 @@
 ---
 name: check-drift
-description: >-
-  Audit alignment across kb/, contracts/, services/, and tests/, distinguishing
-  in-memory harness vs production deployment adapter boundaries from genuine
-  drift, and remediate any discrepancy. Use after multi-layer changes or
-  periodically to verify full vertical consistency.
+description: "Cross-layer alignment audit and drift remediation across <kb_root>/, <contracts_root>/, <services_root>/, and <tests_root>/, distinguishing expected in-memory harness vs production adapter boundaries from genuine specification/code divergence. Invoked in add-requirement Phase 4, safe-refactor, or via flow for periodic repository audits; not an entry point for new features or PR reviews."
 ---
 
 # Check Drift
 
-Perform a comprehensive cross-layer alignment audit (`kb <-> contracts <-> services <-> tests`)
+Perform a comprehensive cross-layer alignment audit (`<kb_root> <-> <contracts_root> <-> <services_root> <-> <tests_root>`)
 and resolve every genuine drift finding.
+
+## Entry Contract
+
+- Invoked during `add-requirement` / `safe-refactor` verification or routed via
+  `flow` when auditing vertical alignment across layers.
+- **Distinct from:** `review-change` (final pre-commit DoD gate) and `review-pr`
+  (read-only adversarial review of a PR diff). When remediating genuine drift,
+  apply edits through the authoritative phase skill for that layer.
 
 ## Inputs to Read
 

@@ -1,10 +1,6 @@
 ---
 name: design-domain
-description: >-
-  Model or update Domain Modeling Made Functional (DMMF) types, stage-typed
-  aggregates, smart constructors, pure derivations, and synchronous decide
-  functions in Rust (<services_root>/crates/<context>-domain/) with @implements
-  traceability headers and unit tests covering every KB # Examples row.
+description: "Phase-3 pure domain specialist (invoked via flow -> add-requirement, fix-bug, or safe-refactor, or explicit /design-domain): model or update pure synchronous DMMF types, stage-typed aggregates, smart constructors, and decide functions in <services_root>/crates/<context>-domain/ with @implements headers and unit tests for every KB Examples row. Do not trigger directly as initial entry point for open feature or bug requests."
 ---
 
 # Design Domain
@@ -12,6 +8,15 @@ description: >-
 Translate classified `Noun Concept` definitions and governing `Business Rule`
 specifications from `<kb_root>/` directly into pure algebraic Rust modules under
 `<services_root>/crates/<context>-domain/`.
+
+## Entry Contract
+
+- Phase-3 specialist invoked via `flow` (`add-requirement` after KB + contracts
+  gates, or `fix-bug` / `safe-refactor` when `<kb_root>/` is already accurate).
+- **Sharp boundary:** owns pure synchronous `<context>-domain` only (zero I/O,
+  zero `async`, zero `serde`). Application workflows, SQL migrations, HTTP
+  routers, and in-memory/golden-sample tests belong to `implement-service`;
+  external I/O transport clients/workers belong to `implement-adapter`.
 
 ## Inputs to Read
 

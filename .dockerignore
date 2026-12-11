@@ -3,6 +3,7 @@ target
 .github
 .agents
 .claude
+.cursor
 kb
 tests
 kit/skills

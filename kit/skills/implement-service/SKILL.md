@@ -1,10 +1,6 @@
 ---
 name: implement-service
-description: >-
-  Implement or update Rust application ports and workflows, forward-only
-  normalized SQL migrations and persistence/event adapters, HTTP presentation
-  and edge policy, binary wiring, and fast zero-container in-memory workflow and
-  contract golden-sample tests under <services_root>/. Use after design-domain.
+description: "Phase-3 service specialist (invoked via flow -> add-requirement after design-domain, or via fix-bug / safe-refactor, or explicit /implement-service): wire Rust application ports and workflows, forward-only SQL migrations and persistence/event DTOs, HTTP presentation and edge policy, binaries, and fast zero-container in-memory + golden-sample tests under <services_root>/. Do not trigger as initial entry point for open requests before routing via flow."
 ---
 
 # Implement Service
@@ -12,6 +8,16 @@ description: >-
 Project verified `<context>-domain` logic and `<contracts_root>/` specifications
 across `<context>-application`, `<context>-infra`, `<context>-presentation`,
 service binaries, and fast zero-container integration tests.
+
+## Entry Contract
+
+- Phase-3 specialist orchestrated via `flow` (`add-requirement`, `fix-bug`, or
+  `safe-refactor`) once `<kb_root>/`, `<contracts_root>/`, and
+  `<context>-domain` are settled.
+- **Sharp boundary:** pure domain invariants belong to `design-domain`; external
+  network transport resilience (HTTP counterparty clients, SMTP relays, Redis
+  rate-limiters, NATS pull consumers, advisory-lock schedulers) belongs to
+  `implement-adapter`.
 
 ## Inputs to Read
 
@@ -32,22 +38,22 @@ Rust module under `<services_root>/`:
 2. **Persistence migrations and Infra (`<services_root>/migrations/<context>/`, `<services_root>/crates/<context>-infra/`):**
    - If the relational schema changes, add a **new forward-only migration** `NNNN_<description>.sql` (never edit an already-applied migration) and register it in the migrator binary.
    - Use strictly typed relational columns (ZERO `json`/`jsonb` domain columns), explicit `CHECK` and `UNIQUE` constraints, and explicit column-list SQL via `sqlx::query_as`.
-   - Update store row mapping and isolated wire event DTOs matching `contracts/events/`.
+   - Update store row mapping and isolated wire event DTOs matching `<contracts_root>/events/`.
 3. **Presentation and Edge (`<services_root>/crates/<context>-presentation/`, gateway binaries):**
-   - Wire HTTP routes, strict DTOs (`#[serde(deny_unknown_fields)]`, `skip_serializing_if = "Option::is_none"`), and refusal priority mappers matching `contracts/http/` and `contracts/refusals.yaml` byte for byte.
-   - Confirm edge gateway policy embeds or loads the updated `contracts/edge.yaml`.
+   - Wire HTTP routes, strict DTOs (`#[serde(deny_unknown_fields)]`, `skip_serializing_if = "Option::is_none"`), and refusal priority mappers matching `<contracts_root>/http/` and `<contracts_root>/refusals.yaml` byte for byte.
+   - Confirm edge gateway policy embeds or loads the updated `<contracts_root>/edge.yaml`.
 4. **Fast zero-container in-memory & golden-sample tests:**
-   - Update centralized golden-sample round-trip tests so 100% of `contracts/samples/manifest.json` decodes, projects from domain values, and re-encodes without diff.
+   - Update centralized golden-sample round-trip tests so 100% of `<contracts_root>/samples/manifest.json` decodes, projects from domain values, and re-encodes without diff.
    - Update or extend the zero-container in-memory multi-context test suite covering end-to-end HTTP commands, event reactions, cross-cutting general rules (`BR-<general_code>-*` such as request idempotence and requester isolation across every endpoint), refusal priorities, and optimistic-concurrency/reordering scenarios.
-5. **Binaries, Deployment, and Runtime Docs (`<services_root>/bins/`, `compose.yaml`, `Dockerfile`, `<kb_root>/design/reference-architecture.md`):**
-   - Wire new handlers, subscriptions, or routes in context binaries.
-   - Keep `dev-clock` and dev binaries strictly excluded from production Dockerfile stages, keep localhost-only ports and restart policies in `compose.yaml`, and document every `envcfg` variable in `<kb_root>/design/reference-architecture.md` (stripping stale `verified:` entries and resetting `status: stable` to `status: draft` whenever refreshing `generated.at`).
+5. **Binaries, Deployment, Dev Control Plane, and Runtime Docs (`<services_root>/bins/`, `compose.yaml`, `Dockerfile`, `Makefile`, `<kb_root>/design/reference-architecture.md`):**
+   - Wire new handlers, subscriptions, or routes in context binaries; when adding a new persistence table, durable consumer, role, or production binary, update the dev control plane (`/reset` truncation, `/settled` quiescence probes, `/tokens` roles) and register new production image targets in `Dockerfile` and `Makefile`.
+   - Keep `[invariants].dev_only_features` and `[invariants].dev_only_binaries` (declared in `project.toml`) strictly excluded from production Dockerfile stages, keep localhost-only ports and restart policies in `compose.yaml`, and document every `envcfg` variable in `<kb_root>/design/reference-architecture.md` (stripping stale `verified:` entries and resetting `status: stable` to `status: draft` whenever refreshing `generated.at`).
 
 ## Verification Gate
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 cargo run --quiet --package specctl -- contracts check
 cargo run --quiet --package specctl -- trace

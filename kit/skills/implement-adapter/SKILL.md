@@ -1,16 +1,22 @@
 ---
 name: implement-adapter
-description: >-
-  Build or update production infrastructure adapters in Rust (external HTTP
-  clients, SMTP delivery, Redis rate limiting, NATS JetStream consumers, or
-  scheduled background workers). Use when adding or modifying external
-  integration or transport mechanics.
+description: "Phase-3 external I/O adapter specialist (invoked via flow -> add-requirement, fix-bug, or safe-refactor, or explicit /implement-adapter): build or harden production infrastructure transport adapters in Rust (external HTTP clients, SMTP delivery, Redis rate limiting, NATS JetStream consumers, or advisory-lock background schedulers). Not an initial entry point for open domain requests."
 ---
 
 # Implement Adapter
 
 Implement or harden production external I/O adapters in `<services_root>/`
 (or promote reusable project-agnostic adapter primitives via `add-building-block`).
+
+## Entry Contract
+
+- Phase-3 specialist invoked via `flow` only when real external transport,
+  counterparty protocol, broker, cache, or background-worker mechanics are added
+  or modified.
+- **Sharp boundary:** normal SQL persistence, event wire DTOs, application
+  workflows, and HTTP presentation routers belong to `implement-service`;
+  reusable domain-neutral adapter crates in `kit/rust/` belong to
+  `add-building-block`.
 
 ## Inputs to Read
 
@@ -40,7 +46,7 @@ Implement or harden production external I/O adapters in `<services_root>/`
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 cargo run --quiet --package specctl -- invariants
 ```

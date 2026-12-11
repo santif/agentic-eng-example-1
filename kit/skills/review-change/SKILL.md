@@ -1,16 +1,21 @@
 ---
 name: review-change
-description: >-
-  Run a final four-layer pre-merge review covering kb/, contracts/, services/,
-  tests/, and kit/ purity, then execute the full Definition of Done gate
-  (make check and specctl check). Use before committing or opening a pull
-  request.
+description: "Local pre-commit and pre-PR four-layer Definition of Done gate (<kb_root>/, <contracts_root>/, <services_root>/, <tests_root>/, and <kit_root>/ purity via make check and specctl check). Invoked at the end of mutating tracks (add-requirement, fix-bug, safe-refactor) or via flow. Do not confuse with review-pr (remote/branch adversarial PR review), open-pr (PR creation), or triage-ci (CI failure diagnosis)."
 ---
 
 # Review Change
 
-Execute the final pre-merge quality, security, traceability, and Definition of
-Done review across all layers.
+Execute the final local pre-commit / pre-PR quality, security, traceability, and
+Definition of Done review across all layers.
+
+## Entry Contract
+
+- **Scope:** Local author Definition of Done gate on the current working tree or
+  branch before committing and before `open-pr`.
+- **Distinct from:** `check-drift` (deep cross-layer semantic audit and
+  remediation), `review-pr` (read-only adversarial review of a PR diff without
+  edits), `open-pr` (opening/updating a remote PR), and `triage-ci` (diagnosing
+  red CI runs).
 
 ## Inputs to Read
 

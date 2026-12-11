@@ -1,15 +1,18 @@
 ---
 name: okf-verify
-description: >-
-  Prepare an interactive human review packet for OKF v0.3 knowledge bundle
-  documents and stamp human:<id> verification (and optional status: stable
-  promotion) only after explicit human approval. Use when a human reviewer
-  wants to audit and sign off KB documents.
+description: "Human sign-off coordinator (invoked ONLY when a human reviewer explicitly asks via flow or /okf-verify to audit and sign off <kb_root>/ documents): assemble a review packet and stamp human:<id> verification (and optional status: stable promotion) strictly after explicit human approval. Never auto-invoked by automated tracks."
 ---
 
 # OKF Verify
 
 Coordinate interactive human sign-off for documents in `<kb_root>/`.
+
+## Entry Contract
+
+- **Human-initiated only:** Never auto-chain `okf-verify` inside `fix-bug`,
+  `safe-refactor`, `open-pr`, `triage-ci`, or `release`, and only run it after
+  `add-requirement` when a human reviewer explicitly asks to review and stamp
+  documents.
 
 ## Governance Rules
 
@@ -52,7 +55,14 @@ cargo run --quiet --package specctl -- okf stamp \
 ```
 
 Run without `--dry-run` only for the paths explicitly approved by the human.
-4. **Update `<kb_root>/log.md`** with the review/promotion record if appropriate.
+4. **Update `<kb_root>/log.md`, commit, and refresh receipts if `status:` changed:**
+   - Record the review/promotion in `<kb_root>/log.md` if appropriate.
+   - Promoting `status: draft` -> `status: stable` changes document SHA-256
+     hashes and requires a new commit (`HEAD`). Whenever stamped files include
+     any `Business Rule` or `Attested Computation` (or before running
+     `review-change --strict-commit` / `release`), commit the approved stamps
+     cleanly and re-run clean-tree attestation (`make attest-all`, or `make
+     attest-rules` when Docker is unavailable locally).
 
 ## Verification Gate
 

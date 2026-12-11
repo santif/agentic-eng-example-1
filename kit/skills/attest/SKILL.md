@@ -1,16 +1,21 @@
 ---
 name: attest
-description: >-
-  Author or update OKF v0.3 Attested Computations under kb/computations/, bind
-  every rule # Examples row in the deterministic rule executor, run sanctioned
-  computations to emit receipts outside kb/, and verify clean-tree receipts.
-  Use whenever rules, scenarios, or races are added or modified.
+description: "Phase-4 deterministic OKF §10 attestation specialist (invoked via flow -> add-requirement, triage-ci, or release, or explicit /attest): bind every rule Examples row in the deterministic rule executor, author or update <kb_root>/computations/ac-*.md, and emit/verify clean-tree SHA-256 receipts in target/receipts/ via specctl attest. Strictly machine attestation only — never stamps human verified entries (okf-verify) and never triggers directly on CI failures before triage-ci."
 ---
 
 # Deterministic Attestation (OKF §10)
 
 Maintain and execute the deterministic, non-LLM attestation chain using
 `specctl attest`.
+
+## Entry Contract
+
+- Invoked in `add-requirement` Phase 4 (Part A before commit; Part B on clean
+  commit), during `release` clean-tree receipt verification, or when `triage-ci`
+  isolates an attestation binding mismatch.
+- **Governance boundary:** emits machine receipts outside `<kb_root>/` only;
+  never fabricates `verified: { by: "human:..." }` (`okf-verify`) and never
+  mixes with `acceptance-test`.
 
 ## Invariants
 
@@ -39,7 +44,7 @@ Maintain and execute the deterministic, non-LLM attestation chain using
 
 ### Part A — Preparation (before `e2e`, `check-drift`, `review-change`, and commit)
 
-1. **Update the deterministic rule executor (`services/bins/rule-executor/`):**
+1. **Update the deterministic rule executor (`<services_root>/bins/` rule-executor binary):**
    - Add or update `r.row(<n>, "<canonical # Examples row>", || { ... })` for every new or edited `# Examples` row, calling the real production `<context>-domain` crate functions.
    - Keep `//! @implements ADR-..., BR-...` updated on every executor module.
 2. **Update or create `<kb_root>/computations/ac-<kind>-<name>.md`:**
@@ -62,12 +67,16 @@ committing.
 4. **Run full attestation on the committed changes:**
 
 ```sh
-# Ensure working tree is clean (`git status -s` empty) and live stack is up (`make up`) for scenarios/races:
+# Ensure working tree is clean (`git status -s` empty). When Docker is available locally:
 rm -rf target/receipts
+make up
 make attest-all
+make down
 ```
 
-Receipts stay in `target/receipts/`; there is nothing to commit afterwards.
+If Docker is unavailable locally, run `make attest-rules` locally and verify the
+full `attestations` job on the pushed commit in remote CI. Receipts stay in
+`target/receipts/`; there is nothing to commit afterwards.
 
 ## Verification Gate
 

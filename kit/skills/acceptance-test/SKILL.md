@@ -1,10 +1,6 @@
 ---
 name: acceptance-test
-description: >-
-  Execute or extend stakeholder-readable Gherkin acceptance scenarios under
-  tests/acceptance/ as an exploratory AI operator against the live local stack,
-  restore clean stack state, and write an evidence report. Strictly separate
-  from deterministic OKF attestation.
+description: "Optional exploratory stakeholder Gherkin runner (invoked via flow or explicit /acceptance-test): execute or extend plain-language scenarios under <tests_root>/acceptance/ as an AI operator against the live local stack, restore clean stack state, and write an evidence report. Strictly outside OKF §10 deterministic attestation (attest) and deterministic Hurl/race gates (e2e)."
 ---
 
 # Plain-Language Acceptance Testing
@@ -12,6 +8,14 @@ description: >-
 Run or author plain-language Gherkin scenarios under `<tests_root>/acceptance/features/`
 against the running local stack and emit an evidence report under
 `<tests_root>/acceptance/reports/`.
+
+## Entry Contract
+
+- Routed via `flow` (or optional step 3 in `add-requirement` Phase 4, or
+  explicit `/acceptance-test`) only when stakeholder-level exploratory Gherkin
+  validation is requested.
+- Never substitute `acceptance-test` for `e2e` Hurl scenarios or `attest`
+  deterministic receipts.
 
 ## Governance Boundary
 
@@ -26,11 +30,11 @@ against the running local stack and emit an evidence report under
 
 - `<tests_root>/acceptance/README.md`
 - Target feature file(s) under `<tests_root>/acceptance/features/*.feature`
-- `<kb_root>/design/edge-and-adapters.md` (gateway routes, dev tokens, and `ops` endpoints)
+- `<kb_root>/design/edge-and-adapters.md` (gateway routes, dev tokens, and development control-plane endpoints)
 
 ## Procedure
 
-1. **Ensure live stack is running:**
+1. **Ensure live stack is running (never run concurrently with `make test-e2e`, `make test-races`, or `make attest-all`, which share the live stack):**
 
 ```sh
 make up

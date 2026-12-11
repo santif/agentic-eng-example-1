@@ -2010,7 +2010,11 @@ fn attest_rejects_unreferenced_business_rule_and_extract_catches_lowercase_prefi
     let tmp = TempWorkspace::new("unattested-rule-and-extract");
     seed_valid_workspace(&tmp);
 
-    // 1. Add a lowercase forbidden prefix (`br-alp-009`) and an escaping path dep inside kit/
+    // 1. Add a lowercase forbidden prefix (`br-alp-009`), an escaping path dep, and a folded-scalar SKILL.md inside kit/
+    tmp.write(
+        "kit/skills/broken-skill/SKILL.md",
+        "---\nname: wrong-name\ndescription: >-\n  Folded scalar description.\n---\n\n# Broken\n",
+    );
     tmp.write(
         "kit/rust/badpkg/Cargo.toml",
         "[package]\nname = \"badpkg\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\noutside = { path = \"../../../outside\" }\n",
@@ -2037,9 +2041,22 @@ fn attest_rejects_unreferenced_business_rule_and_extract_catches_lowercase_prefi
         ext_errors.iter().any(|e| e.contains("escapes kit/")),
         "expected escaping path dependency error, got: {ext_errors:?}"
     );
+    assert!(
+        ext_errors
+            .iter()
+            .any(|e| e.contains("block scalar `description: >-`")),
+        "expected block scalar skill description error, got: {ext_errors:?}"
+    );
+    assert!(
+        ext_errors
+            .iter()
+            .any(|e| e.contains("does not match directory name `broken-skill`")),
+        "expected skill name mismatch error, got: {ext_errors:?}"
+    );
 
     // 2. Add a rule computation covering BR-ALP-001, PLUS a second rule BR-ALP-002 left out of AC-RULE-ALPHA
     let _ = fs::remove_dir_all(tmp.path().join("kit/rust/badpkg"));
+    let _ = fs::remove_dir_all(tmp.path().join("kit/skills/broken-skill"));
     tmp.write(
         "kb/index.md",
         "---\nokf_version: \"0.3\"\ntitle: \"Sample Domain Bundle\"\ndescription: \"Synthetic OKF v0.3 bundle.\"\n---\n\n# Sample Domain Bundle\n\n- [Contexts](contexts/index.md)\n- [Concepts](concepts/index.md)\n- [Rules](rules/index.md)\n- [Use Cases](use-cases/index.md)\n- [Reactions](reactions/index.md)\n- [Requirements](requirements/index.md)\n- [Computations](computations/index.md)\n- [Log](log.md)\n",

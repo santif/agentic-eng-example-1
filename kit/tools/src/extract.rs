@@ -18,6 +18,9 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
     // 1. Purity check: zero forbidden project terms or ID prefixes inside kit/
     check_purity(&kit_dir, ws, &mut errors)?;
 
+    // 1b. Skill manifest check: valid single-line portable frontmatter on every kit/skills/*/SKILL.md
+    check_skill_manifests(&kit_dir, &mut errors)?;
+
     // 2. Self-contained Rust Cargo.toml check (no `.workspace = true`)
     let (rust_lib_crates, has_tools) = check_cargo_manifests(&kit_dir, &mut errors)?;
 
@@ -289,4 +292,116 @@ fn should_skip_dir(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| matches!(n, "target" | "build" | ".git"))
+}
+
+fn check_skill_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<()> {
+    let skills_dir = kit_dir.join("skills");
+    if !skills_dir.is_dir() {
+        return Ok(());
+    }
+
+    for entry in fs::read_dir(&skills_dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let dir_name = entry.file_name().to_string_lossy().into_owned();
+        if dir_name.starts_with('.') {
+            continue;
+        }
+        let skill_md = entry.path().join("SKILL.md");
+        let rel = format!("kit/skills/{dir_name}/SKILL.md");
+        if !skill_md.is_file() {
+            errors.push(format!("{rel}: missing SKILL.md in skill directory"));
+            continue;
+        }
+        let content = fs::read_to_string(&skill_md)?;
+        let normalized = content.replace("\r\n", "\n");
+        let Some(after_open) = normalized.strip_prefix("---\n") else {
+            errors.push(format!(
+                "{rel}: missing opening YAML frontmatter delimiter `---`"
+            ));
+            continue;
+        };
+        let Some((fm_block, _body)) = after_open.split_once("\n---\n") else {
+            errors.push(format!(
+                "{rel}: missing closing YAML frontmatter delimiter `---`"
+            ));
+            continue;
+        };
+
+        let mut parsed_name: Option<String> = None;
+        let mut parsed_desc: Option<String> = None;
+        let mut has_multiline_desc = false;
+
+        for (idx, line) in fm_block.lines().enumerate() {
+            let line_no = idx + 2;
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if line.starts_with(' ') || line.starts_with('\t') {
+                errors.push(format!(
+                    "{rel}:{line_no}: multi-line or indented frontmatter values are forbidden for cross-agent compatibility; use single-line `description: \"...\"`"
+                ));
+                continue;
+            }
+            let Some((key, raw_val)) = line.split_once(':') else {
+                errors.push(format!("{rel}:{line_no}: malformed frontmatter line"));
+                continue;
+            };
+            let key = key.trim();
+            let val = raw_val.trim();
+            match key {
+                "name" => {
+                    let clean = val
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                        .unwrap_or(val);
+                    parsed_name = Some(clean.to_owned());
+                }
+                "description" => {
+                    if matches!(val, ">-" | ">" | "|" | "|-" | ">+" | "|+") {
+                        has_multiline_desc = true;
+                        errors.push(format!(
+                            "{rel}:{line_no}: block scalar `description: {val}` breaks line-oriented skill loaders; use single-line double-quoted `description: \"...\"`"
+                        ));
+                    } else if let Some(inner) =
+                        val.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                    {
+                        parsed_desc = Some(inner.replace("\\\"", "\"").replace("\\\\", "\\"));
+                    } else {
+                        errors.push(format!(
+                            "{rel}:{line_no}: `description` must be a single-line double-quoted string (`description: \"...\"`)"
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        match parsed_name.as_deref() {
+            Some(n) if n == dir_name => {}
+            Some(n) => errors.push(format!(
+                "{rel}: frontmatter `name: {n}` does not match directory name `{dir_name}`"
+            )),
+            None => errors.push(format!("{rel}: missing `name` in frontmatter")),
+        }
+
+        if !has_multiline_desc {
+            match parsed_desc.as_deref() {
+                Some(d) if !d.trim().is_empty() && d.chars().count() <= 1024 => {}
+                Some(d) if d.trim().is_empty() => {
+                    errors.push(format!("{rel}: `description` must not be empty"));
+                }
+                Some(d) => errors.push(format!(
+                    "{rel}: `description` exceeds 1024 characters ({} chars)",
+                    d.chars().count()
+                )),
+                None => errors.push(format!("{rel}: missing valid `description` in frontmatter")),
+            }
+        }
+    }
+    Ok(())
 }
