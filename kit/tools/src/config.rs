@@ -28,8 +28,6 @@ pub struct ProjectMeta {
     #[serde(default)]
     pub contracts_root: Option<PathBuf>,
     #[serde(default)]
-    pub design_root: Option<PathBuf>,
-    #[serde(default)]
     pub services_root: Option<PathBuf>,
     #[serde(default)]
     pub tests_root: Option<PathBuf>,
@@ -231,14 +229,6 @@ impl WorkspacePaths {
         self.project
             .project
             .contracts_root
-            .as_ref()
-            .map(|p| self.root.join(p))
-    }
-
-    pub fn design_dir(&self) -> Option<PathBuf> {
-        self.project
-            .project
-            .design_root
             .as_ref()
             .map(|p| self.root.join(p))
     }

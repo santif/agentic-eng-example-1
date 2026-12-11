@@ -15,21 +15,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: erlef/setup-beam@v1
-        with:
-          otp-version: "29.1.3"
-          gleam-version: "1.19.2"
-          rebar3-version: "3.27.3"
       - name: Check Rust formatting
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Rust workspace tests
         run: cargo test --workspace
-      - name: Check Gleam formatting and tests
-        run: make gleam-check
       - name: Specctl checks (OKF, profile, contracts, trace, invariants, extract-check, rule attestations)
         run: cargo run --package specctl -- check
+      - name: Verify production Docker stage (build-prod)
+        run: docker build --target build-prod .
 
   attestations:
     runs-on: ubuntu-latest

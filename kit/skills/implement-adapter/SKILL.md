@@ -3,9 +3,8 @@ name: implement-adapter
 description: >-
   Build or update production infrastructure adapters in Rust (external HTTP
   clients, SMTP delivery, Redis rate limiting, NATS JetStream consumers, or
-  scheduled background workers) that have no real I/O counterpart in the
-  in-memory Gleam reference. Use when adding or modifying external integration
-  or transport mechanics.
+  scheduled background workers). Use when adding or modifying external
+  integration or transport mechanics.
 ---
 
 # Implement Adapter

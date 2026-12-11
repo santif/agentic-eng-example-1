@@ -22,6 +22,11 @@ const FORBIDDEN_DOMAIN_DEPS: &[&str] = &[
     "httpkit",
     "rediskit",
     "edgekit",
+    "mailkit",
+    "envcfg",
+    "workflow",
+    "lettre",
+    "redis",
 ];
 
 const FORBIDDEN_APP_DEPS: &[&str] = &[
@@ -34,8 +39,25 @@ const FORBIDDEN_APP_DEPS: &[&str] = &[
     "httpkit",
     "rediskit",
     "edgekit",
+    "envcfg",
+    "lettre",
+    "redis",
     "serde",
     "serde_json",
+];
+
+const FORBIDDEN_INFRA_DEPS: &[&str] = &["axum", "httpkit", "edgekit"];
+
+const FORBIDDEN_PRESENTATION_DEPS: &[&str] = &[
+    "sqlx",
+    "pgkit",
+    "natskit",
+    "rediskit",
+    "mailkit",
+    "async-nats",
+    "reqwest",
+    "lettre",
+    "redis",
 ];
 
 /// Verifies architectural & operational invariants:
@@ -47,12 +69,17 @@ const FORBIDDEN_APP_DEPS: &[&str] = &[
 pub fn check_invariants(ws: &WorkspacePaths) -> Result<Vec<String>> {
     let mut errors = Vec::new();
 
-    if let Some(services_dir) = ws.services_dir()
-        && services_dir.is_dir()
-    {
-        check_crate_boundaries(ws, &services_dir, &mut errors)?;
-        check_sql_migrations(ws, &services_dir, &mut errors)?;
-        check_env_var_documentation(ws, &services_dir, &mut errors)?;
+    if let Some(services_dir) = ws.services_dir() {
+        if services_dir.is_dir() {
+            check_crate_boundaries(ws, &services_dir, &mut errors)?;
+            check_sql_migrations(ws, &services_dir, &mut errors)?;
+            check_env_var_documentation(ws, &services_dir, &mut errors)?;
+        } else {
+            errors.push(format!(
+                "invariants: configured services_root '{}' does not exist",
+                services_dir.display()
+            ));
+        }
     }
 
     if let Some(dockerfile_rel) = &ws.project.invariants.dockerfile {
@@ -82,11 +109,29 @@ pub fn check_invariants(ws: &WorkspacePaths) -> Result<Vec<String>> {
     Ok(errors)
 }
 
+fn collect_dep_table(table: &toml::map::Map<String, toml::Value>, deps: &mut BTreeSet<String>) {
+    for (k, v) in table {
+        deps.insert(k.clone());
+        if let Some(pkg) = v
+            .as_table()
+            .and_then(|t| t.get("package"))
+            .and_then(toml::Value::as_str)
+        {
+            deps.insert(pkg.to_owned());
+        }
+    }
+}
+
 fn dependency_names(manifest: &toml::Value) -> BTreeSet<String> {
     let mut deps = BTreeSet::new();
     if let Some(table) = manifest.get("dependencies").and_then(|v| v.as_table()) {
-        for k in table.keys() {
-            deps.insert(k.clone());
+        collect_dep_table(table, &mut deps);
+    }
+    if let Some(targets) = manifest.get("target").and_then(|v| v.as_table()) {
+        for target_cfg in targets.values() {
+            if let Some(table) = target_cfg.get("dependencies").and_then(|v| v.as_table()) {
+                collect_dep_table(table, &mut deps);
+            }
         }
     }
     deps
@@ -140,6 +185,10 @@ fn check_crate_boundaries(
 ) -> Result<()> {
     let crates_dir = services_dir.join("crates");
     if !crates_dir.is_dir() {
+        errors.push(format!(
+            "invariants: missing crates directory '{}'",
+            crates_dir.display()
+        ));
         return Ok(());
     }
     let contexts: Vec<String> = ws.context_names().into_iter().collect();
@@ -156,6 +205,17 @@ fn check_crate_boundaries(
                     if deps.contains(*forbidden) {
                         errors.push(format!(
                             "invariants: {ctx}-domain must not depend on '{forbidden}'"
+                        ));
+                    }
+                }
+                for own_outer in [
+                    format!("{ctx}-application"),
+                    format!("{ctx}-infra"),
+                    format!("{ctx}-presentation"),
+                ] {
+                    if deps.contains(&own_outer) {
+                        errors.push(format!(
+                            "invariants: {ctx}-domain must not depend on '{own_outer}'"
                         ));
                     }
                 }
@@ -208,6 +268,13 @@ fn check_crate_boundaries(
                         "invariants: {ctx}-infra must not depend on '{pres}'"
                     ));
                 }
+                for forbidden in FORBIDDEN_INFRA_DEPS {
+                    if deps.contains(*forbidden) {
+                        errors.push(format!(
+                            "invariants: {ctx}-infra must not depend on '{forbidden}'"
+                        ));
+                    }
+                }
                 check_cross_context(&format!("{ctx}-infra"), &deps, &other_contexts, errors);
             }
         } else {
@@ -225,6 +292,13 @@ fn check_crate_boundaries(
                     errors.push(format!(
                         "invariants: {ctx}-presentation must not depend on '{infra}'"
                     ));
+                }
+                for forbidden in FORBIDDEN_PRESENTATION_DEPS {
+                    if deps.contains(*forbidden) {
+                        errors.push(format!(
+                            "invariants: {ctx}-presentation must not depend on '{forbidden}'"
+                        ));
+                    }
                 }
                 check_cross_context(
                     &format!("{ctx}-presentation"),

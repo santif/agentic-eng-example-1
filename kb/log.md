@@ -1,5 +1,9 @@
 # Update Log
 
+## 2026-12-11
+
+- Added `ADR-0012` superseding `ADR-0001` to consolidate DMMF domain modeling, sub-second zero-container in-memory multi-context verification (`in_memory_shop_test.rs` with optimistic-revision conflict detection and injection), centralized 100% golden-sample round-trip coverage (`contract_samples_test.rs`), and distributed services onto a single Rust workspace; removed `design/`, `kit/gleam/`, and BEAM dependencies, aligned `order-cut-off.md` and `ADR-0003`/`ADR-0006`/`ADR-0008`/`ADR-0011` details, and hardened `kit/skills/` and `specctl`.
+
 ## 2026-12-10
 
 - Revised `ADR-0010`: machine verification status comes from CI receipts instead of `process:specctl-attester` entries, so concurrent branches no longer conflict over them. Removed those entries from every document; `verified` now records human sign-offs only.

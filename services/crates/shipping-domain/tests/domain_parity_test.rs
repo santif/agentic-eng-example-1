@@ -1,4 +1,4 @@
-//! Domain parity tests mirroring every Gleam shipping domain test (BR-SHP-001..BR-SHP-015 + shipment invariants),
+//! Exhaustive domain rule and invariant unit tests covering every KB `# Examples` row (BR-SHP-001..BR-SHP-015),
 //! plus same-second truncated-clock pick/dispatch and UC-007 3d escalation guard tests.
 //! @implements BR-SHP-001, BR-SHP-002, BR-SHP-003, BR-SHP-004, BR-SHP-005, BR-SHP-006, BR-SHP-007, BR-SHP-008, BR-SHP-009, BR-SHP-010, BR-SHP-011, BR-SHP-012, BR-SHP-013, BR-SHP-014, BR-SHP-015, UC-005, UC-006, UC-007, UC-008, SHP-R001, SHP-R002, ADR-0009
 

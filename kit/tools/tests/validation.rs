@@ -1101,7 +1101,7 @@ tables: {}
 }
 
 #[test]
-fn trace_catches_missing_implements_unknown_ids_by_name_parity_and_contract_test_tags() {
+fn trace_catches_missing_implements_unknown_ids_domain_test_gaps_and_contract_test_tags() {
     let tmp = TempWorkspace::new("trace-check");
     seed_valid_workspace(&tmp);
     tmp.write(
@@ -1113,7 +1113,6 @@ description = "Synthetic multi-context workspace testing specctl trace."
 kb_root = "kb"
 profile = "kit/kb-profile/profile.toml"
 contracts_root = "contracts"
-design_root = "design"
 services_root = "services"
 tests_root = "tests"
 kit_root = "kit"
@@ -1143,26 +1142,22 @@ topic_tags = ["intake", "audit"]
         "openapi: \"3.1.0\"\npaths:\n  /a:\n    post:\n      x-spec-use-case: \"UC-001\"\n  /b:\n    post:\n      x-spec-use-case: \"UC-999\"\n",
     );
 
-    // Gleam design modules: one valid covering BR-ALP-001/UC-001/BET-R001, one missing @implements
+    // Missing beta-domain directory altogether + test file trying to spoof BET-R001 & BR-ALP-001
     tmp.write(
-        "design/src/alpha/domain/ticket.gleam",
-        "//// Ticket rules.\n//// @implements BR-ALP-001, UC-001, BET-R001\npub fn ok() { Nil }\n",
-    );
-    tmp.write(
-        "design/src/beta/domain/audit.gleam",
-        "//// Missing tag.\npub fn audit() { Nil }\n",
+        "services/crates/alpha-domain/tests/spoof_test.rs",
+        "//! Test spoof.\n//! @implements BR-ALP-001, BET-R001\n#[test]\nfn ignored_for_src_coverage() {}\n",
     );
 
-    // Gleam domain tests: 2 named tests for alpha
+    // Rust module missing @implements header
     tmp.write(
-        "design/test/alpha/domain/ticket_test.gleam",
-        "pub fn positive_count_test() { Nil }\npub fn zero_refused_test() { Nil }\n",
+        "services/crates/alpha-application/src/missing_tag.rs",
+        "//! Missing tag.\npub fn noop() {}\n",
     );
 
-    // Rust has 2 domain tests (>= 2 count!), BUT zero_refused is missing by name!
+    // Rust alpha-domain/src omits BR-ALP-001, has 1 active test + fake commented/ignored tests, and cites unknown BR-ALP-999
     tmp.write(
         "services/crates/alpha-domain/src/lib.rs",
-        "//! Alpha domain.\n//! @implements BR-ALP-001, UC-001, BET-R001, BR-ALP-999\n#[test]\nfn positive_count() {}\n#[test]\nfn unrelated_extra_test() {}\n",
+        "//! Alpha domain.\n//! @implements UC-001, BR-ALP-999\n// #[test]\n// fn commented_fake() {}\n/* #[test] fn block_fake() {} */\n#[test]\n#[ignore]\nfn skipped_test() {}\n",
     );
 
     // Hurl E2E without `# Design:` and race script with unknown ID in `@race:`
@@ -1185,9 +1180,38 @@ topic_tags = ["intake", "audit"]
         report
             .errors
             .iter()
-            .any(|e| e.contains("missing @implements") && e.contains("audit.gleam")),
+            .any(|e| e.contains("missing @implements") && e.contains("missing_tag.rs")),
         "expected missing @implements error, got: {:?}",
         report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("missing domain crate directory") && e.contains("beta-domain")),
+        "expected missing beta-domain directory error, got: {:?}",
+        report.errors
+    );
+    assert!(
+        report.errors.iter().any(
+            |e| e.contains("domain rule coverage gap for context 'alpha'")
+                && e.contains("BR-ALP-001")
+        ),
+        "expected tests/ spoof NOT to satisfy alpha-domain/src/ rule coverage, got: {:?}",
+        report.errors
+    );
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("spec ID 'BET-R001' is not referenced in @implements of any production Rust source module")),
+        "expected tests/ spoof NOT to satisfy production src/ coverage, got: {:?}",
+        report.errors
+    );
+    assert!(
+        report.domain_rule_coverage["alpha"].rust_domain_tests == 1,
+        "commented and #[ignore] tests must not count, got: {}",
+        report.domain_rule_coverage["alpha"].rust_domain_tests
     );
     assert!(
         report
@@ -1201,8 +1225,8 @@ topic_tags = ["intake", "audit"]
         report
             .errors
             .iter()
-            .any(|e| e.contains("zero_refused_test") && e.contains("fn zero_refused")),
-        "expected by-name domain test parity error, got: {:?}",
+            .any(|e| e.contains("domain test coverage gap for context 'alpha'")),
+        "expected domain # Examples test floor error, got: {:?}",
         report.errors
     );
     assert!(
@@ -1978,4 +2002,84 @@ fn stale_human_signature_blocks_check_and_new_stamps_until_removed() {
         &unsigned.replace(generated, refreshed),
     );
     stamp("2030-07-01T10:00:00Z").expect("new signature");
+}
+
+#[test]
+fn attest_rejects_unreferenced_business_rule_and_extract_catches_lowercase_prefix_and_escaped_path()
+{
+    let tmp = TempWorkspace::new("unattested-rule-and-extract");
+    seed_valid_workspace(&tmp);
+
+    // 1. Add a lowercase forbidden prefix (`br-alp-009`) and an escaping path dep inside kit/
+    tmp.write(
+        "kit/rust/badpkg/Cargo.toml",
+        "[package]\nname = \"badpkg\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\noutside = { path = \"../../../outside\" }\n",
+    );
+    tmp.write(
+        "kit/rust/badpkg/src/lib.rs",
+        "// Mentions br-alp-009 in lowercase.\n",
+    );
+    tmp.write(
+        "outside/Cargo.toml",
+        "[package]\nname = \"outside\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    tmp.write("outside/src/lib.rs", "");
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let ext_errors = extract::check_extraction(&ws).expect("extract check");
+    assert!(
+        ext_errors
+            .iter()
+            .any(|e| e.contains("forbidden project identifier prefix 'BR-ALP-'")),
+        "expected case-insensitive prefix error, got: {ext_errors:?}"
+    );
+    assert!(
+        ext_errors.iter().any(|e| e.contains("escapes kit/")),
+        "expected escaping path dependency error, got: {ext_errors:?}"
+    );
+
+    // 2. Add a rule computation covering BR-ALP-001, PLUS a second rule BR-ALP-002 left out of AC-RULE-ALPHA
+    let _ = fs::remove_dir_all(tmp.path().join("kit/rust/badpkg"));
+    tmp.write(
+        "kb/index.md",
+        "---\nokf_version: \"0.3\"\ntitle: \"Sample Domain Bundle\"\ndescription: \"Synthetic OKF v0.3 bundle.\"\n---\n\n# Sample Domain Bundle\n\n- [Contexts](contexts/index.md)\n- [Concepts](concepts/index.md)\n- [Rules](rules/index.md)\n- [Use Cases](use-cases/index.md)\n- [Reactions](reactions/index.md)\n- [Requirements](requirements/index.md)\n- [Computations](computations/index.md)\n- [Log](log.md)\n",
+    );
+    tmp.write(
+        "kb/rules/index.md",
+        "# Business Rules\n\n- [BR-ALP-001 Positive count](br-alp-001-positive-count.md) - Every ticket count must be at least one.\n- [BR-ALP-002 Maximum count](br-alp-002-maximum-count.md) - Every ticket count must be at most ten.\n",
+    );
+    tmp.write(
+        "kb/rules/br-alp-002-maximum-count.md",
+        "---\ntype: Business Rule\ntitle: \"BR-ALP-002 Maximum count\"\ndescription: \"Every ticket count must be at most ten.\"\ntags: [alpha, behavioral, value, intake]\nstatus: draft\ngenerated: { by: \"agent/test\", at: \"2026-12-10T10:00:00Z\" }\nx-spec-id: BR-ALP-002\nx-spec-rule-kind: behavioral\nx-spec-rule-scope: value\n---\n\n# Statement\n\nEvery [ticket](../concepts/ticket.md) count must be at most ten.\n\n# Examples\n\n| Count | Outcome |\n| :---- | :---- |\n| `10` | accepted |\n| `11` | refused |\n\n# Applies in\n\n- [UC-001](../use-cases/uc-001-submit-ticket.md)\n",
+    );
+    tmp.write(
+        "kb/computations/index.md",
+        "# Attested Computations\n\n- [AC-RULE-ALPHA](ac-rule-alpha.md) - Deterministic verification of Alpha rules.\n",
+    );
+    tmp.write(
+        "scripts/run-rules.sh",
+        "#!/bin/sh\nprintf '{\"context\":\"alpha\",\"passed\":1,\"failed\":0,\"cases_executed\":2,\"cases_passed\":2,\"cases_failed\":0,\"status\":\"passed\",\"rules\":[{\"id\":\"BR-ALP-001\",\"cases_executed\":2,\"cases_passed\":2,\"cases_failed\":0,\"status\":\"passed\",\"cases\":[{\"id\":\"BR-ALP-001#1\",\"example_row\":\"| `1` | accepted |\",\"status\":\"passed\"},{\"id\":\"BR-ALP-001#2\",\"example_row\":\"| `0` | refused |\",\"status\":\"passed\"}]}]}\\n'\n",
+    );
+    tmp.write(
+        "kb/computations/ac-rule-alpha.md",
+        "---\ntype: Attested Computation\ntitle: \"AC-RULE-ALPHA Rule verification\"\ndescription: \"Deterministic verification of Alpha rules.\"\ntags: [alpha, computation, attestation]\nstatus: draft\ngenerated: { by: \"agent/test\", at: \"2026-12-10T10:00:00Z\" }\nx-spec-id: AC-RULE-ALPHA\nx-spec-computation-kind: rule\n---\n\n# Specification\n\nAttests [BR-ALP-001](../rules/br-alp-001-positive-count.md).\n\n# Parameters\n\n- Scope: `alpha`\n\n# Runtime\n\n- Runtime artifact: `scripts/run-rules.sh`\n\n```sh\nsh scripts/run-rules.sh\n```\n\n# Verification\n\n- Exit code: `0`\n- Expect json field: `status=passed`\n",
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("reload workspace");
+    let receipts_dir = tmp.path().join("target/receipts");
+    let run_errors = attest::run_computations(
+        &ws,
+        &AttestFilter {
+            kind: Some("rule".to_owned()),
+            id: None,
+        },
+        &receipts_dir,
+    )
+    .expect("attest run");
+    assert!(
+        run_errors
+            .iter()
+            .any(|e| e.contains("BR-ALP-002") && e.contains("not referenced in `# Specification`")),
+        "expected unbound BR-ALP-002 error, got: {run_errors:?}"
+    );
 }

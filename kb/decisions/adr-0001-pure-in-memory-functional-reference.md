@@ -3,8 +3,9 @@ type: Architecture Decision
 title: "ADR-0001 Pure in-memory functional reference in Gleam"
 description: "Keep the Gleam executable design strictly pure and in-memory, reserving production database and broker adapters for Rust services."
 tags: [ordering, billing, shipping, notifications, decision, architecture]
-status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+status: deprecated
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T13:40:00Z" }
+superseded_by: "adr-0012-unified-rust-dmmf-and-in-memory-verification.md"
 x-spec-id: ADR-0001
 ---
 

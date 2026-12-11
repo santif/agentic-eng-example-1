@@ -319,3 +319,336 @@ where
         Ok(sent_count)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use chrono::{DateTime, Utc};
+    use clock::ManualClock;
+    use notifications_domain::recipient::{NotificationLetter, Recipient};
+
+    use super::*;
+    use crate::ports::PendingEmail;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct GivenUpRecord {
+        id: String,
+        attempts: i32,
+        failure_kind: &'static str,
+        reason: String,
+    }
+
+    #[derive(Default, Clone)]
+    struct MemState {
+        next_pos: i64,
+        recipients: HashMap<String, Recipient>,
+        handled: HashSet<String>,
+        pending: Vec<PendingEmail>,
+        delivered: Vec<String>,
+        given_up: Vec<GivenUpRecord>,
+    }
+
+    #[derive(Clone, Default)]
+    struct MemStore(Arc<Mutex<MemState>>);
+
+    struct MemTx {
+        store: MemStore,
+        staged: MemState,
+    }
+
+    #[async_trait]
+    impl NotificationsStore for MemStore {
+        type Tx = MemTx;
+
+        async fn begin(&self) -> Result<Self::Tx, CommitError> {
+            Ok(MemTx {
+                store: self.clone(),
+                staged: self.0.lock().unwrap().clone(),
+            })
+        }
+
+        async fn list_pending_emails(&self) -> Result<Vec<PendingEmail>, CommitError> {
+            Ok(self.0.lock().unwrap().pending.clone())
+        }
+
+        async fn mark_email_delivered(
+            &self,
+            position: i64,
+            _attempts: i32,
+            _now: DateTime<Utc>,
+        ) -> Result<(), CommitError> {
+            let mut g = self.0.lock().unwrap();
+            if let Some(idx) = g.pending.iter().position(|e| e.position == position) {
+                let em = g.pending.remove(idx);
+                g.delivered.push(em.id);
+            }
+            Ok(())
+        }
+
+        async fn mark_email_transient_failure(
+            &self,
+            position: i64,
+            attempts: i32,
+            next_attempt_at: DateTime<Utc>,
+            _now: DateTime<Utc>,
+            _reason: &str,
+        ) -> Result<(), CommitError> {
+            let mut g = self.0.lock().unwrap();
+            if let Some(em) = g.pending.iter_mut().find(|e| e.position == position) {
+                em.attempts = attempts;
+                em.next_attempt_at = next_attempt_at;
+            }
+            Ok(())
+        }
+
+        async fn mark_email_given_up(
+            &self,
+            position: i64,
+            attempts: i32,
+            _now: DateTime<Utc>,
+            reason: &str,
+            failure_kind: &'static str,
+        ) -> Result<(), CommitError> {
+            let mut g = self.0.lock().unwrap();
+            if let Some(idx) = g.pending.iter().position(|e| e.position == position) {
+                let em = g.pending.remove(idx);
+                g.given_up.push(GivenUpRecord {
+                    id: em.id,
+                    attempts,
+                    failure_kind,
+                    reason: reason.to_owned(),
+                });
+            }
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl NotificationsTx for MemTx {
+        async fn is_event_handled(&mut self, event_id: &str) -> Result<bool, CommitError> {
+            Ok(self.staged.handled.contains(event_id))
+        }
+
+        async fn mark_event_handled(
+            &mut self,
+            event_id: &str,
+            _handled_at: DateTime<Utc>,
+        ) -> Result<(), CommitError> {
+            self.staged.handled.insert(event_id.to_owned());
+            Ok(())
+        }
+
+        async fn load_recipient(
+            &mut self,
+            order_number: &str,
+        ) -> Result<Option<Recipient>, CommitError> {
+            Ok(self.staged.recipients.get(order_number).cloned())
+        }
+
+        async fn upsert_recipient(
+            &mut self,
+            recipient: &Recipient,
+            expected_version: Option<i32>,
+        ) -> Result<(), CommitError> {
+            if self
+                .staged
+                .recipients
+                .get(&recipient.order_number)
+                .map(|r| r.version)
+                != expected_version
+            {
+                return Err(CommitError::Conflict);
+            }
+            self.staged
+                .recipients
+                .insert(recipient.order_number.clone(), recipient.clone());
+            Ok(())
+        }
+
+        async fn enqueue_letters(
+            &mut self,
+            letters: &[NotificationLetter],
+            recorded_at: DateTime<Utc>,
+        ) -> Result<(), CommitError> {
+            for l in letters {
+                self.staged.next_pos += 1;
+                self.staged.pending.push(PendingEmail {
+                    position: self.staged.next_pos,
+                    id: l.id.clone(),
+                    order_number: l.order_number.clone(),
+                    kind: l.kind.as_str().to_owned(),
+                    recipient: l.recipient.clone(),
+                    subject: l.subject.clone(),
+                    body: l.body.clone(),
+                    attempts: 0,
+                    next_attempt_at: recorded_at,
+                });
+            }
+            Ok(())
+        }
+
+        async fn commit(self) -> Result<(), CommitError> {
+            *self.store.0.lock().unwrap() = self.staged;
+            Ok(())
+        }
+    }
+
+    type ScriptedMailMap = HashMap<String, VecDeque<Result<(), MailError>>>;
+
+    #[derive(Clone, Default)]
+    struct ScriptedMailer(Arc<Mutex<ScriptedMailMap>>);
+
+    impl ScriptedMailer {
+        fn script(&self, id: &str, outcomes: Vec<Result<(), MailError>>) {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(id.to_owned(), outcomes.into_iter().collect());
+        }
+    }
+
+    impl MailSender for ScriptedMailer {
+        async fn send(&self, email: &EmailMessage) -> Result<(), MailError> {
+            if let Some(q) = self.0.lock().unwrap().get_mut(&email.id)
+                && let Some(step) = q.pop_front()
+            {
+                return step;
+            }
+            Ok(())
+        }
+    }
+
+    fn seed_email(store: &MemStore, pos: i64, id: &str, order: &str, now: DateTime<Utc>) {
+        store.0.lock().unwrap().pending.push(PendingEmail {
+            position: pos,
+            id: id.to_owned(),
+            order_number: order.to_owned(),
+            kind: "awaiting-payment".to_owned(),
+            recipient: "ada@example.com".to_owned(),
+            subject: id.to_owned(),
+            body: id.to_owned(),
+            attempts: 0,
+            next_attempt_at: now,
+        });
+    }
+
+    #[tokio::test]
+    async fn drain_mail_holds_back_same_order_on_transient_error_respects_backoff_and_delivers_other_orders()
+     {
+        let t0 = clock::parse_rfc3339_utc("2026-03-02T10:15:00Z").unwrap();
+        let clk = ManualClock::new(t0);
+        let store = MemStore::default();
+        let mailer = ScriptedMailer::default();
+
+        seed_email(&store, 1, "O1-MAIL-1", "O-1001", t0);
+        seed_email(&store, 2, "O1-MAIL-2", "O-1001", t0);
+        seed_email(&store, 3, "O2-MAIL-1", "O-1002", t0);
+
+        // O1-MAIL-1 fails transiently once, then succeeds
+        mailer.script(
+            "O1-MAIL-1",
+            vec![
+                Err(MailError::Transient("421 smtp busy".to_owned())),
+                Ok(()),
+            ],
+        );
+
+        let svc = NotificationsService::new(
+            store.clone(),
+            mailer,
+            clk.clone(),
+            MailerConfig {
+                max_attempts: 3,
+                base_backoff_seconds: 10,
+                max_backoff_seconds: 60,
+            },
+        );
+
+        // Pass 1 at t0: O1-MAIL-1 fails -> O1-MAIL-2 held back -> O2-MAIL-1 delivered!
+        let sent1 = svc.drain_mail().await.unwrap();
+        assert_eq!(sent1, 1);
+        assert_eq!(store.0.lock().unwrap().delivered, vec!["O2-MAIL-1"]);
+        assert_eq!(store.0.lock().unwrap().pending.len(), 2);
+
+        // Pass 2 at t0 + 5s (before 10s backoff): neither O1-MAIL-1 nor O1-MAIL-2 may send!
+        clk.advance_seconds(5);
+        let sent2 = svc.drain_mail().await.unwrap();
+        assert_eq!(sent2, 0);
+        assert_eq!(store.0.lock().unwrap().delivered, vec!["O2-MAIL-1"]);
+
+        // Pass 3 at t0 + 10s (backoff elapsed): O1-MAIL-1 and O1-MAIL-2 deliver in strict order!
+        clk.advance_seconds(5);
+        let sent3 = svc.drain_mail().await.unwrap();
+        assert_eq!(sent3, 2);
+        assert_eq!(
+            store.0.lock().unwrap().delivered,
+            vec!["O2-MAIL-1", "O1-MAIL-1", "O1-MAIL-2"]
+        );
+    }
+
+    #[tokio::test]
+    async fn drain_mail_gives_up_immediately_on_permanent_error_and_after_max_transient_attempts() {
+        let t0 = clock::parse_rfc3339_utc("2026-03-02T10:15:00Z").unwrap();
+        let clk = ManualClock::new(t0);
+        let store = MemStore::default();
+        let mailer = ScriptedMailer::default();
+
+        seed_email(&store, 1, "PERM-1", "O-2001", t0);
+        seed_email(&store, 2, "TRANS-EXHAUST", "O-2002", t0);
+
+        mailer.script(
+            "PERM-1",
+            vec![Err(MailError::Permanent(
+                "550 mailbox unavailable".to_owned(),
+            ))],
+        );
+        mailer.script(
+            "TRANS-EXHAUST",
+            vec![
+                Err(MailError::Transient("timeout 1".to_owned())),
+                Err(MailError::Transient("timeout 2".to_owned())),
+            ],
+        );
+
+        let svc = NotificationsService::new(
+            store.clone(),
+            mailer,
+            clk.clone(),
+            MailerConfig {
+                max_attempts: 2,
+                base_backoff_seconds: 5,
+                max_backoff_seconds: 30,
+            },
+        );
+
+        // Pass 1: PERM-1 immediately given up ("permanent", attempts=1); TRANS-EXHAUST retries at t0+5s
+        assert_eq!(svc.drain_mail().await.unwrap(), 0);
+        assert_eq!(
+            store.0.lock().unwrap().given_up,
+            vec![GivenUpRecord {
+                id: "PERM-1".to_owned(),
+                attempts: 1,
+                failure_kind: "permanent",
+                reason: "550 mailbox unavailable".to_owned(),
+            }]
+        );
+        assert_eq!(store.0.lock().unwrap().pending.len(), 1);
+
+        // Pass 2 after 5s backoff: TRANS-EXHAUST hits max_attempts=2 and is given up ("transient")
+        clk.advance_seconds(5);
+        assert_eq!(svc.drain_mail().await.unwrap(), 0);
+        assert!(store.0.lock().unwrap().pending.is_empty());
+        assert_eq!(
+            store.0.lock().unwrap().given_up[1],
+            GivenUpRecord {
+                id: "TRANS-EXHAUST".to_owned(),
+                attempts: 2,
+                failure_kind: "transient",
+                reason: "timeout 2".to_owned(),
+            }
+        );
+    }
+}

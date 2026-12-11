@@ -186,6 +186,7 @@ pub fn run_computations(
     let git_commit = current_git_commit(&ws.root);
     let git_dirty = is_git_dirty(&ws.root);
     let mut errors = Vec::new();
+    check_unattested_business_rules(ws, filter, &specs, &mut errors)?;
 
     for spec in &specs {
         let doc_sha256 = sha256_kb_file(&spec.abs_path)?;
@@ -324,6 +325,7 @@ pub fn verify_receipts(
 
     let head_commit = current_git_commit(&ws.root);
     let mut errors = Vec::new();
+    check_unattested_business_rules(ws, filter, &specs, &mut errors)?;
 
     for spec in &specs {
         let receipt_path = receipt_file_path(receipts_dir, &spec.id);
@@ -792,6 +794,42 @@ pub fn extract_example_table_rows(body: &str, body_start_line: usize) -> Vec<Str
 /// Counts Markdown table data rows in the `# Examples` section of a Business Rule document.
 pub fn count_example_table_rows(body: &str, body_start_line: usize) -> usize {
     extract_example_table_rows(body, body_start_line).len()
+}
+
+fn check_unattested_business_rules(
+    ws: &WorkspacePaths,
+    filter: &AttestFilter,
+    specs: &[ComputationSpec],
+    errors: &mut Vec<String>,
+) -> Result<()> {
+    if filter.id.is_some() || !filter.kind.as_deref().is_none_or(|k| k == "rule") {
+        return Ok(());
+    }
+    let rule_specs: Vec<&ComputationSpec> = specs.iter().filter(|s| s.kind == "rule").collect();
+    if rule_specs.is_empty() {
+        return Ok(());
+    }
+    let covered: BTreeSet<&str> = rule_specs
+        .iter()
+        .flat_map(|s| s.expected_rules.iter().map(|r| r.rule_id.as_str()))
+        .collect();
+
+    let scan = okf::check_bundle(ws, &[])?;
+    let id_key = format!("{}id", ws.profile.profile.extension_prefix);
+    for kd in &scan.knowledge_docs {
+        if kd.doc.get_scalar("type").map(|s| s.value.as_str()) != Some("Business Rule") {
+            continue;
+        }
+        if let Some(FieldValue::Scalar(s)) = kd.doc.get(&id_key).map(|f| &f.value)
+            && !covered.contains(s.value.as_str())
+        {
+            errors.push(format!(
+                "attest: Business Rule '{}' ({}) is not referenced in `# Specification` of any `rule` Attested Computation",
+                s.value, kd.rel_path
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn is_markdown_table_separator(line: &str) -> bool {

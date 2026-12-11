@@ -46,4 +46,4 @@ cargo run --quiet --package specctl -- profile check
 ## Handoff
 
 Ensure implementing modules cite `ADR-<NNNN>` in `@implements` headers where
-relevant (`design-workflow`, `port-to-services`, or `implement-adapter`).
+relevant (`design-domain`, `implement-service`, or `implement-adapter`).

@@ -39,7 +39,7 @@ enum Commands {
         #[command(subcommand)]
         action: ContractsAction,
     },
-    /// Verify @implements traceability and Gleam/Rust domain test parity.
+    /// Verify @implements traceability and per-context Rust domain rule & test coverage.
     Trace,
     /// Verify crate layer boundaries, SQL migration purity, Dockerfile, and compose invariants.
     Invariants,

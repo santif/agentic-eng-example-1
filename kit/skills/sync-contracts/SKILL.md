@@ -48,10 +48,9 @@ contracts under `<contracts_root>/` and shared fixtures under `<tests_root>/fixt
 
 ```sh
 cargo run --quiet --package specctl -- contracts check
-cargo run --quiet --package specctl -- trace
 ```
 
 ## Handoff
 
-Proceed to `design-types` and `design-workflow` to implement the updated
-contracts in the Gleam functional reference.
+Proceed to `design-domain` and `implement-service` to implement the updated
+contracts in the Rust bounded-context crates.

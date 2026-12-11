@@ -4,7 +4,7 @@ title: "ADR-0005 Dedicated API gateways for edge authentication and authorizatio
 description: "Place a dedicated JWT-verifying, rate-limiting gateway in front of each HTTP context API while keeping backend APIs internal and uniform in malformed-input refusals."
 tags: [ordering, billing, shipping, decision, edge]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T12:10:00Z" }
 x-spec-id: ADR-0005
 ---
 
@@ -14,7 +14,7 @@ x-spec-id: ADR-0005
 
 # Decision
 
-Deploy one stateless `<context>-gateway` binary (built on `kit/rust/gateway` and `kit/rust/rediskit`) in front of each HTTP context (`ordering-gateway`, `billing-gateway`, `shipping-gateway`). Gateways enforce `contracts/edge.yaml`: verify JWT signatures and claims, strip client-supplied identity headers, inject trusted `x-<role>-id` (and `x-customer-email`) headers, enforce sliding-window rate limits, and proxy exclusively to internal-only backend APIs. Standardize malformed JSON handling to `400 {"refusal":"request-unreadable"}` and non-JSON payloads to `415` across both `design/` and `services/`.
+Deploy one stateless `<context>-gateway` binary (built on `kit/rust/edgekit` and `kit/rust/rediskit`) in front of each HTTP context (`ordering-gateway`, `billing-gateway`, `shipping-gateway`). Gateways enforce `contracts/edge.yaml`: verify JWT signatures and claims, strip client-supplied identity headers, inject trusted `x-<role>-id` (and `x-customer-email`) headers, enforce sliding-window rate limits, and proxy exclusively to internal-only backend APIs. Standardize malformed JSON handling to `400 {"refusal":"request-unreadable"}` and non-JSON payloads to `415 {"refusal":"unsupported-media-type"}` across all HTTP routers in `services/`.
 
 # Consequences
 

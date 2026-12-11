@@ -90,43 +90,6 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
         }
     }
 
-    // 4. Standalone Gleam package checks if kit/gleam/* exists
-    let gleam_dir = copied_kit.join("gleam");
-    if gleam_dir.is_dir() {
-        let mut pkg_dirs: Vec<std::path::PathBuf> = fs::read_dir(&gleam_dir)?
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.is_dir() && p.join("gleam.toml").is_file())
-            .collect();
-        pkg_dirs.sort();
-
-        for pkg_dir in pkg_dirs {
-            let pkg_name = pkg_dir
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            // Reuse cached Hex packages if already downloaded in source kit/gleam/<pkg>/build/packages
-            let src_packages = kit_dir
-                .join("gleam")
-                .join(&pkg_name)
-                .join("build")
-                .join("packages");
-            if src_packages.is_dir() {
-                copy_dir_all(&src_packages, &pkg_dir.join("build").join("packages"))?;
-            }
-            let status = Command::new("gleam")
-                .arg("test")
-                .current_dir(&pkg_dir)
-                .status()
-                .with_context(|| format!("failed to run `gleam test` in {}", pkg_dir.display()))?;
-            if !status.success() {
-                errors.push(format!(
-                    "standalone extraction `gleam test` failed for kit/gleam/{pkg_name}"
-                ));
-            }
-        }
-    }
-
     Ok(errors)
 }
 
@@ -138,7 +101,13 @@ fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -
         .iter()
         .map(|t| (t.clone(), normalize_term(t)))
         .collect();
-    let prefixes = &ws.project.purity.forbidden_id_prefixes;
+    let prefixes_upper: Vec<(String, String)> = ws
+        .project
+        .purity
+        .forbidden_id_prefixes
+        .iter()
+        .map(|p| (p.clone(), p.to_ascii_uppercase()))
+        .collect();
 
     for entry in WalkDir::new(kit_dir)
         .into_iter()
@@ -163,10 +132,11 @@ fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -
                     ));
                 }
             }
-            for prefix in prefixes {
-                if line.contains(prefix) {
+            let line_upper = line.to_ascii_uppercase();
+            for (raw_prefix, prefix_upper) in &prefixes_upper {
+                if !prefix_upper.is_empty() && line_upper.contains(prefix_upper) {
                     errors.push(format!(
-                        "kit/{rel}:{}: forbidden project identifier prefix '{prefix}' found inside kit/",
+                        "kit/{rel}:{}: forbidden project identifier prefix '{raw_prefix}' found inside kit/",
                         idx + 1
                     ));
                 }
@@ -209,7 +179,8 @@ fn check_cargo_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<(Ve
         if entry.file_type().is_file() && entry.file_name() == "Cargo.toml" {
             let path = entry.path();
             let content = fs::read_to_string(path)?;
-            let rel_dir = crate::okf::rel_posix(kit_dir, path.parent().unwrap_or(kit_dir));
+            let manifest_dir = path.parent().unwrap_or(kit_dir);
+            let rel_dir = crate::okf::rel_posix(kit_dir, manifest_dir);
             for (idx, line) in content.lines().enumerate() {
                 let trimmed = line.trim();
                 if trimmed.starts_with('#') {
@@ -226,6 +197,9 @@ fn check_cargo_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<(Ve
                     ));
                 }
             }
+            if let Ok(parsed) = toml::from_str::<toml::Value>(&content) {
+                check_manifest_paths_stay_in_kit(kit_dir, manifest_dir, &rel_dir, &parsed, errors);
+            }
             if rel_dir == "tools" {
                 has_tools = true;
             } else if rel_dir.starts_with("rust/") {
@@ -235,6 +209,51 @@ fn check_cargo_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<(Ve
     }
     rust_libs.sort();
     Ok((rust_libs, has_tools))
+}
+
+fn check_manifest_paths_stay_in_kit(
+    kit_dir: &Path,
+    manifest_dir: &Path,
+    rel_dir: &str,
+    val: &toml::Value,
+    errors: &mut Vec<String>,
+) {
+    let Ok(canon_kit) = kit_dir.canonicalize() else {
+        return;
+    };
+    let mut path_specs = Vec::new();
+    collect_toml_path_deps(val, &mut path_specs);
+    for dep_path in path_specs {
+        let joined = manifest_dir.join(&dep_path);
+        match joined.canonicalize() {
+            Ok(canon_target) if canon_target.starts_with(&canon_kit) => {}
+            _ => errors.push(format!(
+                "kit/{rel_dir}/Cargo.toml: path dependency '{dep_path}' escapes kit/"
+            )),
+        }
+    }
+}
+
+fn collect_toml_path_deps(val: &toml::Value, out: &mut Vec<String>) {
+    match val {
+        toml::Value::Table(map) => {
+            for (k, v) in map {
+                if k == "path"
+                    && let Some(s) = v.as_str()
+                {
+                    out.push(s.to_owned());
+                } else {
+                    collect_toml_path_deps(v, out);
+                }
+            }
+        }
+        toml::Value::Array(items) => {
+            for item in items {
+                collect_toml_path_deps(item, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn read_cargo_package_name(crate_dir: &Path) -> Result<String> {
@@ -259,21 +278,6 @@ fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<()> {
         let target = dst.join(entry.file_name());
         if p.is_dir() {
             copy_dir_filtered(&p, &target)?;
-        } else if p.is_file() {
-            fs::copy(&p, &target)?;
-        }
-    }
-    Ok(())
-}
-
-fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let p = entry.path();
-        let target = dst.join(entry.file_name());
-        if p.is_dir() {
-            copy_dir_all(&p, &target)?;
         } else if p.is_file() {
             fs::copy(&p, &target)?;
         }

@@ -3,7 +3,7 @@
 Monorepo structured into:
 
 - `kb/` — OKF v0.3 knowledge bundle (`kb/index.md` is the bundle root).
-- `kit/` — Project-agnostic, extractable toolkit (`kb-profile`, `gleam`, `rust`, `tools`, `skills`). Must never reference project-specific vocabulary or anything outside `kit/`.
+- `kit/` — Project-agnostic, extractable toolkit (`kb-profile`, `rust`, `tools`, `skills`). Must never reference project-specific vocabulary or anything outside `kit/`.
 - `project.toml` — Project contexts, codes, topic tags, and purity guards.
 
 ## Commands
