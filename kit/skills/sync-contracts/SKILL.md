@@ -36,8 +36,8 @@ contracts under `<contracts_root>/` and shared fixtures under `<tests_root>/fixt
    - Keep `openapi: "3.1.0"`, strict `additionalProperties: false`, explicit `required` arrays, and whole-second UTC RFC 3339 date-time patterns (`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`).
    - Tag every context HTTP operation with `x-spec-use-case: "UC-<NNN>"` and `x-spec-refusals: [...]` matching `refusals.yaml` and HTTP response codes; keep external counterparty OpenAPI contracts aligned with governing ADRs and design guides.
    - Ensure every actor-triggered `Use Case` has an HTTP route (time-triggered scheduled actions need none).
-3. **Edge security policy (`<contracts_root>/edge.yaml`):**
-   - Add or update route entries (`context`, `method`, `path`, `role`, `use_case`) for every HTTP route so no endpoint is left unrouted or unauthenticated.
+3. **Edge and BFF security policy (`<contracts_root>/edge.yaml`, plus `<contracts_root>/bff.yaml` when BFF portals are active):**
+   - Add or update route entries (`context`, `method`, `path`, `role`, `use_case`) for every HTTP route so no endpoint is left unrouted or unauthenticated, and keep BFF portal route allowlists synchronized with `edge.yaml`.
 4. **Event JSON Schemas (`<contracts_root>/events/<context>.<event>.schema.json`):**
    - Conform strictly to `envelope.schema.json` required fields and UTC timestamp format.
    - Declare `x-spec-topic`, `x-spec-publisher`, `x-spec-consumers`, and `properties.event_type.const` matching the event slug.

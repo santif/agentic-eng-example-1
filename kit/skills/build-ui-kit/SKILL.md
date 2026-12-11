@@ -32,12 +32,15 @@ design-system presets, and frontend test harnesses inside `<kit_root>/typescript
    name, actor role noun, business concept, sample SKU, or project-specific spec
    ID prefix anywhere inside `<kit_root>/typescript/` (code, CSS, stories,
    comments, fixtures, or tests).
-2. **Self-contained TypeScript workspace:** Every `package.json` and
-   `tsconfig*.json` under `<kit_root>/typescript/` must stay strictly inside
-   `<kit_root>/` (no `file:`, `link:`, `workspace:`, or `tsconfig` path escaping
-   outside `<kit_root>/`) and `<kit_root>/typescript/package.json` must expose a
-   deterministic `"check"` script running typecheck and unit tests in isolation.
+2. **Self-contained TypeScript workspace:** Every `package.json`,
+   `pnpm-workspace.yaml`, and `tsconfig*.json` under `<kit_root>/typescript/`
+   must stay strictly inside `<kit_root>/`, every `package.json` (root and each
+   subpackage) must expose a deterministic `"check"` script running typecheck
+   and unit tests, and `<kit_root>/typescript/pnpm-lock.yaml` is mandatory
+   whenever any external npm dependency is declared.
 3. **Complete semantic token contract across every Design System:**
+   - Reset Tailwind's default named palette (`@theme { --color-*: initial; }`) so
+     only semantic token utilities are generated.
    - Every registered design system (e.g. `atelier`, `ledger`, `tactile`) must
      define 100% of the semantic CSS custom properties across palette (OKLCH),
      typography (`sans`, `display`, `mono`, `tabular-nums`), border/radius

@@ -2286,23 +2286,65 @@ fn extract_check_validates_skill_manifests() {
 
 #[test]
 fn extract_check_validates_typescript_manifests_tsconfig_escapes_and_standalone_check() {
+    // 0. Missing root kit/typescript/package.json when subpackage exists (kills M12)
+    {
+        let tmp = TempWorkspace::new("extract-ts-missing-root");
+        seed_valid_workspace(&tmp);
+        tmp.write(
+            "kit/typescript/packages/sub/package.json",
+            r#"{"name":"@kit/sub","version":"0.1.0","scripts":{"check":"node -e \"0\""}}"#,
+        );
+        let ws = WorkspacePaths::load(tmp.path()).expect("load ws");
+        let errs = extract::check_extraction(&ws).expect("extract missing root");
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("missing root package.json for kit/typescript workspace")),
+            "expected missing root package.json error, got: {errs:?}"
+        );
+    }
+
+    // 1. Exhaustive manifest, workspace, tsconfig, symlink, UTF-8, purity-scope, and import escape checks
+    //    (kills M7, M8, M9, M10, M13, M14, M15, M21, M1, M2, L3)
     let tmp = TempWorkspace::new("extract-ts");
     seed_valid_workspace(&tmp);
 
-    // 1. Escaping dependencies, unknown workspace dep, missing scripts.check, and escaping JSONC tsconfig
+    #[cfg(unix)]
+    {
+        let outside_dir = tmp.path().join("outside-target");
+        fs::create_dir_all(&outside_dir).expect("create outside dir");
+        fs::write(outside_dir.join("mod.mjs"), "export const x = 1;\n").expect("write outside");
+        let link_parent = tmp.path().join("kit/typescript/packages/ui/src");
+        fs::create_dir_all(&link_parent).expect("create link parent");
+        std::os::unix::fs::symlink(&outside_dir, link_parent.join("escaped_link"))
+            .expect("create symlink");
+    }
+
     tmp.write(
         "kit/typescript/package.json",
         r#"{
   "name": "@kit/ts-root",
   "private": true,
+  "workspaces": ["../../../outside-ws/*"],
+  "pnpm": {
+    "overrides": {
+      "escaped-ov": "link:../../../outside-ov"
+    }
+  },
+  "resolutions": {
+    "escaped-res": "git+file:../../../outside-res"
+  },
   "scripts": {}
 }"#,
     );
     tmp.write(
+        "kit/typescript/pnpm-workspace.yaml",
+        "packages:\n  - \"packages/*\"\n  - \"../../outside-yaml/*\"\noverrides:\n  yaml-ov: \"link:../../outside-yaml-ov\"\n",
+    );
+    // Missing `version` on non-private package (M13) + missing `scripts.check` (L4)
+    tmp.write(
         "kit/typescript/packages/tokens/package.json",
         r#"{
-  "name": "@kit/tokens",
-  "version": "0.1.0"
+  "name": "@kit/tokens"
 }"#,
     );
     tmp.write(
@@ -2310,115 +2352,308 @@ fn extract_check_validates_typescript_manifests_tsconfig_escapes_and_standalone_
         r#"{
   "name": "@kit/ui",
   "version": "0.1.0",
+  "scripts": {
+    "check": "node -e \"0\""
+  },
   "dependencies": {
     "@kit/tokens": "workspace:*",
     "@outside/pkg": "workspace:*",
-    "leaked-local": "file:../../../../services"
+    "ws-path-escape": "workspace:../../../../outside",
+    "file-escape": "file:../../../../outside",
+    "link-escape": "link:../../../../outside",
+    "portal-escape": "portal:../../../../outside",
+    "git-file-escape": "git+file:../../../../outside",
+    "bare-rel-escape": "../../../../outside",
+    "symlink-escape": "file:./src/escaped_link",
+    "unpinned-ext": "^1.0.0"
   }
 }"#,
     );
+    // Multibyte backslash `\é` inside JSONC string must return a clean JSON error instead of panicking (M2)
+    tmp.write(
+        "kit/typescript/packages/ui/tsconfig.bad-escape.json",
+        "{\"a\":\"\\é\"}\n",
+    );
+    // Valid JSONC tsconfig exercising non-dot `src/../../../../` + M7/M8/M9 fields
     tmp.write(
         "kit/typescript/packages/ui/tsconfig.json",
         r#"{
-  // JSONC line comment and trailing commas
+  // Comment with "\é" multibyte escape test
   "extends": "../../../../tsconfig.base.json",
+  "references": [{ "path": "../../../../ref-outside" }],
+  "include": ["src/../../../../../inc-outside/**"],
+  "files": ["../../../../file-outside.ts"],
   "compilerOptions": {
-    "baseUrl": ".",
+    "baseUrl": "../../../../base-outside",
+    "rootDir": "../../../../rootdir-outside",
+    "outDir": "../../../../outdir-outside",
+    "rootDirs": ["../../../../rootdirs-outside"],
+    "typeRoots": ["../../../../typeroots-outside"],
     "paths": {
-      "@leaked/*": ["../../../../outside/*"],
+      "@leaked/*": ["../../../../paths-outside/*"],
     },
   },
 }"#,
     );
-    // node_modules should be ignored by purity scan even if third-party files contain forbidden terms
+    // Relative source import escaping kit/ (M1)
+    tmp.write(
+        "kit/typescript/packages/ui/src/index.ts",
+        "import { x } from '../../../../../outside/x';\nexport const y = x;\n",
+    );
+    // Package-root node_modules must be skipped (M21), whereas src/dist, src/coverage, and kit/rust/z/build MUST be scanned (L3)
     tmp.write(
         "kit/typescript/node_modules/third-party/index.js",
         "export const ignored = 'secret_widget';\n",
     );
+    tmp.write(
+        "kit/typescript/packages/ui/src/dist/leaked.ts",
+        "export const bad1 = 'secret_widget';\n",
+    );
+    tmp.write(
+        "kit/typescript/packages/ui/src/coverage/leaked.ts",
+        "export const bad2 = 'secret_widget';\n",
+    );
+    tmp.write(
+        "kit/rust/aux/build/leaked.rs",
+        "pub const BAD3: &str = \"secret_widget\";\n",
+    );
 
     let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
     let errs = extract::check_extraction(&ws).expect("extract check");
+    let has = |needle: &str| errs.iter().any(|e| e.contains(needle));
+
     assert!(
-        errs.iter()
-            .any(|e| e.contains("must define a non-empty `scripts.check`")),
-        "expected missing scripts.check error, got: {errs:?}"
+        has("`workspaces` entry '../../../outside-ws/*' escapes kit/"),
+        "got: {errs:?}"
     );
     assert!(
-        errs.iter()
-            .any(|e| e.contains("workspace dependency '@outside/pkg'")
-                && e.contains("not defined inside kit/")),
-        "expected external workspace:* error, got: {errs:?}"
+        has("pnpm.overrides.escaped-ov") && has("escapes kit/"),
+        "got: {errs:?}"
     );
     assert!(
-        errs.iter()
-            .any(|e| e.contains("dependency 'leaked-local'") && e.contains("escapes kit/")),
-        "expected file: escape error, got: {errs:?}"
+        has("resolutions.escaped-res") && has("escapes kit/"),
+        "got: {errs:?}"
     );
     assert!(
-        errs.iter()
-            .any(|e| e.contains("tsconfig `extends`") && e.contains("escapes kit/")),
-        "expected tsconfig extends escape error, got: {errs:?}"
+        has("pnpm-workspace `packages` entry '../../outside-yaml/*' escapes kit/"),
+        "got: {errs:?}"
     );
     assert!(
-        errs.iter()
-            .any(|e| e.contains("tsconfig `compilerOptions.paths`") && e.contains("escapes kit/")),
-        "expected tsconfig paths escape error, got: {errs:?}"
+        has("overrides.yaml-ov") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "packages/tokens/package.json: non-private package.json must declare a non-empty string `version`"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("kit/typescript/package.json: package.json must define a non-empty `scripts.check`"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("packages/tokens/package.json: package.json must define a non-empty `scripts.check`"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("workspace dependency '@outside/pkg'") && has("not defined inside kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("workspace dependency 'ws-path-escape'") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("dependency 'file-escape'") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("dependency 'link-escape'") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("dependency 'portal-escape'") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("dependency 'git-file-escape'") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("dependency 'bare-rel-escape'") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    #[cfg(unix)]
+    assert!(
+        has("dependency 'symlink-escape'") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("missing lockfile while package.json declares external npm dependencies"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig.bad-escape.json: invalid JSON/JSONC in tsconfig"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `extends`") && has("escapes kit/"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `references`") && has("ref-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `include`") && has("inc-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `files`") && has("file-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `compilerOptions.baseUrl`") && has("base-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `compilerOptions.rootDir`") && has("rootdir-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `compilerOptions.outDir`") && has("outdir-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `compilerOptions.rootDirs`") && has("rootdirs-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `compilerOptions.typeRoots`") && has("typeroots-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig `compilerOptions.paths`") && has("paths-outside"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("packages/ui/src/index.ts:1: module import '../../../../../outside/x' escapes kit/"),
+        "got: {errs:?}"
     );
     assert!(
         !errs.iter().any(|e| e.contains("node_modules")),
-        "expected node_modules to be skipped by purity scan, got: {errs:?}"
+        "got: {errs:?}"
+    );
+    assert!(
+        has("packages/ui/src/dist/leaked.ts:1: forbidden project term"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("packages/ui/src/coverage/leaked.ts:1: forbidden project term"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("rust/aux/build/leaked.rs:1: forbidden project term"),
+        "got: {errs:?}"
     );
 
-    // 2. Fix manifests, verify failing standalone unit test fails extract-check, then pass cleanly
-    tmp.write(
+    // 2. Verify out-of-repo isolation (ghost package in repo root node_modules must NOT resolve),
+    //    `pnpm install --frozen-lockfile` execution (kills M11), and subpackage check execution (L4)
+    let clean_tmp = TempWorkspace::new("extract-ts-exec");
+    seed_valid_workspace(&clean_tmp);
+    clean_tmp.write(
+        "node_modules/ghost-from-repo-root/index.js",
+        "module.exports = 42;\n",
+    );
+    clean_tmp.write(
         "kit/typescript/package.json",
         r#"{
   "name": "@kit/ts-root",
   "private": true,
   "scripts": {
-    "check": "node --test packages/tokens/tokens.test.mjs"
+    "check": "node -e \"require('ghost-from-repo-root')\""
   }
 }"#,
     );
-    tmp.write(
-        "kit/typescript/packages/ui/package.json",
-        r#"{
-  "name": "@kit/ui",
-  "version": "0.1.0",
-  "dependencies": {
-    "@kit/tokens": "workspace:*"
-  }
-}"#,
-    );
-    tmp.write(
-        "kit/typescript/packages/ui/tsconfig.json",
-        r#"{
-  "compilerOptions": {
-    "strict": true
-  }
-}"#,
-    );
-    tmp.write(
-        "kit/typescript/packages/tokens/tokens.test.mjs",
-        "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('fails', () => { assert.equal(1, 2); });\n",
-    );
-
-    let failing_errs = extract::check_extraction(&ws).expect("extract check failing test");
+    let exec_ws = WorkspacePaths::load(clean_tmp.path()).expect("load exec ws");
+    let ghost_errs = extract::check_extraction(&exec_ws).expect("ghost check");
     assert!(
-        failing_errs
+        ghost_errs
             .iter()
             .any(|e| e.contains("standalone extraction `pnpm run check` failed in kit/typescript")),
-        "expected standalone pnpm run check failure, got: {failing_errs:?}"
+        "expected out-of-repo extraction to fail resolving repo-root ghost package, got: {ghost_errs:?}"
     );
 
-    tmp.write(
-        "kit/typescript/packages/tokens/tokens.test.mjs",
-        "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('passes', () => { assert.equal(2 + 2, 4); });\n",
+    // Malformed pnpm-lock.yaml must trigger `pnpm install --frozen-lockfile` failure (kills M11)
+    clean_tmp.write(
+        "kit/typescript/package.json",
+        r#"{
+  "name": "@kit/ts-root",
+  "private": true,
+  "scripts": {
+    "check": "node -e \"0\""
+  }
+}"#,
     );
-    let clean_errs = extract::check_extraction(&ws).expect("extract check clean");
+    clean_tmp.write(
+        "kit/typescript/pnpm-lock.yaml",
+        ":::invalid-lockfile-yaml:::\n",
+    );
+    let bad_lock_errs = extract::check_extraction(&exec_ws).expect("bad lockfile check");
+    assert!(
+        bad_lock_errs.iter().any(|e| {
+            e.contains(
+                "standalone extraction `pnpm install --frozen-lockfile` failed in kit/typescript",
+            )
+        }),
+        "expected pnpm install --frozen-lockfile to run and fail on invalid lockfile, got: {bad_lock_errs:?}"
+    );
+
+    // Valid minimal offline lockfile + failing subpackage check even when root check passes (L4)
+    clean_tmp.write(
+        "kit/typescript/pnpm-lock.yaml",
+        "lockfileVersion: '9.0'\nimporters:\n  .:\n    {}\n",
+    );
+    clean_tmp.write(
+        "kit/typescript/packages/tokens/package.json",
+        r#"{
+  "name": "@kit/tokens",
+  "version": "0.1.0",
+  "scripts": {
+    "check": "node -e \"process.exit(1)\""
+  }
+}"#,
+    );
+    let sub_fail_errs = extract::check_extraction(&exec_ws).expect("subpackage fail check");
+    assert!(
+        sub_fail_errs.iter().any(|e| {
+            e.contains("standalone extraction `pnpm run check` failed in subpackage kit/typescript/packages/tokens")
+        }),
+        "expected subpackage check failure to fail extract-check, got: {sub_fail_errs:?}"
+    );
+
+    // Fix subpackage check -> clean pass
+    clean_tmp.write(
+        "kit/typescript/packages/tokens/package.json",
+        r#"{
+  "name": "@kit/tokens",
+  "version": "0.1.0",
+  "scripts": {
+    "check": "node --test tokens.test.mjs"
+  }
+}"#,
+    );
+    clean_tmp.write(
+        "kit/typescript/packages/tokens/tokens.test.mjs",
+        "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('ok', () => assert.equal(2 + 2, 4));\n",
+    );
+    fs::remove_file(clean_tmp.path().join("kit/typescript/pnpm-lock.yaml"))
+        .expect("rm root-only lock");
+    let clean_errs = extract::check_extraction(&exec_ws).expect("clean ts extract");
     assert!(
         clean_errs.is_empty(),
-        "expected clean TS extraction, got: {clean_errs:?}"
+        "expected clean standalone TS extraction, got: {clean_errs:?}"
     );
 }
 
@@ -2456,7 +2691,7 @@ topic_tags = ["intake", "audit"]
 "#,
     );
 
-    // Missing web/ directory first
+    // 1. Missing web_root, empty web_root without apps/, and portal missing src/ (L2)
     let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
     let missing_report = trace::check_traceability(&ws).expect("trace missing web");
     assert!(
@@ -2468,74 +2703,218 @@ topic_tags = ["intake", "audit"]
         missing_report.errors
     );
 
-    // Portal without any .feature file, plus feature missing Scenario, test file, and @implements match
+    fs::create_dir_all(tmp.path().join("web")).expect("mkdir empty web");
+    let no_apps_report = trace::check_traceability(&ws).expect("trace no apps");
+    assert!(
+        no_apps_report
+            .errors
+            .iter()
+            .any(|e| e.contains("must define an 'apps/' directory")),
+        "got: {:?}",
+        no_apps_report.errors
+    );
+
+    fs::create_dir_all(tmp.path().join("web/apps/no-src-portal")).expect("mkdir no-src portal");
     tmp.write(
         "web/apps/empty-portal/src/main.tsx",
         "export const app = 1;\n",
     );
+
+    // 2. Adversarial H1 + L1 + L2 + M16 + M17 + M18 negative probes:
+    //    - root `src/all.feature` outside `src/features/<slice>/`
+    //    - misplaced `# Design:` after `Feature:`
+    //    - `@skip` / `@wip` tags and `Scenario:` with 0 steps
+    //    - wrong step filename (`zzz.test.ts`), nested step file (`sub/s.steps.tsx`),
+    //      tautological `export const steps = true;` without feature ref or sample binding,
+    //      and inline `HttpResponse.json({ ... })` mock payload
+    //    - test file trying to spoof `@implements` for missing impl coverage (M17)
+    //    - impl module in another folder trying to satisfy slice coverage (M18) and reverse orphan `@implements`
+    //    - unfeatured `features/unfeatured/BScreen.tsx` and `routes/secret.tsx`
     tmp.write(
-        "web/apps/intake-portal/src/features/broken/broken.feature",
-        "# Design: UC-001, BR-ALP-001\nFeature: Broken slice without scenarios\n",
+        "web/apps/intake-portal/src/all.feature",
+        "# Design: UC-001\nFeature: Root feature not allowed\n  Scenario: S\n    Given x\n",
     );
     tmp.write(
-        "web/apps/intake-portal/src/features/broken/BrokenScreen.tsx",
-        "/* @implements UC-001, UC-999 */\nexport function BrokenScreen() { return null; }\n",
+        "web/apps/intake-portal/src/features/misplaced/misplaced.feature",
+        "Feature: Misplaced header\n  # Design: UC-001\n  @wip\n  Scenario: Empty scenario without steps\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/misplaced/Misplaced.tsx",
+        "// @implements UC-001, UC-999\nexport function Misplaced() { return null; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/misplaced/zzz.test.ts",
+        "export const unrelated = true;\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/misplaced/sub/misplaced.steps.tsx",
+        "export const nested = true;\n",
     );
 
-    let broken_report = trace::check_traceability(&ws).expect("trace broken web");
+    // Slice testing `export const steps = true;` + inline mock + test spoofing @implements (M16, M17, H1.6, H1.7)
+    tmp.write(
+        "web/apps/intake-portal/src/features/spoof/spoof.feature",
+        "# Design: UC-001, BR-ALP-001\nFeature: Spoof check\n  Scenario: Has step\n    Given form is open\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/spoof/SpoofScreen.tsx",
+        "// @implements UC-001\nexport function SpoofScreen() { return null; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/spoof/spoof.steps.tsx",
+        "// @implements UC-001, BR-ALP-001\nexport const steps = true;\nconst bad = HttpResponse.json({ fake: 1 });\n",
+    );
+    // Remote module in another folder declaring BR-ALP-001 must NOT satisfy `spoof` AND fails reverse check (M18, H1.3)
+    tmp.write(
+        "web/apps/intake-portal/src/shared/RemoteImpl.tsx",
+        "// @implements BR-ALP-001\nexport const remote = 1;\n",
+    );
+    // Unfeatured slice & route
+    tmp.write(
+        "web/apps/intake-portal/src/features/unfeatured/BScreen.tsx",
+        "export function BScreen() { return null; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/routes/secret.tsx",
+        "export function SecretRoute() { return null; }\n",
+    );
+
+    let broken = trace::check_traceability(&ws).expect("trace broken web");
+    let has_err = |needle: &str| broken.errors.iter().any(|e| e.contains(needle));
+
     assert!(
-        broken_report
-            .errors
-            .iter()
-            .any(|e| e.contains("empty-portal") && e.contains("without any Gherkin .feature")),
+        has_err("web portal 'web/apps/no-src-portal' is missing a 'src/' directory"),
         "got: {:?}",
-        broken_report.errors
+        broken.errors
     );
     assert!(
-        broken_report
-            .errors
-            .iter()
-            .any(|e| e.contains("broken.feature defines no Scenario")),
+        has_err("web portal 'web/apps/empty-portal' defines no Gherkin .feature"),
         "got: {:?}",
-        broken_report.errors
+        broken.errors
     );
     assert!(
-        broken_report
-            .errors
-            .iter()
-            .any(|e| e.contains("broken.feature has no co-located test/steps file")),
+        has_err("all.feature must reside inside 'web/apps/<portal>/src/features/<slice>/'"),
         "got: {:?}",
-        broken_report.errors
+        broken.errors
     );
     assert!(
-        broken_report.errors.iter().any(
-            |e| e.contains("declares 'BR-ALP-001' in # Design: without a matching @implements")
+        has_err(
+            "misplaced.feature: # Design: header must appear in leading comments before Feature:"
         ),
         "got: {:?}",
-        broken_report.errors
+        broken.errors
+    );
+    assert!(has_err("forbidden tag '@wip'"), "got: {:?}", broken.errors);
+    assert!(
+        has_err("scenario 'Empty scenario without steps' defines no Gherkin steps"),
+        "got: {:?}",
+        broken.errors
     );
     assert!(
-        broken_report
-            .errors
-            .iter()
-            .any(|e| e.contains("unknown spec ID 'UC-999'")),
+        has_err(
+            "misplaced.feature requires a co-located 'misplaced.steps.ts(x)' or 'misplaced.test.ts(x)'"
+        ),
         "got: {:?}",
-        broken_report.errors
+        broken.errors
+    );
+    assert!(
+        has_err("unknown spec ID 'UC-999'"),
+        "got: {:?}",
+        broken.errors
+    );
+    assert!(
+        has_err("spoof.steps.tsx: inline JSON wire mock payload is forbidden"),
+        "got: {:?}",
+        broken.errors
+    );
+    assert!(
+        has_err("spoof.steps.tsx must load or reference 'spoof.feature'"),
+        "got: {:?}",
+        broken.errors
+    );
+    assert!(
+        has_err("spoof.steps.tsx must bind mock handlers to contract golden samples"),
+        "got: {:?}",
+        broken.errors
+    );
+    assert!(
+        has_err(
+            "spoof.feature declares 'BR-ALP-001' in # Design: without a matching @implements in any implementation module directly inside"
+        ),
+        "got: {:?}",
+        broken.errors
+    );
+    assert!(
+        has_err(
+            "RemoteImpl.tsx declares @implements [\"BR-ALP-001\"] outside any .feature-governed slice directory"
+        ),
+        "got: {:?}",
+        broken.errors
+    );
+    assert!(
+        has_err(
+            "web feature slice 'web/apps/intake-portal/src/features/unfeatured' is missing a co-located .feature"
+        ),
+        "got: {:?}",
+        broken.errors
+    );
+    assert!(
+        has_err(
+            "web route/screen module 'web/apps/intake-portal/src/routes/secret.tsx' is not governed by a co-located .feature"
+        ),
+        "got: {:?}",
+        broken.errors
     );
 
-    // Replace with valid slice
+    // Reverse direction mismatch inside a valid slice + non-UC/BR `# Design:` check (H1.3, H1.5)
     fs::remove_dir_all(tmp.path().join("web")).expect("reset web");
     tmp.write(
+        "web/apps/intake-portal/src/features/rev/rev.feature",
+        "# Design: FR-ALP-001\nFeature: Missing UC or BR\n  Scenario: S\n    Given a step\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/rev/RevScreen.tsx",
+        "// @implements FR-ALP-001, BR-ALP-001\nexport function RevScreen() { return null; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/rev/rev.steps.tsx",
+        "import { loadContractSample } from '@kit/testing';\nexport const f = 'rev.feature';\nvoid loadContractSample;\n",
+    );
+    let rev_report = trace::check_traceability(&ws).expect("trace reverse check");
+    assert!(
+        rev_report
+            .errors
+            .iter()
+            .any(|e| e.contains("must reference at least one UC-* or BR-*")),
+        "got: {:?}",
+        rev_report.errors
+    );
+    assert!(
+        rev_report.errors.iter().any(|e| e.contains(
+            "RevScreen.tsx declares 'BR-ALP-001' in @implements, which is absent from # Design:"
+        )),
+        "got: {:?}",
+        rev_report.errors
+    );
+
+    // 3. Clean slice: verifies `Example:` synonym (L1), JSDoc `@implements {Interface}` ignore (L1),
+    //    `@implements` inside string literal ignore (L1), `.d.ts` exclusion (M19), and test module exclusion from web_modules (M20)
+    fs::remove_dir_all(tmp.path().join("web")).expect("reset web for clean run");
+    tmp.write(
+        "web/apps/intake-portal/src/features/ticket-form/types.d.ts",
+        "// @implements UC-999\nexport interface TicketProps { id: string; }\n",
+    );
+    tmp.write(
         "web/apps/intake-portal/src/features/ticket-form/ticket-form.feature",
-        "# Design: UC-001, BR-ALP-001\nFeature: Submit intake ticket\n  Scenario: Valid ticket submission\n    Given the intake form is open\n    When the operator submits code \"T-100\"\n    Then confirmation is shown\n",
+        "# Design: UC-001, BR-ALP-001\nFeature: Submit intake ticket\n  Example: Valid ticket submission\n    Given the intake form is open\n    When the operator submits code \"T-100\"\n    Then confirmation is shown\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/ticket-form/TicketFormScreen.tsx",
-        "/* @implements UC-001, BR-ALP-001 */\nexport function TicketFormScreen() { return null; }\n",
+        "/* @implements UC-001, BR-ALP-001 */\n/** @implements {TicketViewInterface} */\nexport function TicketFormScreen() {\n  const literal = '@implements UC-999';\n  return literal;\n}\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/ticket-form/ticket-form.steps.tsx",
-        "// Steps backed by contract golden samples\nexport const steps = true;\n",
+        "// @implements UC-001\nimport { loadContractSample } from '@kit/testing';\nconst featureFile = 'ticket-form.feature';\nvoid loadContractSample;\nvoid featureFile;\n",
     );
 
     let clean_report = trace::check_traceability(&ws).expect("trace clean web");
@@ -2545,18 +2924,16 @@ topic_tags = ["intake", "audit"]
         clean_report.errors
     );
     assert_eq!(clean_report.web_feature_files_scanned, 1);
+    // Exactly 2 non-.d.ts modules scanned (`TicketFormScreen.tsx` + `ticket-form.steps.tsx`), killing M19!
     assert_eq!(clean_report.web_modules_scanned, 2);
-    assert!(
-        clean_report.coverage["UC-001"]
-            .web_features
-            .iter()
-            .any(|f| f.ends_with("ticket-form.feature"))
+    assert_eq!(
+        clean_report.coverage["UC-001"].web_features,
+        vec!["web/apps/intake-portal/src/features/ticket-form/ticket-form.feature"]
     );
-    assert!(
-        clean_report.coverage["UC-001"]
-            .web_modules
-            .iter()
-            .any(|m| m.ends_with("TicketFormScreen.tsx"))
+    // Only non-test module appears in `web_modules` (kills M20!)
+    assert_eq!(
+        clean_report.coverage["UC-001"].web_modules,
+        vec!["web/apps/intake-portal/src/features/ticket-form/TicketFormScreen.tsx"]
     );
 }
 
@@ -2569,9 +2946,10 @@ fn invariants_catches_cross_portal_imports_services_imports_and_arbitrary_hex_co
         r#"[project]
 name = "sample-domain"
 display_name = "Sample Domain"
-description = "Synthetic workspace testing web_root invariants."
+description = "Synthetic workspace testing web_root and services_root invariants."
 kb_root = "kb"
 profile = "kit/kb-profile/profile.toml"
+services_root = "services"
 web_root = "web"
 kit_root = "kit"
 
@@ -2581,6 +2959,12 @@ display_name = "Alpha"
 has_http = true
 publishes_events = true
 
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+
 [taxonomy]
 shared_owner = "shared"
 general_code = "GEN"
@@ -2588,13 +2972,69 @@ topic_tags = ["intake", "audit"]
 "#,
     );
 
+    // Minimal valid Rust crate manifests so `services_root` checks pass while enabling M1 & M2 checks
+    for crate_rel in [
+        "alpha-domain",
+        "alpha-application",
+        "alpha-infra",
+        "alpha-presentation",
+        "beta-domain",
+        "beta-application",
+        "beta-infra",
+    ] {
+        tmp.write(
+            &format!("services/crates/{crate_rel}/Cargo.toml"),
+            &format!(
+                "[package]\nname = \"{crate_rel}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+            ),
+        );
+    }
+    tmp.write("services/internal.ts", "export const secret = 1;\n");
+
+    // 0. Missing web_root directory must error (kills M6)
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let missing_errs = specctl::invariants::check_invariants(&ws).expect("missing web invariants");
+    assert!(
+        missing_errs
+            .iter()
+            .any(|e| e.contains("configured web_root") && e.contains("does not exist")),
+        "expected missing web_root error, got: {missing_errs:?}"
+    );
+
+    // 1. Rogue directory outside `apps/` and `packages/` (H3)
+    tmp.write("web/rogue-portal/src/index.ts", "export const r = 1;\n");
+
+    // 2. Portal A with services_root dep (M1), sibling file/link/workspace-alias deps (M3),
+    //    tsconfig path aliases to portal-b and services_root (H3), JSX apostrophe `Don't` before violations (H2),
+    //    multi-line/glob/new-URL/template imports to portal-b & services_root (M2, H3),
+    //    default Tailwind colors, bracket hex/rgb/oklab/named colors (M5, H2), SVG hex/named fill,
+    //    multi-line CSS gradient & url(https://...) #hex, .jsx, .scss, src/e2e/, and index.html!
     tmp.write(
         "web/apps/portal-a/package.json",
         r#"{
   "name": "@sample-web/portal-a",
   "private": true,
   "dependencies": {
-    "@sample-web/portal-b": "workspace:*"
+    "svc-dep": "file:../../../services",
+    "sib-file": "link:../portal-b",
+    "sib-alias": "workspace:@sample-web/portal-b@*"
+  }
+}"#,
+    );
+    tmp.write(
+        "web/apps/portal-a/tsconfig.bad-escape.json",
+        "{\"a\":\"\\é\"}\n",
+    );
+    tmp.write(
+        "web/apps/portal-a/tsconfig.json",
+        r#"{
+  // Multibyte escape "\é" in portal tsconfig (M2)
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@b/*": ["../portal-b/src/*"],
+      "@svc/*": ["../../../services/*"]
+    }
   }
 }"#,
     );
@@ -2605,73 +3045,233 @@ topic_tags = ["intake", "audit"]
   "private": true
 }"#,
     );
+    // Shared package laundering imports from portal-b and services/ (H3)
     tmp.write(
-        "web/apps/portal-a/src/Screen.tsx",
-        r#"// import { Ignored } from "@sample-web/portal-b";
-import { Nav } from "@sample-web/portal-b/nav";
-import { Helper } from "../../portal-b/src/helper";
-export function Screen() {
-  return <div className="bg-[#ff0000] text-foreground" style={{ border: "1px solid #123456" }} />;
-}
-"#,
-    );
-    tmp.write(
-        "web/apps/portal-a/src/app.css",
-        ".card { background: var(--surface); color: #abcdef; }\n",
-    );
-
-    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
-    let errs = specctl::invariants::check_invariants(&ws).expect("check web invariants");
-    assert!(
-        errs.iter()
-            .any(|e| e.contains("must not depend on sibling portal package '@sample-web/portal-b'")),
-        "got: {errs:?}"
-    );
-    assert!(
-        errs.iter().any(|e| e.contains("Screen.tsx:2")
-            && e.contains("sibling portal package '@sample-web/portal-b/nav'")),
-        "got: {errs:?}"
-    );
-    assert!(
-        errs.iter()
-            .any(|e| e.contains("Screen.tsx:3") && e.contains("sibling portal 'portal-b'")),
-        "got: {errs:?}"
-    );
-    assert!(
-        !errs.iter().any(|e| e.contains("Screen.tsx:1:")),
-        "commented import on line 1 must not trigger error, got: {errs:?}"
-    );
-    assert!(
-        errs.iter()
-            .any(|e| e.contains("arbitrary color utility 'bg-[#ff0000]'")),
-        "got: {errs:?}"
-    );
-    assert!(
-        errs.iter()
-            .any(|e| e.contains("hardcoded inline hex color")),
-        "got: {errs:?}"
-    );
-    assert!(
-        errs.iter()
-            .any(|e| e.contains("app.css:1") && e.contains("hardcoded hex color")),
-        "got: {errs:?}"
-    );
-
-    // Clean portal files pass with zero errors
-    tmp.write(
-        "web/apps/portal-a/package.json",
+        "web/packages/shared/package.json",
         r#"{
-  "name": "@sample-web/portal-a",
-  "private": true
+  "name": "@sample-web/shared",
+  "private": true,
+  "dependencies": {
+    "@sample-web/portal-b": "workspace:*"
+  }
 }"#,
     );
     tmp.write(
+        "web/packages/shared/src/launder.ts",
+        "import { s } from '../../../../services/internal';\nexport const l = s;\n",
+    );
+
+    tmp.write(
+        "web/apps/portal-a/index.html",
+        "<!doctype html><html><head><style>body { background: #112233; }</style></head><body></body></html>\n",
+    );
+    tmp.write(
         "web/apps/portal-a/src/Screen.tsx",
-        "export function Screen() {\n  return <a href=\"#section\" className=\"bg-primary text-primary-foreground\">Go</a>;\n}\n",
+        r##"import { ViaAlias } from "@b/nav";
+import { SvcAlias } from "@svc/internal";
+import { SvcRel } from "../../../../services/internal";
+export async function Screen(c: boolean) {
+  const escaped = '\é';
+  const msg = <p>Don't let an apostrophe blind https://example.com or '/api/*' checks</p>;
+  const lazy = await import(
+    `../../portal-b/src/${escaped}`
+  );
+  const files = import.meta.glob(['../../portal-b/src/*.tsx']);
+  const asset = new URL('../../portal-b/logo.svg', import.meta.url);
+  const RED = "#ff0000";
+  return (
+    <div
+      className="bg-red-500 text-white border-b-[#ff0000] shadow-[0_0_4px_#ff0000] [color:#ff0000] bg-[rgb(1,2,3)] text-[oklab(0.5_0.1_0.1)] border-[red]"
+      style={{ color: c ? "#fff" : "#000", borderTopColor: "rgb(4, 5, 6)" }}
+    >
+      <svg><path fill="#abcdef" stroke="red" /></svg>
+      {msg}{String(Boolean(lazy && files && asset && RED && ViaAlias && SvcAlias && SvcRel))}
+    </div>
+  );
+}
+"##,
+    );
+    tmp.write(
+        "web/apps/portal-a/src/Legacy.jsx",
+        "import { X } from '../../portal-b/src/x';\nexport const L = () => <span className=\"bg-slate-200\">{X}</span>;\n",
+    );
+    tmp.write(
+        "web/apps/portal-a/src/e2e/helper.ts",
+        "export const E2E_COLOR = '#fedcba';\n",
     );
     tmp.write(
         "web/apps/portal-a/src/app.css",
-        ".card { background: var(--surface); color: var(--foreground); }\n",
+        "@import \"../../portal-b/src/other.css\";\n.hero {\n  background: url(https://example.com/bg.png) #abcdef;\n  background-image: linear-gradient(\n    #111111,\n    #222222\n  );\n  color: rgb(10, 20, 30);\n  border-color: crimson;\n}\n",
+    );
+    tmp.write(
+        "web/apps/portal-a/src/theme.scss",
+        ".panel { color: hsl(120, 50%, 50%); }\n",
+    );
+
+    let errs = specctl::invariants::check_invariants(&ws).expect("check web invariants");
+    let has = |needle: &str| errs.iter().any(|e| e.contains(needle));
+
+    assert!(
+        has("outside 'apps/' and 'packages/' must not contain packages or source code"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "portal-a/package.json (dependency 'svc-dep': 'file:../../../services'): web portal 'portal-a' must not reference services_root"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "portal-a/package.json (dependency 'sib-file': 'link:../portal-b'): web portal 'portal-a' must not reference portal 'portal-b'"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("must not depend on portal package '@sample-web/portal-b' (via 'sib-alias'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("tsconfig.bad-escape.json: invalid escape"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("portal-a/tsconfig.json (`compilerOptions.paths`: '../portal-b/src/*')"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("portal-a/tsconfig.json (`compilerOptions.paths`: '../../../services/*')"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("web shared package 'shared' must not depend on portal package '@sample-web/portal-b'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "launder.ts:1 ('../../../../services/internal'): web shared package 'shared' must not reference services_root"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("index.html:1: portal stylesheet property 'background'") && has("#112233"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("Screen.tsx:1 ('@b/nav'): web portal 'portal-a' must not reference portal 'portal-b'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "Screen.tsx:2 ('@svc/internal'): web portal 'portal-a' must not reference services_root"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "Screen.tsx:3 ('../../../../services/internal'): web portal 'portal-a' must not reference services_root"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "Screen.tsx:8 ('../../portal-b/src/'): web portal 'portal-a' must not reference portal 'portal-b'"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "Screen.tsx:10 ('../../portal-b/src/*.tsx'): web portal 'portal-a' must not reference portal 'portal-b'"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has(
+            "Screen.tsx:11 ('../../portal-b/logo.svg'): web portal 'portal-a' must not reference portal 'portal-b'"
+        ),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("Screen.tsx:12:") && has("hardcoded hex color '#ff0000'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("default Tailwind palette class 'bg-red-500'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("arbitrary color utility 'border-b-[#ff0000]'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("arbitrary color utility 'shadow-[0_0_4px_#ff0000]'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("arbitrary color utility '[color:#ff0000]'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("arbitrary color utility 'bg-[rgb(1,2,3)]'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("arbitrary color utility 'text-[oklab(0.5_0.1_0.1)]'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("arbitrary color utility 'border-[red]'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("Screen.tsx:16:") && has("raw color function 'rgb(...)'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("Screen.tsx:18:") && has("named color 'red'"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("Legacy.jsx:1 ('../../portal-b/src/x')"),
+        "got: {errs:?}"
+    );
+    assert!(has("Legacy.jsx:2:") && has("bg-slate-200"), "got: {errs:?}");
+    assert!(
+        has("src/e2e/helper.ts:1:") && has("#fedcba"),
+        "got: {errs:?}"
+    );
+    assert!(
+        has("app.css:1 ('../../portal-b/src/other.css')"),
+        "got: {errs:?}"
+    );
+    assert!(has("app.css:3:") && has("#abcdef"), "got: {errs:?}");
+    assert!(has("app.css:4:") && has("#111111"), "got: {errs:?}");
+    assert!(has("app.css:8:") && has("rgb(...)"), "got: {errs:?}");
+    assert!(
+        has("app.css:9:") && has("named color 'crimson'"),
+        "got: {errs:?}"
+    );
+    assert!(has("theme.scss:1:") && has("hsl(...)"), "got: {errs:?}");
+
+    // 3. Clean portal files pass with zero errors — including CSS `#feed` selector (L1),
+    //    `<a href="#feed">`, `<svg fill="none" stroke="currentColor">`, `oklch(var(--surface))`,
+    //    and test file exemption `Screen.steps.tsx` containing `#112233` (kills M4!)
+    fs::remove_dir_all(tmp.path().join("web")).expect("reset web");
+    tmp.write(
+        "web/apps/portal-a/package.json",
+        r#"{"name": "@sample-web/portal-a", "private": true}"#,
+    );
+    tmp.write(
+        "web/apps/portal-a/src/Screen.tsx",
+        "export function Screen() {\n  return (\n    <a href=\"#feed\" className=\"bg-primary text-primary-foreground\">\n      <svg fill=\"none\" stroke=\"currentColor\"><path d=\"M0 0\" /></svg>\n      Don't panic\n    </a>\n  );\n}\n",
+    );
+    tmp.write(
+        "web/apps/portal-a/src/Screen.steps.tsx",
+        "// Test/step files are exempted from token-literal scan (kills M4)\nexport const EXPECTED_HEX = '#112233';\n",
+    );
+    tmp.write(
+        "web/apps/portal-a/src/app.css",
+        "a:hover #feed {\n  background: oklch(var(--surface));\n  color: var(--foreground);\n}\n",
     );
 
     let clean_errs = specctl::invariants::check_invariants(&ws).expect("clean web invariants");

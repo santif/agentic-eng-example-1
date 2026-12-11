@@ -112,6 +112,7 @@ cargo test --workspace
 cargo run --quiet --package specctl -- contracts check
 cargo run --quiet --package specctl -- trace
 cargo run --quiet --package specctl -- invariants
+make web-check
 ```
 
 ### Phase 4 — Verification, Review, and Attestation

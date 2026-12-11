@@ -13,6 +13,7 @@ use crate::config::WorkspacePaths;
 use crate::frontmatter::FieldValue;
 use crate::markdown;
 use crate::okf;
+use crate::web_common::{is_js_or_ts_ext, is_web_test_file, should_skip_artifact_dir};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextDomainCoverage {
@@ -200,107 +201,17 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
         }
     }
 
-    // 3b. Scan web/ (when web_root is configured: TypeScript `@implements` and Gherkin `# Design:`)
+    // 3b. Scan web/ (when web_root is configured: bidirectional Gherkin `# Design:` <-> TS `@implements`)
     if let Some(web_dir) = ws.web_dir() {
-        if !web_dir.is_dir() {
-            errors.push(format!(
-                "trace: configured web_root '{}' does not exist",
-                rel_display(&ws.root, &web_dir)
-            ));
-        } else {
-            let mut web_ts_records: Vec<(PathBuf, bool, Vec<String>)> = Vec::new();
-            for path in collect_web_files_with_exts(&web_dir, &["ts", "tsx"]) {
-                let rel = rel_display(&ws.root, &path);
-                if rel.ends_with(".d.ts") {
-                    continue;
-                }
-                web_modules_scanned += 1;
-                let is_test = is_web_test_file(&rel);
-                let declared =
-                    scan_tag_header(&path, &rel, "@implements", false, &defined.all, &mut errors)?;
-                if !is_test {
-                    for id in &declared {
-                        if let Some(entry) = coverage.get_mut(id) {
-                            push_unique(&mut entry.web_modules, &rel);
-                        }
-                    }
-                }
-                web_ts_records.push((path, is_test, declared));
-            }
-
-            let web_features = collect_web_files_with_exts(&web_dir, &["feature"]);
-            for path in &web_features {
-                web_feature_files_scanned += 1;
-                let rel = rel_display(&ws.root, path);
-                let declared =
-                    scan_tag_header(path, &rel, "# Design:", true, &defined.all, &mut errors)?;
-                for id in &declared {
-                    if let Some(entry) = coverage.get_mut(id) {
-                        push_unique(&mut entry.web_features, &rel);
-                    }
-                }
-
-                let content = fs::read_to_string(path)?;
-                let has_scenario = content.lines().any(|line| {
-                    let trimmed = line.trim_start();
-                    trimmed.starts_with("Scenario:")
-                        || trimmed.starts_with("Scenario Outline:")
-                        || trimmed.starts_with("Scenario Template:")
-                });
-                if !has_scenario {
-                    errors.push(format!(
-                        "trace: web feature {rel} defines no Scenario or Scenario Outline"
-                    ));
-                }
-
-                let feature_dir = path.parent().unwrap_or(&web_dir);
-                let dir_rel = rel_display(&ws.root, feature_dir);
-                let has_test_in_slice = web_ts_records
-                    .iter()
-                    .any(|(p, is_test, _)| *is_test && p.starts_with(feature_dir));
-                if !has_test_in_slice {
-                    errors.push(format!(
-                        "trace: web feature {rel} has no co-located test/steps file (*.steps.ts*, *.test.ts*, or *.spec.ts*) under {dir_rel}"
-                    ));
-                }
-
-                let slice_impl_ids: BTreeSet<&str> = web_ts_records
-                    .iter()
-                    .filter(|(p, is_test, _)| !*is_test && p.starts_with(feature_dir))
-                    .flat_map(|(_, _, ids)| ids.iter().map(String::as_str))
-                    .collect();
-                for id in &declared {
-                    if !slice_impl_ids.contains(id.as_str()) {
-                        errors.push(format!(
-                            "trace: web feature {rel} declares '{id}' in # Design: without a matching @implements in any implementation module under {dir_rel}"
-                        ));
-                    }
-                }
-            }
-
-            let apps_dir = web_dir.join("apps");
-            if apps_dir.is_dir()
-                && let Ok(entries) = fs::read_dir(&apps_dir)
-            {
-                let mut app_dirs: Vec<PathBuf> = entries
-                    .filter_map(|e| e.ok())
-                    .filter(|e| e.file_type().is_ok_and(|ft| ft.is_dir()))
-                    .map(|e| e.path())
-                    .collect();
-                app_dirs.sort();
-                for app_dir in app_dirs {
-                    if app_dir.join("src").is_dir() {
-                        let has_feature = web_features.iter().any(|f| f.starts_with(&app_dir));
-                        if !has_feature {
-                            errors.push(format!(
-                                "trace: web portal '{}' defines src/ without any Gherkin .feature specifications",
-                                rel_display(&ws.root, &app_dir)
-                            ));
-                        }
-                    }
-                }
-            }
-        }
+        check_web_traceability(
+            ws,
+            &web_dir,
+            &defined.all,
+            &mut coverage,
+            &mut web_modules_scanned,
+            &mut web_feature_files_scanned,
+            &mut errors,
+        )?;
     }
 
     // 4. Ensure every Business Rule, Use Case, and Reaction defined in kb/ is implemented in production src/
@@ -460,41 +371,533 @@ fn is_integration_test_rel(rel: &str) -> bool {
     rel.contains("/tests/") || rel.starts_with("tests/")
 }
 
-fn is_web_test_file(rel: &str) -> bool {
-    rel.ends_with(".test.ts")
-        || rel.ends_with(".test.tsx")
-        || rel.ends_with(".spec.ts")
-        || rel.ends_with(".spec.tsx")
-        || rel.ends_with(".steps.ts")
-        || rel.ends_with(".steps.tsx")
-        || rel.contains("/__tests__/")
-        || rel.contains("/e2e/")
-}
-
-fn should_skip_web_dir(path: &Path) -> bool {
-    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-        matches!(
-            n,
-            "node_modules" | "dist" | "build" | "coverage" | ".turbo" | ".vite" | "target" | ".git"
-        )
-    })
-}
-
-fn collect_web_files_with_exts(root: &Path, exts: &[&str]) -> Vec<PathBuf> {
+fn collect_web_code_files(root: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = WalkDir::new(root)
         .into_iter()
-        .filter_entry(|e| !should_skip_web_dir(e.path()))
+        .filter_entry(|e| !should_skip_artifact_dir(e.path()))
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())
         .filter(|p| {
             p.extension()
                 .and_then(|e| e.to_str())
-                .is_some_and(|ext| exts.contains(&ext))
+                .is_some_and(is_js_or_ts_ext)
         })
         .collect();
     out.sort();
     out
+}
+
+fn collect_web_feature_files(root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|e| !should_skip_artifact_dir(e.path()))
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("feature"))
+        .collect();
+    out.sort();
+    out
+}
+
+fn check_web_traceability(
+    ws: &WorkspacePaths,
+    web_dir: &Path,
+    known_ids: &BTreeSet<String>,
+    coverage: &mut BTreeMap<String, SpecCoverage>,
+    web_modules_scanned: &mut usize,
+    web_feature_files_scanned: &mut usize,
+    errors: &mut Vec<String>,
+) -> Result<()> {
+    let web_rel = rel_display(&ws.root, web_dir);
+    if !web_dir.is_dir() {
+        errors.push(format!(
+            "trace: configured web_root '{web_rel}' does not exist"
+        ));
+        return Ok(());
+    }
+
+    let apps_dir = web_dir.join("apps");
+    if !apps_dir.is_dir() {
+        errors.push(format!(
+            "trace: configured web_root '{web_rel}' must define an 'apps/' directory containing at least one portal"
+        ));
+        return Ok(());
+    }
+
+    let mut app_dirs: Vec<PathBuf> = fs::read_dir(&apps_dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_type().is_ok_and(|ft| ft.is_dir())
+                && !e.file_name().to_string_lossy().starts_with('.')
+        })
+        .map(|e| e.path())
+        .collect();
+    app_dirs.sort();
+    if app_dirs.is_empty() {
+        errors.push(format!(
+            "trace: '{web_rel}/apps' defines no portal directories"
+        ));
+        return Ok(());
+    }
+
+    let inline_mock_re = Regex::new(
+        r"(?s)(?:HttpResponse\.json\s*\(\s*[\{\[]|new\s+Response\s*\(\s*JSON\.stringify\s*\(|(?:res|ctx)\.json\s*\(\s*[\{\[])",
+    )
+    .expect("valid inline mock regex");
+    let skipped_test_re =
+        Regex::new(r"\b(?:test|it|describe|Scenario|Feature)\s*\.\s*(?:skip|todo|only)\s*\(")
+            .expect("valid skipped test regex");
+
+    // 1. Scan all JS/TS modules under web_dir
+    let mut web_ts_records: Vec<(PathBuf, bool, Vec<String>)> = Vec::new();
+    for path in collect_web_code_files(web_dir) {
+        let rel = rel_display(&ws.root, &path);
+        if rel.ends_with(".d.ts") {
+            continue;
+        }
+        *web_modules_scanned += 1;
+        let is_test = is_web_test_file(&rel);
+        let content = fs::read_to_string(&path)?;
+        let declared = scan_web_implements_header(&content, &rel, known_ids, errors);
+
+        if is_test {
+            if inline_mock_re.is_match(&content) {
+                errors.push(format!(
+                    "trace: {rel}: inline JSON wire mock payload is forbidden; bind MSW responses to validated contract golden samples"
+                ));
+            }
+            if skipped_test_re.is_match(&content) {
+                errors.push(format!(
+                    "trace: {rel}: skipped/todo/only test modifiers are forbidden in web verification suites"
+                ));
+            }
+        } else {
+            for id in &declared {
+                if let Some(entry) = coverage.get_mut(id) {
+                    push_unique(&mut entry.web_modules, &rel);
+                }
+            }
+        }
+        web_ts_records.push((path, is_test, declared));
+    }
+
+    if *web_modules_scanned == 0 {
+        errors.push(format!(
+            "trace: configured web_root '{web_rel}' contains no TypeScript/JavaScript modules"
+        ));
+    }
+
+    // 2. Scan all .feature files under web_dir
+    let web_features = collect_web_feature_files(web_dir);
+    let mut design_ids_by_dir: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+
+    for path in &web_features {
+        *web_feature_files_scanned += 1;
+        let rel = rel_display(&ws.root, path);
+
+        // Enforce location: apps/<portal>/src/features/<slice>/<stem>.feature
+        let rel_to_web = path
+            .strip_prefix(web_dir)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let parts: Vec<&str> = rel_to_web.split('/').collect();
+        let valid_feature_location =
+            parts.len() >= 6 && parts[0] == "apps" && parts[2] == "src" && parts[3] == "features";
+        if !valid_feature_location {
+            errors.push(format!(
+                "trace: web feature {rel} must reside inside '{web_rel}/apps/<portal>/src/features/<slice>/'"
+            ));
+        }
+
+        let content = fs::read_to_string(path)?;
+        let declared = scan_web_feature_design_header(&content, &rel, known_ids, errors);
+        for id in &declared {
+            if let Some(entry) = coverage.get_mut(id) {
+                push_unique(&mut entry.web_features, &rel);
+            }
+        }
+
+        validate_web_gherkin_scenarios(&content, &rel, errors);
+
+        let feature_dir = path.parent().unwrap_or(web_dir).to_path_buf();
+        let dir_rel = rel_display(&ws.root, &feature_dir);
+        let dir_entry = design_ids_by_dir.entry(feature_dir.clone()).or_default();
+        for id in &declared {
+            dir_entry.insert(id.clone());
+        }
+
+        // Exact co-located sibling steps/test file `<stem>.steps.ts(x)` or `<stem>.test.ts(x)`
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let feature_filename = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let candidate_step_names = [
+            format!("{stem}.steps.ts"),
+            format!("{stem}.steps.tsx"),
+            format!("{stem}.test.ts"),
+            format!("{stem}.test.tsx"),
+        ];
+        let matched_step_path = candidate_step_names
+            .iter()
+            .map(|n| feature_dir.join(n))
+            .find(|p| p.is_file());
+
+        match matched_step_path {
+            None => {
+                errors.push(format!(
+                    "trace: web feature {rel} requires a co-located '{stem}.steps.ts(x)' or '{stem}.test.ts(x)' in {dir_rel}"
+                ));
+            }
+            Some(step_path) => {
+                let step_rel = rel_display(&ws.root, &step_path);
+                let step_src = fs::read_to_string(&step_path)?;
+                if !step_src.contains(feature_filename) {
+                    errors.push(format!(
+                        "trace: step/test file {step_rel} must load or reference '{feature_filename}'"
+                    ));
+                }
+                let binds_contract_samples = step_src.contains("@kit/testing")
+                    || step_src.contains("contracts/samples")
+                    || step_src.contains("contracts/refusals")
+                    || step_src.contains("loadContractSample")
+                    || step_src.contains("loadRefusalSample");
+                if !binds_contract_samples {
+                    errors.push(format!(
+                        "trace: step/test file {step_rel} must bind mock handlers to contract golden samples (@kit/testing or contracts/samples)"
+                    ));
+                }
+            }
+        }
+
+        // Exact-directory forward check: `# Design:` IDs -> `@implements` on non-test modules in `feature_dir`
+        let slice_impl_ids: BTreeSet<&str> = web_ts_records
+            .iter()
+            .filter(|(p, is_test, _)| !*is_test && p.parent() == Some(feature_dir.as_path()))
+            .flat_map(|(_, _, ids)| ids.iter().map(String::as_str))
+            .collect();
+        for id in &declared {
+            if !slice_impl_ids.contains(id.as_str()) {
+                errors.push(format!(
+                    "trace: web feature {rel} declares '{id}' in # Design: without a matching @implements in any implementation module directly inside {dir_rel}"
+                ));
+            }
+        }
+    }
+
+    // 3. Reverse check: every non-test `@implements` module must sit in a `.feature` slice declaring those IDs
+    for (path, is_test, declared) in &web_ts_records {
+        if *is_test || declared.is_empty() {
+            continue;
+        }
+        let rel = rel_display(&ws.root, path);
+        let Some(parent_dir) = path.parent() else {
+            continue;
+        };
+        match design_ids_by_dir.get(parent_dir) {
+            None => {
+                errors.push(format!(
+                    "trace: implementation module {rel} declares @implements {:?} outside any .feature-governed slice directory",
+                    declared
+                ));
+            }
+            Some(feature_ids) => {
+                for id in declared {
+                    if !feature_ids.contains(id) {
+                        errors.push(format!(
+                            "trace: implementation module {rel} declares '{id}' in @implements, which is absent from # Design: of the co-located .feature file"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Portal structure, un-featured `src/features/<slice>` directories, and un-featured routes/screens
+    for app_dir in &app_dirs {
+        let app_rel = rel_display(&ws.root, app_dir);
+        let src_dir = app_dir.join("src");
+        if !src_dir.is_dir() {
+            errors.push(format!(
+                "trace: web portal '{app_rel}' is missing a 'src/' directory"
+            ));
+            continue;
+        }
+        let has_portal_feature = web_features
+            .iter()
+            .any(|f| f.starts_with(src_dir.join("features")));
+        if !has_portal_feature {
+            errors.push(format!(
+                "trace: web portal '{app_rel}' defines no Gherkin .feature specifications under '{app_rel}/src/features/'"
+            ));
+        }
+
+        let features_root = src_dir.join("features");
+        if features_root.is_dir() {
+            for entry in fs::read_dir(&features_root)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir()
+                    && !entry.file_name().to_string_lossy().starts_with('.')
+                {
+                    let slice_dir = entry.path();
+                    if !design_ids_by_dir.contains_key(&slice_dir) {
+                        errors.push(format!(
+                            "trace: web feature slice '{}' is missing a co-located .feature specification",
+                            rel_display(&ws.root, &slice_dir)
+                        ));
+                    }
+                }
+            }
+        }
+
+        for guarded_subdir in ["routes", "pages", "screens"] {
+            let dir = src_dir.join(guarded_subdir);
+            if dir.is_dir() {
+                for (path, is_test, _) in &web_ts_records {
+                    if !*is_test && path.starts_with(&dir) {
+                        let parent = path.parent().unwrap_or(&dir);
+                        if !design_ids_by_dir.contains_key(parent) {
+                            errors.push(format!(
+                                "trace: web route/screen module '{}' is not governed by a co-located .feature specification",
+                                rel_display(&ws.root, path)
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn scan_web_implements_header(
+    content: &str,
+    rel: &str,
+    known_ids: &BTreeSet<String>,
+    errors: &mut Vec<String>,
+) -> Vec<String> {
+    let mut header_comment_lines = Vec::new();
+    let mut in_block_comment = false;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if in_block_comment {
+            header_comment_lines.push(trimmed);
+            if trimmed.contains("*/") {
+                in_block_comment = false;
+            }
+            continue;
+        }
+        if trimmed.is_empty()
+            || trimmed.starts_with("#!")
+            || matches!(
+                trimmed,
+                "\"use client\";" | "'use client';" | "\"use client\"" | "'use client'"
+            )
+        {
+            continue;
+        }
+        if trimmed.starts_with("//") {
+            header_comment_lines.push(trimmed);
+            continue;
+        }
+        if trimmed.starts_with("/*") {
+            header_comment_lines.push(trimmed);
+            if !trimmed.contains("*/") {
+                in_block_comment = true;
+            }
+            continue;
+        }
+        // Reached first executable statement/import — stop reading header comments.
+        break;
+    }
+
+    let mut raw_segments = Vec::new();
+    for line in header_comment_lines {
+        if let Some((_, rest)) = line.split_once("@implements") {
+            let trimmed_rest = rest.trim_start();
+            // Ignore standard JSDoc `@implements {TypeScriptInterface}` annotations.
+            if trimmed_rest.starts_with('{') {
+                continue;
+            }
+            raw_segments.push(trimmed_rest);
+        }
+    }
+    if raw_segments.is_empty() {
+        return Vec::new();
+    }
+
+    let declared: Vec<String> = raw_segments
+        .into_iter()
+        .flat_map(|rest| {
+            let without_close = rest.split("*/").next().unwrap_or(rest);
+            without_close.split([',', ' '])
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    if declared.is_empty() {
+        errors.push(format!("trace: empty @implements header in {rel}"));
+        return Vec::new();
+    }
+
+    let mut valid = Vec::new();
+    for id in declared {
+        if known_ids.contains(&id) {
+            push_unique(&mut valid, &id);
+        } else {
+            errors.push(format!(
+                "trace: unknown spec ID '{id}' in @implements header of {rel}"
+            ));
+        }
+    }
+    valid
+}
+
+fn scan_web_feature_design_header(
+    content: &str,
+    rel: &str,
+    known_ids: &BTreeSet<String>,
+    errors: &mut Vec<String>,
+) -> Vec<String> {
+    let mut leading_design_segments = Vec::new();
+    let mut seen_body = false;
+    let mut misplaced_design = false;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !seen_body && trimmed.starts_with('#') {
+            if let Some((_, rest)) = trimmed.split_once("# Design:") {
+                leading_design_segments.push(rest);
+            }
+            continue;
+        }
+        seen_body = true;
+        if trimmed.contains("# Design:") {
+            misplaced_design = true;
+        }
+    }
+
+    if leading_design_segments.is_empty() {
+        if misplaced_design {
+            errors.push(format!(
+                "trace: {rel}: # Design: header must appear in leading comments before Feature:"
+            ));
+        } else {
+            errors.push(format!("trace: missing # Design: header in {rel}"));
+        }
+        return Vec::new();
+    }
+
+    let declared: Vec<String> = leading_design_segments
+        .into_iter()
+        .flat_map(|rest| rest.split([',', ' ']))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    if declared.is_empty() {
+        errors.push(format!("trace: empty # Design: header in {rel}"));
+        return Vec::new();
+    }
+
+    let mut valid = Vec::new();
+    for id in declared {
+        if known_ids.contains(&id) {
+            push_unique(&mut valid, &id);
+        } else {
+            errors.push(format!(
+                "trace: unknown spec ID '{id}' in # Design: header of {rel}"
+            ));
+        }
+    }
+
+    let has_uc_or_br = valid
+        .iter()
+        .any(|id| id.starts_with("UC-") || id.starts_with("BR-"));
+    if !valid.is_empty() && !has_uc_or_br {
+        errors.push(format!(
+            "trace: web feature {rel} # Design: header must reference at least one UC-* or BR-* specification ID"
+        ));
+    }
+
+    valid
+}
+
+fn validate_web_gherkin_scenarios(content: &str, rel: &str, errors: &mut Vec<String>) {
+    let mut scenarios: Vec<(String, usize)> = Vec::new();
+    let mut current_idx: Option<usize> = None;
+
+    for (line_idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('@') {
+            for tag in trimmed.split_whitespace() {
+                let lower = tag.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "@skip" | "@wip" | "@todo" | "@ignore" | "@pending" | "@only"
+                ) {
+                    errors.push(format!(
+                        "trace: web feature {rel}:{}: forbidden tag '{tag}' in Gherkin specification",
+                        line_idx + 1
+                    ));
+                }
+            }
+            continue;
+        }
+
+        if let Some(title) = trimmed
+            .strip_prefix("Scenario Outline:")
+            .or_else(|| trimmed.strip_prefix("Scenario Template:"))
+            .or_else(|| trimmed.strip_prefix("Scenario:"))
+            .or_else(|| trimmed.strip_prefix("Example:"))
+        {
+            scenarios.push((title.trim().to_owned(), 0));
+            current_idx = Some(scenarios.len() - 1);
+            continue;
+        }
+
+        if trimmed.starts_with("Background:") || trimmed.starts_with("Rule:") {
+            current_idx = None;
+            continue;
+        }
+
+        let is_step = ["Given ", "When ", "Then ", "And ", "But ", "* "]
+            .iter()
+            .any(|kw| trimmed.starts_with(kw));
+        if is_step && let Some(idx) = current_idx {
+            scenarios[idx].1 += 1;
+        }
+    }
+
+    if scenarios.is_empty() {
+        errors.push(format!(
+            "trace: web feature {rel} defines no Scenario, Example, or Scenario Outline"
+        ));
+        return;
+    }
+
+    for (title, step_count) in scenarios {
+        if step_count == 0 {
+            errors.push(format!(
+                "trace: web feature {rel} scenario '{title}' defines no Gherkin steps (Given/When/Then/And/But/*)"
+            ));
+        }
+    }
 }
 
 fn push_unique(list: &mut Vec<String>, item: &str) {

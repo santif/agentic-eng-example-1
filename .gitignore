@@ -7,3 +7,10 @@
 /tests/.shop.lock
 /tests/acceptance/reports/*
 !/tests/acceptance/reports/.gitkeep
+node_modules/
+/kit/typescript/**/dist/
+/kit/typescript/**/coverage/
+/web/**/dist/
+/web/**/coverage/
+.turbo/
+.vite/

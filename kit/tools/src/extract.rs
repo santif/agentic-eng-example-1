@@ -1,12 +1,20 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use walkdir::WalkDir;
 
 use crate::config::WorkspacePaths;
+use crate::web_common::{
+    extract_module_specifiers, is_js_or_ts_ext, is_style_ext, path_stays_within,
+    should_skip_artifact_dir, strip_jsonc_comments_and_trailing_commas,
+};
+
+static EXTRACT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
     let kit_dir = ws.kit_dir();
@@ -25,81 +33,97 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
     // 2. Self-contained Rust Cargo.toml check (no `.workspace = true`)
     let (rust_lib_crates, has_tools) = check_cargo_manifests(&kit_dir, &mut errors)?;
 
-    // 2b. Self-contained TypeScript package.json & tsconfig check inside kit/
-    let has_ts_root = check_ts_manifests(&kit_dir, &mut errors)?;
+    // 2b. Self-contained TypeScript workspace, tsconfig, pnpm-workspace, and import escape check
+    let ts_plan = check_ts_manifests_and_imports(&kit_dir, &mut errors)?;
 
     if !errors.is_empty() {
         return Ok(errors);
     }
 
-    // 3. Isolated extraction build & test inside persistent target/extract-check/
-    let extract_root = ws.root.join("target").join("extract-check");
-    let scratch_root = extract_root.join("workspace");
-    let cargo_target = extract_root.join("target");
+    // 3. Isolated extraction build & test in a true out-of-repository temporary directory
+    // so upward Node `node_modules` resolution or parent workspace configs cannot leak in.
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = EXTRACT_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let scratch_root = std::env::temp_dir().join(format!(
+        "specctl-extract-{}-{nanos}-{seq}",
+        std::process::id()
+    ));
+    let cargo_target = ws.root.join("target").join("extract-check").join("target");
     if scratch_root.exists() {
         fs::remove_dir_all(&scratch_root)?;
     }
     fs::create_dir_all(&scratch_root)?;
     fs::create_dir_all(&cargo_target)?;
 
-    let copied_kit = scratch_root.join("kit");
-    copy_dir_filtered(&kit_dir, &copied_kit)?;
+    let run_result = (|| -> Result<()> {
+        let copied_kit = scratch_root.join("kit");
+        copy_dir_filtered(&kit_dir, &copied_kit)?;
 
-    // Copy Cargo.lock if present so offline/reproducible builds resolve cleanly
-    let lock_src = ws.root.join("Cargo.lock");
-    if lock_src.is_file() {
-        fs::copy(&lock_src, scratch_root.join("Cargo.lock"))?;
-    }
+        let lock_src = ws.root.join("Cargo.lock");
+        if lock_src.is_file() {
+            fs::copy(&lock_src, scratch_root.join("Cargo.lock"))?;
+        }
 
-    // Build standalone workspace manifest
-    let mut members = Vec::new();
-    if has_tools {
-        members.push("\"kit/tools\"".to_owned());
-    }
-    for rel in &rust_lib_crates {
-        members.push(format!("\"kit/{rel}\""));
-    }
-
-    if !rust_lib_crates.is_empty() {
-        // Synthesize an independent consumer crate verifying external usage
-        let consumer_dir = scratch_root.join("independent-consumer");
-        fs::create_dir_all(consumer_dir.join("src"))?;
-        let mut deps = String::new();
+        let mut members = Vec::new();
+        if has_tools {
+            members.push("\"kit/tools\"".to_owned());
+        }
         for rel in &rust_lib_crates {
-            let pkg_name = read_cargo_package_name(&copied_kit.join(rel))?;
-            deps.push_str(&format!("{pkg_name} = {{ path = \"../kit/{rel}\" }}\n"));
+            members.push(format!("\"kit/{rel}\""));
         }
-        fs::write(
-            consumer_dir.join("Cargo.toml"),
-            format!(
-                "[package]\nname = \"independent-consumer\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{deps}"
-            ),
-        )?;
-        fs::write(consumer_dir.join("src/main.rs"), "fn main() {}\n")?;
-        members.push("\"independent-consumer\"".to_owned());
-    }
 
-    if !members.is_empty() {
-        let workspace_toml = format!(
-            "[workspace]\nresolver = \"3\"\nmembers = [\n    {}\n]\n",
-            members.join(",\n    ")
-        );
-        fs::write(scratch_root.join("Cargo.toml"), workspace_toml)?;
-
-        let status = Command::new("cargo")
-            .args(["test", "--workspace", "--offline"])
-            .current_dir(&scratch_root)
-            .env("CARGO_TARGET_DIR", &cargo_target)
-            .status()
-            .context("failed to invoke cargo for standalone extraction test")?;
-        if !status.success() {
-            errors.push("standalone extraction `cargo test --workspace` failed".to_owned());
+        if !rust_lib_crates.is_empty() {
+            let consumer_dir = scratch_root.join("independent-consumer");
+            fs::create_dir_all(consumer_dir.join("src"))?;
+            let mut deps = String::new();
+            for rel in &rust_lib_crates {
+                let pkg_name = read_cargo_package_name(&copied_kit.join(rel))?;
+                deps.push_str(&format!("{pkg_name} = {{ path = \"../kit/{rel}\" }}\n"));
+            }
+            fs::write(
+                consumer_dir.join("Cargo.toml"),
+                format!(
+                    "[package]\nname = \"independent-consumer\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{deps}"
+                ),
+            )?;
+            fs::write(consumer_dir.join("src/main.rs"), "fn main() {}\n")?;
+            members.push("\"independent-consumer\"".to_owned());
         }
-    }
 
-    if has_ts_root {
-        run_standalone_ts_check(&copied_kit.join("typescript"), &mut errors)?;
-    }
+        if !members.is_empty() {
+            let workspace_toml = format!(
+                "[workspace]\nresolver = \"3\"\nmembers = [\n    {}\n]\n",
+                members.join(",\n    ")
+            );
+            fs::write(scratch_root.join("Cargo.toml"), workspace_toml)?;
+
+            let status = Command::new("cargo")
+                .args(["test", "--workspace", "--offline"])
+                .current_dir(&scratch_root)
+                .env("CARGO_TARGET_DIR", &cargo_target)
+                .status()
+                .context("failed to invoke cargo for standalone extraction test")?;
+            if !status.success() {
+                errors.push("standalone extraction `cargo test --workspace` failed".to_owned());
+            }
+        }
+
+        if ts_plan.has_valid_ts_root {
+            run_standalone_ts_check(
+                &copied_kit.join("typescript"),
+                &ts_plan.subpackage_rel_dirs,
+                &mut errors,
+            )?;
+        }
+
+        Ok(())
+    })();
+
+    let _ = fs::remove_dir_all(&scratch_root);
+    run_result?;
 
     Ok(errors)
 }
@@ -122,7 +146,7 @@ fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -
 
     for entry in WalkDir::new(kit_dir)
         .into_iter()
-        .filter_entry(|e| !should_skip_dir(e.path()))
+        .filter_entry(|e| !should_skip_artifact_dir(e.path()))
     {
         let entry = entry?;
         if !entry.file_type().is_file() {
@@ -137,7 +161,7 @@ fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -
             continue;
         }
         let Ok(content) = fs::read_to_string(path) else {
-            continue; // skip binary files
+            continue;
         };
         let rel = crate::okf::rel_posix(kit_dir, path);
         for (idx, line) in content.lines().enumerate() {
@@ -164,9 +188,6 @@ fn check_purity(kit_dir: &Path, ws: &WorkspacePaths, errors: &mut Vec<String>) -
     Ok(())
 }
 
-/// Splits CamelCase boundaries and replaces non-alphanumeric separators with single spaces,
-/// lowercasing everything so `WidgetStatus`, `widgets`, `item_code`, and `item-code`
-/// all normalize consistently for substring detection.
 fn normalize_term(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     let mut prev_lower_or_digit = false;
@@ -191,7 +212,7 @@ fn check_cargo_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<(Ve
 
     for entry in WalkDir::new(kit_dir)
         .into_iter()
-        .filter_entry(|e| !should_skip_dir(e.path()))
+        .filter_entry(|e| !should_skip_artifact_dir(e.path()))
     {
         let entry = entry?;
         if entry.file_type().is_file() && entry.file_name() == "Cargo.toml" {
@@ -236,18 +257,13 @@ fn check_manifest_paths_stay_in_kit(
     val: &toml::Value,
     errors: &mut Vec<String>,
 ) {
-    let Ok(canon_kit) = kit_dir.canonicalize() else {
-        return;
-    };
     let mut path_specs = Vec::new();
     collect_toml_path_deps(val, &mut path_specs);
     for dep_path in path_specs {
-        let joined = manifest_dir.join(&dep_path);
-        match joined.canonicalize() {
-            Ok(canon_target) if canon_target.starts_with(&canon_kit) => {}
-            _ => errors.push(format!(
+        if !path_stays_within(kit_dir, manifest_dir, &dep_path) {
+            errors.push(format!(
                 "kit/{rel_dir}/Cargo.toml: path dependency '{dep_path}' escapes kit/"
-            )),
+            ));
         }
     }
 }
@@ -290,7 +306,7 @@ fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<()> {
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let p = entry.path();
-        if should_skip_dir(&p) {
+        if should_skip_artifact_dir(&p) {
             continue;
         }
         let target = dst.join(entry.file_name());
@@ -303,85 +319,62 @@ fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn should_skip_dir(path: &Path) -> bool {
-    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-        matches!(
-            n,
-            "target" | "build" | ".git" | "node_modules" | "dist" | "coverage" | ".turbo" | ".vite"
-        )
-    })
+struct TsExtractPlan {
+    has_valid_ts_root: bool,
+    subpackage_rel_dirs: Vec<String>,
 }
 
-fn normalize_lexical_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() {
-                    normalized.push(Component::ParentDir);
-                }
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
-}
-
-fn path_stays_in_kit(kit_dir: &Path, base_dir: &Path, raw_spec: &str) -> bool {
-    let candidate = Path::new(raw_spec);
-    if candidate.is_absolute() {
-        let norm_kit = normalize_lexical_path(kit_dir);
-        let norm_cand = normalize_lexical_path(candidate);
-        if !norm_cand.starts_with(&norm_kit) {
-            return false;
-        }
-    } else {
-        let norm_kit = normalize_lexical_path(kit_dir);
-        let norm_joined = normalize_lexical_path(&base_dir.join(candidate));
-        if !norm_joined.starts_with(&norm_kit) {
-            return false;
-        }
-    }
-    let joined = base_dir.join(candidate);
-    if joined.exists()
-        && let (Ok(canon_kit), Ok(canon_target)) = (kit_dir.canonicalize(), joined.canonicalize())
-        && !canon_target.starts_with(&canon_kit)
-    {
-        return false;
-    }
-    true
-}
-
-fn check_ts_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<bool> {
+fn check_ts_manifests_and_imports(
+    kit_dir: &Path,
+    errors: &mut Vec<String>,
+) -> Result<TsExtractPlan> {
     let ts_root = kit_dir.join("typescript");
     let ts_root_pkg = ts_root.join("package.json");
 
     let mut pkg_files = Vec::new();
     let mut tsconfig_files = Vec::new();
+    let mut pnpm_ws_files = Vec::new();
+    let mut source_files = Vec::new();
+
     for entry in WalkDir::new(kit_dir)
         .into_iter()
-        .filter_entry(|e| !should_skip_dir(e.path()))
+        .filter_entry(|e| !should_skip_artifact_dir(e.path()))
     {
         let entry = entry?;
         if !entry.file_type().is_file() {
             continue;
         }
+        let path = entry.path();
         let name = entry.file_name().to_string_lossy();
         if name == "package.json" {
-            pkg_files.push(entry.into_path());
+            pkg_files.push(path.to_path_buf());
+        } else if name == "pnpm-workspace.yaml" {
+            pnpm_ws_files.push(path.to_path_buf());
         } else if name == "tsconfig.json"
             || (name.starts_with("tsconfig.") && name.ends_with(".json"))
         {
-            tsconfig_files.push(entry.into_path());
+            tsconfig_files.push(path.to_path_buf());
+        } else if let Some(ext) = path.extension().and_then(|e| e.to_str())
+            && (is_js_or_ts_ext(ext) || is_style_ext(ext))
+        {
+            source_files.push(path.to_path_buf());
         }
     }
     pkg_files.sort();
     tsconfig_files.sort();
+    pnpm_ws_files.sort();
+    source_files.sort();
 
-    let has_ts_assets = ts_root.is_dir() || !pkg_files.is_empty() || !tsconfig_files.is_empty();
+    let has_ts_assets = ts_root.is_dir()
+        || !pkg_files.is_empty()
+        || !tsconfig_files.is_empty()
+        || !pnpm_ws_files.is_empty()
+        || !source_files.is_empty();
     if !has_ts_assets {
-        return Ok(false);
+        return Ok(TsExtractPlan {
+            has_valid_ts_root: false,
+            subpackage_rel_dirs: Vec::new(),
+        });
     }
 
     let mut has_valid_ts_root = false;
@@ -396,6 +389,7 @@ fn check_ts_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<bool> 
 
     let mut parsed_pkgs: Vec<(PathBuf, String, serde_json::Value)> = Vec::new();
     let mut internal_pkg_names = BTreeSet::new();
+    let mut subpackage_rel_dirs = Vec::new();
 
     for path in &pkg_files {
         let rel = crate::okf::rel_posix(kit_dir, path);
@@ -434,31 +428,61 @@ fn check_ts_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<bool> 
             }
         }
 
-        if path == &ts_root_pkg {
-            let check_script = obj
-                .get("scripts")
-                .and_then(serde_json::Value::as_object)
-                .and_then(|s| s.get("check"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
-            if check_script.is_empty() {
+        let check_script = obj
+            .get("scripts")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|s| s.get("check"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if check_script.is_empty() {
+            if path == &ts_root_pkg {
                 has_valid_ts_root = false;
-                errors.push(
-                    "kit/typescript/package.json: root package.json must define a non-empty `scripts.check` command for standalone verification"
-                        .to_owned(),
-                );
             }
+            errors.push(format!(
+                "kit/{rel}: package.json must define a non-empty `scripts.check` command for standalone verification"
+            ));
+        } else if path != &ts_root_pkg
+            && let Some(pkg_dir) = path.parent()
+            && pkg_dir.starts_with(&ts_root)
+        {
+            subpackage_rel_dirs.push(crate::okf::rel_posix(&ts_root, pkg_dir));
         }
 
         parsed_pkgs.push((path.clone(), rel, val));
     }
+
+    let mut has_external_npm_deps = false;
 
     for (path, rel, val) in &parsed_pkgs {
         let manifest_dir = path.parent().unwrap_or(kit_dir);
         let Some(obj) = val.as_object() else {
             continue;
         };
+
+        // Validate `workspaces` field if present
+        if let Some(ws_field) = obj.get("workspaces") {
+            let patterns: Vec<&str> = match ws_field {
+                serde_json::Value::Array(arr) => {
+                    arr.iter().filter_map(serde_json::Value::as_str).collect()
+                }
+                serde_json::Value::Object(map) => map
+                    .get("packages")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|arr| arr.iter().filter_map(serde_json::Value::as_str).collect())
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            for pat in patterns {
+                if !path_stays_within(kit_dir, manifest_dir, pat) {
+                    errors.push(format!(
+                        "kit/{rel}: `workspaces` entry '{pat}' escapes kit/"
+                    ));
+                }
+            }
+        }
+
+        // Validate dependency tables
         for section in [
             "dependencies",
             "devDependencies",
@@ -479,34 +503,112 @@ fn check_ts_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<bool> 
                     ));
                     continue;
                 };
-                let trimmed = spec.trim();
-                if let Some(local_path) = trimmed
-                    .strip_prefix("file:")
-                    .or_else(|| trimmed.strip_prefix("link:"))
-                    .or_else(|| trimmed.strip_prefix("portal:"))
-                {
-                    if !path_stays_in_kit(kit_dir, manifest_dir, local_path) {
+                if validate_npm_specifier(
+                    kit_dir,
+                    manifest_dir,
+                    rel,
+                    dep_name,
+                    spec,
+                    &internal_pkg_names,
+                    errors,
+                ) {
+                    has_external_npm_deps = true;
+                }
+            }
+        }
+
+        // Validate overrides / resolutions / pnpm.overrides recursively
+        if let Some(ov) = obj.get("overrides") {
+            validate_override_map(
+                kit_dir,
+                manifest_dir,
+                rel,
+                "overrides",
+                ov,
+                &internal_pkg_names,
+                errors,
+            );
+        }
+        if let Some(res) = obj.get("resolutions") {
+            validate_override_map(
+                kit_dir,
+                manifest_dir,
+                rel,
+                "resolutions",
+                res,
+                &internal_pkg_names,
+                errors,
+            );
+        }
+        if let Some(pnpm_ov) = obj
+            .get("pnpm")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|p| p.get("overrides"))
+        {
+            validate_override_map(
+                kit_dir,
+                manifest_dir,
+                rel,
+                "pnpm.overrides",
+                pnpm_ov,
+                &internal_pkg_names,
+                errors,
+            );
+        }
+    }
+
+    if has_external_npm_deps && !ts_root.join("pnpm-lock.yaml").is_file() {
+        has_valid_ts_root = false;
+        errors.push(
+            "kit/typescript/pnpm-lock.yaml: missing lockfile while package.json declares external npm dependencies"
+                .to_owned(),
+        );
+    }
+
+    // Validate pnpm-workspace.yaml files
+    for path in &pnpm_ws_files {
+        let rel = crate::okf::rel_posix(kit_dir, path);
+        let ws_dir = path.parent().unwrap_or(kit_dir);
+        let raw = fs::read_to_string(path)?;
+        let doc: serde_yaml_ng::Value = match serde_yaml_ng::from_str(&raw) {
+            Ok(v) => v,
+            Err(err) => {
+                errors.push(format!(
+                    "kit/{rel}: invalid YAML in pnpm-workspace.yaml: {err}"
+                ));
+                continue;
+            }
+        };
+        if let Some(map) = doc.as_mapping() {
+            if let Some(pkgs) = map
+                .get(serde_yaml_ng::Value::String("packages".to_owned()))
+                .and_then(serde_yaml_ng::Value::as_sequence)
+            {
+                for item in pkgs.iter().filter_map(serde_yaml_ng::Value::as_str) {
+                    if !path_stays_within(kit_dir, ws_dir, item) {
                         errors.push(format!(
-                            "kit/{rel}: dependency '{dep_name}' ('{trimmed}') escapes kit/"
+                            "kit/{rel}: pnpm-workspace `packages` entry '{item}' escapes kit/"
                         ));
                     }
-                } else if trimmed.starts_with('.') || trimmed.starts_with('/') {
-                    if !path_stays_in_kit(kit_dir, manifest_dir, trimmed) {
-                        errors.push(format!(
-                            "kit/{rel}: dependency '{dep_name}' ('{trimmed}') escapes kit/"
-                        ));
-                    }
-                } else if trimmed.starts_with("workspace:")
-                    && !internal_pkg_names.contains(dep_name)
-                {
-                    errors.push(format!(
-                        "kit/{rel}: workspace dependency '{dep_name}' ('{trimmed}') is not defined inside kit/"
-                    ));
+                }
+            }
+            for field in ["overrides", "catalog", "catalogs"] {
+                if let Some(val) = map.get(serde_yaml_ng::Value::String(field.to_owned())) {
+                    validate_yaml_override_specs(
+                        kit_dir,
+                        ws_dir,
+                        &rel,
+                        field,
+                        val,
+                        &internal_pkg_names,
+                        errors,
+                    );
                 }
             }
         }
     }
 
+    // Validate tsconfig*.json files
     for path in &tsconfig_files {
         let rel = crate::okf::rel_posix(kit_dir, path);
         let cfg_dir = path.parent().unwrap_or(kit_dir);
@@ -522,7 +624,179 @@ fn check_ts_manifests(kit_dir: &Path, errors: &mut Vec<String>) -> Result<bool> 
         check_tsconfig_paths_stay_in_kit(kit_dir, cfg_dir, &rel, &val, errors);
     }
 
-    Ok(has_valid_ts_root)
+    // Validate relative source/style imports stay inside kit/
+    for path in &source_files {
+        let rel = crate::okf::rel_posix(kit_dir, path);
+        let parent = path.parent().unwrap_or(kit_dir);
+        let is_style = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(is_style_ext);
+        let raw = fs::read_to_string(path)?;
+        for (line_no, spec) in extract_module_specifiers(&raw, is_style) {
+            if (spec.starts_with('.') || spec.starts_with('/') || spec.contains(".."))
+                && !path_stays_within(kit_dir, parent, &spec)
+            {
+                errors.push(format!(
+                    "kit/{rel}:{line_no}: module import '{spec}' escapes kit/"
+                ));
+            }
+        }
+    }
+
+    Ok(TsExtractPlan {
+        has_valid_ts_root,
+        subpackage_rel_dirs,
+    })
+}
+
+/// Validates a single dependency version specifier; returns `true` if it refers to an external npm package.
+fn validate_npm_specifier(
+    kit_dir: &Path,
+    manifest_dir: &Path,
+    rel: &str,
+    dep_name: &str,
+    raw_spec: &str,
+    internal_pkg_names: &BTreeSet<String>,
+    errors: &mut Vec<String>,
+) -> bool {
+    let trimmed = raw_spec.trim();
+    if let Some(local_path) = trimmed
+        .strip_prefix("git+file:")
+        .or_else(|| trimmed.strip_prefix("file:"))
+        .or_else(|| trimmed.strip_prefix("link:"))
+        .or_else(|| trimmed.strip_prefix("portal:"))
+    {
+        if !path_stays_within(kit_dir, manifest_dir, local_path) {
+            errors.push(format!(
+                "kit/{rel}: dependency '{dep_name}' ('{trimmed}') escapes kit/"
+            ));
+        }
+        false
+    } else if trimmed.starts_with('.') || trimmed.starts_with('/') {
+        if !path_stays_within(kit_dir, manifest_dir, trimmed) {
+            errors.push(format!(
+                "kit/{rel}: dependency '{dep_name}' ('{trimmed}') escapes kit/"
+            ));
+        }
+        false
+    } else if let Some(ws_rest) = trimmed.strip_prefix("workspace:") {
+        if ws_rest.starts_with('.') || ws_rest.starts_with('/') || ws_rest.contains("..") {
+            if !path_stays_within(kit_dir, manifest_dir, ws_rest) {
+                errors.push(format!(
+                    "kit/{rel}: workspace dependency '{dep_name}' ('{trimmed}') escapes kit/"
+                ));
+            }
+        } else {
+            let target_pkg = extract_workspace_alias_pkg(dep_name, ws_rest);
+            if !internal_pkg_names.contains(target_pkg) {
+                errors.push(format!(
+                    "kit/{rel}: workspace dependency '{dep_name}' ('{trimmed}') is not defined inside kit/"
+                ));
+            }
+        }
+        false
+    } else {
+        true
+    }
+}
+
+fn extract_workspace_alias_pkg<'a>(dep_name: &'a str, ws_rest: &'a str) -> &'a str {
+    let r = ws_rest.trim();
+    if r.is_empty()
+        || matches!(r, "*" | "^" | "~")
+        || r.starts_with('^')
+        || r.starts_with('~')
+        || r.chars().next().is_some_and(|c| c.is_ascii_digit())
+    {
+        return dep_name;
+    }
+    if let Some(stripped) = r.strip_prefix('@') {
+        if let Some((scope_and_name, _ver)) = stripped.split_once('@') {
+            let len = 1 + scope_and_name.len();
+            return &r[..len];
+        }
+        return r;
+    }
+    if let Some((pkg, _ver)) = r.split_once('@')
+        && !pkg.is_empty()
+    {
+        return pkg;
+    }
+    dep_name
+}
+
+fn validate_override_map(
+    kit_dir: &Path,
+    manifest_dir: &Path,
+    rel: &str,
+    field_label: &str,
+    val: &serde_json::Value,
+    internal_pkg_names: &BTreeSet<String>,
+    errors: &mut Vec<String>,
+) {
+    if let serde_json::Value::Object(map) = val {
+        for (k, v) in map {
+            if let Some(s) = v.as_str() {
+                let _ = validate_npm_specifier(
+                    kit_dir,
+                    manifest_dir,
+                    rel,
+                    &format!("{field_label}.{k}"),
+                    s,
+                    internal_pkg_names,
+                    errors,
+                );
+            } else {
+                validate_override_map(
+                    kit_dir,
+                    manifest_dir,
+                    rel,
+                    field_label,
+                    v,
+                    internal_pkg_names,
+                    errors,
+                );
+            }
+        }
+    }
+}
+
+fn validate_yaml_override_specs(
+    kit_dir: &Path,
+    ws_dir: &Path,
+    rel: &str,
+    field_label: &str,
+    val: &serde_yaml_ng::Value,
+    internal_pkg_names: &BTreeSet<String>,
+    errors: &mut Vec<String>,
+) {
+    if let Some(map) = val.as_mapping() {
+        for (k, v) in map {
+            let key_str = k.as_str().unwrap_or("entry");
+            if let Some(s) = v.as_str() {
+                let _ = validate_npm_specifier(
+                    kit_dir,
+                    ws_dir,
+                    rel,
+                    &format!("{field_label}.{key_str}"),
+                    s,
+                    internal_pkg_names,
+                    errors,
+                );
+            } else {
+                validate_yaml_override_specs(
+                    kit_dir,
+                    ws_dir,
+                    rel,
+                    field_label,
+                    v,
+                    internal_pkg_names,
+                    errors,
+                );
+            }
+        }
+    }
 }
 
 fn check_tsconfig_paths_stay_in_kit(
@@ -537,23 +811,33 @@ fn check_tsconfig_paths_stay_in_kit(
         return;
     };
 
-    let check_rel_ref = |field: &str, target: &str, base: &Path, errors: &mut Vec<String>| {
-        let prefix = target.split('*').next().unwrap_or(target);
-        if (prefix.starts_with('.') || prefix.starts_with('/'))
-            && !path_stays_in_kit(kit_dir, base, prefix)
-        {
+    // Always normalize filesystem fields unconditionally (catches `src/../../../outside/**` too).
+    let check_fs_path = |field: &str, target: &str, base: &Path, errors: &mut Vec<String>| {
+        if !path_stays_within(kit_dir, base, target) {
             errors.push(format!(
                 "kit/{rel}: tsconfig `{field}` path '{target}' escapes kit/"
             ));
         }
     };
 
+    // `extends` can reference a bare npm preset name (`@tsconfig/node22/tsconfig.json`);
+    // treat as filesystem path whenever it starts with `.`/`/` or contains `..`.
+    let check_extends = |target: &str, errors: &mut Vec<String>| {
+        if (target.starts_with('.') || target.starts_with('/') || target.contains(".."))
+            && !path_stays_within(kit_dir, cfg_dir, target)
+        {
+            errors.push(format!(
+                "kit/{rel}: tsconfig `extends` path '{target}' escapes kit/"
+            ));
+        }
+    };
+
     if let Some(ext) = obj.get("extends") {
         if let Some(s) = ext.as_str() {
-            check_rel_ref("extends", s, cfg_dir, errors);
+            check_extends(s, errors);
         } else if let Some(arr) = ext.as_array() {
             for item in arr.iter().filter_map(serde_json::Value::as_str) {
-                check_rel_ref("extends", item, cfg_dir, errors);
+                check_extends(item, errors);
             }
         }
     }
@@ -561,15 +845,15 @@ fn check_tsconfig_paths_stay_in_kit(
     if let Some(refs) = obj.get("references").and_then(serde_json::Value::as_array) {
         for r in refs {
             if let Some(p) = r.get("path").and_then(serde_json::Value::as_str) {
-                check_rel_ref("references", p, cfg_dir, errors);
+                check_fs_path("references", p, cfg_dir, errors);
             }
         }
     }
 
-    for list_field in ["include", "files"] {
+    for list_field in ["include", "files", "exclude"] {
         if let Some(items) = obj.get(list_field).and_then(serde_json::Value::as_array) {
             for item in items.iter().filter_map(serde_json::Value::as_str) {
-                check_rel_ref(list_field, item, cfg_dir, errors);
+                check_fs_path(list_field, item, cfg_dir, errors);
             }
         }
     }
@@ -580,14 +864,36 @@ fn check_tsconfig_paths_stay_in_kit(
     {
         let mut paths_base = cfg_dir.to_path_buf();
         if let Some(base_url) = co.get("baseUrl").and_then(serde_json::Value::as_str) {
-            check_rel_ref("compilerOptions.baseUrl", base_url, cfg_dir, errors);
+            check_fs_path("compilerOptions.baseUrl", base_url, cfg_dir, errors);
             paths_base = cfg_dir.join(base_url);
+        }
+        for single_field in ["rootDir", "outDir"] {
+            if let Some(v) = co.get(single_field).and_then(serde_json::Value::as_str) {
+                check_fs_path(
+                    &format!("compilerOptions.{single_field}"),
+                    v,
+                    cfg_dir,
+                    errors,
+                );
+            }
+        }
+        for arr_field in ["rootDirs", "typeRoots"] {
+            if let Some(arr) = co.get(arr_field).and_then(serde_json::Value::as_array) {
+                for item in arr.iter().filter_map(serde_json::Value::as_str) {
+                    check_fs_path(
+                        &format!("compilerOptions.{arr_field}"),
+                        item,
+                        cfg_dir,
+                        errors,
+                    );
+                }
+            }
         }
         if let Some(paths_map) = co.get("paths").and_then(serde_json::Value::as_object) {
             for targets in paths_map.values() {
                 if let Some(arr) = targets.as_array() {
                     for t in arr.iter().filter_map(serde_json::Value::as_str) {
-                        check_rel_ref("compilerOptions.paths", t, &paths_base, errors);
+                        check_fs_path("compilerOptions.paths", t, &paths_base, errors);
                     }
                 }
             }
@@ -595,133 +901,26 @@ fn check_tsconfig_paths_stay_in_kit(
     }
 }
 
-fn strip_jsonc_comments_and_trailing_commas(src: &str) -> String {
-    let bytes = src.as_bytes();
-    let mut no_comments = String::with_capacity(src.len());
-    let mut i = 0usize;
-    let mut in_str = false;
-
-    while i < bytes.len() {
-        if in_str {
-            if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                no_comments.push(bytes[i] as char);
-                no_comments.push(bytes[i + 1] as char);
-                i += 2;
-                continue;
-            }
-            if bytes[i] == b'"' {
-                in_str = false;
-            }
-            let ch = src[i..].chars().next().unwrap_or(' ');
-            no_comments.push(ch);
-            i += ch.len_utf8();
-            continue;
-        }
-        if bytes[i] == b'"' {
-            in_str = true;
-            no_comments.push('"');
-            i += 1;
-            continue;
-        }
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                if bytes[i] == b'\n' {
-                    no_comments.push('\n');
-                }
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        let ch = src[i..].chars().next().unwrap_or(' ');
-        no_comments.push(ch);
-        i += ch.len_utf8();
-    }
-
-    // Remove trailing commas immediately preceding `}` or `]` outside strings.
-    let cb = no_comments.as_bytes();
-    let mut out = String::with_capacity(no_comments.len());
-    let mut j = 0usize;
-    let mut str_mode = false;
-    while j < cb.len() {
-        if str_mode {
-            if cb[j] == b'\\' && j + 1 < cb.len() {
-                out.push(cb[j] as char);
-                out.push(cb[j + 1] as char);
-                j += 2;
-                continue;
-            }
-            if cb[j] == b'"' {
-                str_mode = false;
-            }
-            let ch = no_comments[j..].chars().next().unwrap_or(' ');
-            out.push(ch);
-            j += ch.len_utf8();
-            continue;
-        }
-        if cb[j] == b'"' {
-            str_mode = true;
-            out.push('"');
-            j += 1;
-            continue;
-        }
-        if cb[j] == b',' {
-            let mut k = j + 1;
-            while k < cb.len() && cb[k].is_ascii_whitespace() {
-                k += 1;
-            }
-            if k < cb.len() && (cb[k] == b'}' || cb[k] == b']') {
-                j += 1;
-                continue;
-            }
-        }
-        let ch = no_comments[j..].chars().next().unwrap_or(' ');
-        out.push(ch);
-        j += ch.len_utf8();
-    }
-    out
-}
-
-fn resolve_pnpm_launcher() -> Option<(String, Vec<String>)> {
-    let candidates: &[(&str, &[&str])] = &[
-        ("pnpm", &[]),
-        ("corepack", &["pnpm"]),
-        ("npx", &["--yes", "pnpm@10"]),
-    ];
-    for (bin, prefix) in candidates {
-        let mut cmd = Command::new(bin);
-        cmd.args(*prefix).arg("--version");
-        if cmd.output().is_ok_and(|out| out.status.success()) {
-            return Some((
-                (*bin).to_owned(),
-                prefix.iter().map(|s| (*s).to_owned()).collect(),
-            ));
-        }
-    }
-    None
-}
-
-fn run_standalone_ts_check(copied_ts_dir: &Path, errors: &mut Vec<String>) -> Result<()> {
-    let Some((bin, prefix_args)) = resolve_pnpm_launcher() else {
+fn run_standalone_ts_check(
+    copied_ts_dir: &Path,
+    subpackage_rel_dirs: &[String],
+    errors: &mut Vec<String>,
+) -> Result<()> {
+    let has_pnpm = Command::new("pnpm")
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !has_pnpm {
         errors.push(
-            "standalone extraction requires `pnpm` (or `corepack` / `npx`) to verify kit/typescript"
-                .to_owned(),
+            "standalone extraction requires `pnpm` on PATH to verify kit/typescript".to_owned(),
         );
         return Ok(());
-    };
+    }
 
     if copied_ts_dir.join("pnpm-lock.yaml").is_file() {
-        let install_status = Command::new(&bin)
-            .args(&prefix_args)
+        let install_status = Command::new("pnpm")
             .args(["install", "--frozen-lockfile", "--prefer-offline"])
+            .env("npm_config_package_import_method", "copy")
             .current_dir(copied_ts_dir)
             .status()
             .context("failed to invoke pnpm install for standalone kit/typescript test")?;
@@ -734,15 +933,32 @@ fn run_standalone_ts_check(copied_ts_dir: &Path, errors: &mut Vec<String>) -> Re
         }
     }
 
-    let check_status = Command::new(&bin)
-        .args(&prefix_args)
+    let check_status = Command::new("pnpm")
         .args(["run", "check"])
         .current_dir(copied_ts_dir)
         .status()
         .context("failed to invoke pnpm run check for standalone kit/typescript test")?;
     if !check_status.success() {
         errors.push("standalone extraction `pnpm run check` failed in kit/typescript".to_owned());
+        return Ok(());
     }
+
+    for sub_rel in subpackage_rel_dirs {
+        let sub_dir = copied_ts_dir.join(sub_rel);
+        let sub_status = Command::new("pnpm")
+            .args(["run", "check"])
+            .current_dir(&sub_dir)
+            .status()
+            .with_context(|| {
+                format!("failed to invoke pnpm run check in subpackage kit/typescript/{sub_rel}")
+            })?;
+        if !sub_status.success() {
+            errors.push(format!(
+                "standalone extraction `pnpm run check` failed in subpackage kit/typescript/{sub_rel}"
+            ));
+        }
+    }
+
     Ok(())
 }
 

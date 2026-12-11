@@ -4,7 +4,7 @@ title: "ADR-0014 Multi-design-system TypeScript UI kit and Gherkin-driven BFF fr
 description: "Provide an extractable, domain-neutral TypeScript component and multi-design-system library under kit/typescript/ and develop one Gherkin-specified, golden-sample-tested SPA per BFF under web/."
 tags: [ordering, billing, shipping, decision, edge, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T18:16:00Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T19:05:00Z" }
 x-spec-id: ADR-0014
 ---
 
@@ -23,18 +23,18 @@ At the same time, the repository enforces two non-negotiable architectural invar
 Adopt a two-tier TypeScript frontend architecture separating extractable UI building blocks in `kit/typescript/` from Gherkin-specified portal applications in `web/`:
 
 1. **Extractable Multi-Design-System toolkit (`kit/typescript/`):**
-   - Maintain a self-contained pnpm workspace under `kit/typescript/` containing zero project domain vocabulary and zero dependencies outside `kit/`.
-   - Define a strict semantic CSS custom-property token contract across palette (OKLCH), typography, border geometry, spatial density, and elevation, implemented by three domain-neutral design systems in both `light` and `dark` modes: `atelier` (spacious consumer/editorial), `ledger` (compact high-density backoffice), and `tactile` (high-contrast touch/field).
+   - Maintain a self-contained pnpm workspace under `kit/typescript/` containing zero project domain vocabulary and zero dependencies outside `kit/`, verified in an out-of-repository temporary directory by `specctl extract-check`.
+   - Define a strict semantic CSS custom-property token contract across palette (OKLCH), typography, border geometry, spatial density, and elevation, resetting Tailwind's default named color palette (`@theme { --color-*: initial; }`) so only semantic tokens exist, and implement three domain-neutral design systems in both `light` and `dark` modes: `atelier` (spacious editorial), `ledger` (compact high-density), and `tactile` (high-contrast touch/field).
    - Build accessible `shadcn/ui` (Radix UI + Tailwind CSS v4 + CVA) primitives and domain-neutral composite blocks (`AppShell`, data tables, forms, structured refusal banners) inside `kit/typescript/`, co-locating Vitest + Testing Library + `vitest-axe` unit tests that verify keyboard/ARIA behavior and token completeness across every registered design system.
 2. **Isolated per-BFF React SPAs (`web/apps/<portal>/`):**
    - Build one standalone Vite + React + TanStack Router/Query application per BFF (`storefront` using `atelier`, `merchandising` using `ledger`, `picking` and `carrier` using `tactile`).
-   - Enforce portal isolation and token discipline via `specctl invariants`: no portal may import another portal or `services/`, and portal components must consume semantic design-system tokens rather than arbitrary hardcoded hex color classes.
-3. **Gherkin-first macro-components and dual-speed anti-drift verification:**
-   - Specify every macro-component (navigation shell, screen, multi-step workflow) in a co-located Gherkin `.feature` file beginning with `# Design: UC-..., BR-...`, paired with `// @implements ...` annotations on the implementing TypeScript modules and verified by `specctl trace`.
-   - Execute inner-loop Gherkin feature tests in milliseconds via Vitest + Testing Library + Mock Service Worker (MSW) driven directly by OpenAPI-generated types and validated payloads from `contracts/samples/` and `contracts/refusals.yaml` (forbidding hand-invented drifting mock payloads), complemented by live-stack Playwright verification against the containerized Rust BFFs.
+   - Enforce portal isolation and token discipline via `specctl invariants`: no portal or shared `web/packages/*` workspace may cross-import sibling portals or `services/`, and portal sources/stylesheets/HTML must consume semantic design-system tokens rather than default Tailwind palette classes, arbitrary bracket colors, or hardcoded hex/RGB/HSL/OKLCH color literals.
+3. **Gherkin-first macro-components and mechanical golden-sample anti-drift verification:**
+   - Specify every macro-component slice (`web/apps/<portal>/src/features/<slice>/`) with a co-located `<slice>.feature` file carrying a leading `# Design: UC-..., BR-...` header and non-empty Gherkin scenarios, paired in the same directory with `<slice>.steps.ts(x)` (or `<slice>.test.ts(x)`) referencing `<slice>.feature` and implementing modules whose `// @implements ...` headers bidirectionally match `# Design:` (enforced by `specctl trace`).
+   - Execute inner-loop Gherkin feature tests in milliseconds via Vitest + Testing Library + Mock Service Worker (MSW) driven strictly through contract-sample loaders bound to OpenAPI-generated types, `contracts/samples/`, and `contracts/refusals.yaml`; `specctl trace` mechanically rejects inline JSON mock response literals (`HttpResponse.json({...})`, `new Response(JSON.stringify(...))`) in portal test/step files. Complement inner-loop checks with live-stack Playwright verification through the containerized Rust BFFs.
 
 # Consequences
 
-- UI primitives, accessibility guarantees, and multi-design-system tokens are reusable across projects and verified in isolation by `specctl extract-check`.
-- Every frontend screen and navigation flow is traceable to authoritative `kb/` use cases and business rules (`specctl trace`) and fails fast during inner-loop checks whenever wire schemas, refusal codes, or golden samples evolve.
+- UI primitives, accessibility guarantees, and multi-design-system tokens are reusable across projects and verified outside the repository tree by `specctl extract-check`.
+- Every frontend screen and navigation flow is bidirectionally traced to authoritative `kb/` use cases and business rules (`specctl trace`) and fails fast whenever wire schemas, refusal codes, or golden samples evolve.
 - AI and human contributors follow dedicated skills (`build-ui-kit` for `kit/typescript/` and `implement-ui-feature` for Gherkin-first portal features) integrated into the repository's `flow` router.

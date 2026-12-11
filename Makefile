@@ -1,6 +1,6 @@
 SHELL := /usr/bin/env bash
 SPECCTL := cargo run --quiet --package specctl --
-PNPM := $(shell if command -v pnpm >/dev/null 2>&1; then echo pnpm; elif command -v corepack >/dev/null 2>&1; then echo "corepack pnpm"; else echo "npx --yes pnpm@10"; fi)
+PNPM := pnpm
 PROD_IMAGES := migrator outbox-relay ordering-gateway billing-gateway shipping-gateway \
 	ordering-api ordering-worker billing-api billing-worker billing-scheduler \
 	shipping-api shipping-worker notifications-worker notifications-mailer
@@ -23,8 +23,14 @@ test:
 	cargo test --workspace
 
 web-check:
-	@if [ -f kit/typescript/package.json ]; then $(PNPM) --dir kit/typescript run check; fi
-	@if [ -f web/package.json ]; then $(PNPM) --dir web run check; fi
+	@if [ -f kit/typescript/package.json ]; then \
+	  if [ -f kit/typescript/pnpm-lock.yaml ]; then $(PNPM) --dir kit/typescript install --frozen-lockfile --prefer-offline; fi; \
+	  $(PNPM) --dir kit/typescript run check; \
+	fi
+	@if [ -f web/package.json ]; then \
+	  if [ -f web/pnpm-lock.yaml ]; then $(PNPM) --dir web install --frozen-lockfile --prefer-offline; fi; \
+	  $(PNPM) --dir web run check; \
+	fi
 
 okf-check:
 	$(SPECCTL) okf check

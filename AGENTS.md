@@ -12,6 +12,8 @@ Monorepo structured into:
 
 ## Commands
 
+Requires Rust stable (`>= 1.90`, `rustfmt`, `clippy`), Node.js (`>= 22`), and `pnpm` (`>= 10`).
+
 - `make check` — Rust formatting, clippy (`-D warnings`), tests, frontend toolkit/portal checks (when present), and `specctl check`.
 - `make okf-check` — OKF v0.3 structural validation on `kb/`.
 - `make profile-check` — Domain profile validation against `kit/kb-profile/profile.toml` and `project.toml`.
