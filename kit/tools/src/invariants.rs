@@ -9,9 +9,10 @@ use walkdir::WalkDir;
 
 use crate::config::WorkspacePaths;
 use crate::web_common::{
-    extract_module_specifiers, is_js_or_ts_ext, is_markup_ext, is_style_ext, is_web_test_file,
+    expand_tsconfig_dir_placeholder, extract_bundler_config_aliases, extract_module_specifiers,
+    is_bundler_config_filename, is_js_or_ts_ext, is_markup_ext, is_style_ext, is_web_test_file,
     line_number_at_offset, normalize_lexical_path, should_skip_artifact_dir,
-    strip_jsonc_comments_and_trailing_commas,
+    strip_js_comments_jsx_safe, strip_jsonc_comments_and_trailing_commas,
 };
 
 const FORBIDDEN_DOMAIN_DEPS: &[&str] = &[
@@ -863,6 +864,20 @@ fn check_web_invariants(
 
     let norm_services = ws.services_dir().map(|p| normalize_lexical_path(&p));
     let canon_services = ws.services_dir().and_then(|p| p.canonicalize().ok());
+    let norm_web = normalize_lexical_path(web_dir);
+    let norm_kit = normalize_lexical_path(&ws.kit_dir());
+
+    // 1b. Validate root `web/package.json`, `web/pnpm-workspace.yaml`, and loose root files (`web/*.ts`, etc.)
+    check_web_root_configs_and_files(
+        ws,
+        web_dir,
+        &norm_web,
+        &norm_kit,
+        &units,
+        norm_services.as_deref(),
+        canon_services.as_deref(),
+        errors,
+    )?;
 
     let is_forbidden_unit_edge = |from: &WebUnit, target: &WebUnit| -> bool {
         match from.kind {
@@ -871,10 +886,11 @@ fn check_web_invariants(
         }
     };
 
-    // 2. Inspect tsconfig*.json inside every unit, checking escapes and collecting path aliases
+    // 2. Inspect tsconfig*.json and bundler *.config.* inside every unit, checking escapes and collecting path aliases
     for i in 0..units.len() {
         let unit_dir = units[i].dir.clone();
         let mut tsconfig_paths = Vec::new();
+        let mut bundler_cfg_paths = Vec::new();
         for entry in WalkDir::new(&unit_dir)
             .into_iter()
             .filter_entry(|e| !should_skip_artifact_dir(e.path()))
@@ -886,12 +902,23 @@ fn check_web_invariants(
                     || (fname.starts_with("tsconfig.") && fname.ends_with(".json"))
                 {
                     tsconfig_paths.push(entry.into_path());
+                } else if is_bundler_config_filename(&fname) {
+                    bundler_cfg_paths.push(entry.into_path());
                 }
             }
         }
         tsconfig_paths.sort();
+        bundler_cfg_paths.sort();
 
         let mut collected_aliases: Vec<(String, Vec<PathBuf>)> = Vec::new();
+        for bcfg_path in bundler_cfg_paths {
+            let bcfg_dir = bcfg_path.parent().unwrap_or(&unit_dir);
+            let raw = fs::read_to_string(&bcfg_path)?;
+            for (alias_prefix, resolved_target) in extract_bundler_config_aliases(&raw, bcfg_dir) {
+                collected_aliases.push((alias_prefix, vec![resolved_target]));
+            }
+        }
+
         for cfg_path in tsconfig_paths {
             let cfg_rel = rel_posix_from_root(&ws.root, &cfg_path);
             let cfg_dir = cfg_path.parent().unwrap_or(&unit_dir);
@@ -911,7 +938,8 @@ fn check_web_invariants(
             };
 
             let mut check_target = |field: &str, raw_target: &str, base: &Path| {
-                let prefix = raw_target.split('*').next().unwrap_or(raw_target);
+                let expanded = expand_tsconfig_dir_placeholder(raw_target, cfg_dir);
+                let prefix = expanded.split('*').next().unwrap_or(&expanded);
                 let joined = if Path::new(prefix).is_absolute() {
                     PathBuf::from(prefix)
                 } else {
@@ -931,12 +959,19 @@ fn check_web_invariants(
 
             if let Some(ext) = obj.get("extends") {
                 if let Some(s) = ext.as_str()
-                    && (s.starts_with('.') || s.starts_with('/') || s.contains(".."))
+                    && (s.starts_with('.')
+                        || s.starts_with('/')
+                        || s.contains("..")
+                        || s.contains("${configDir}"))
                 {
                     check_target("extends", s, cfg_dir);
                 } else if let Some(arr) = ext.as_array() {
                     for s in arr.iter().filter_map(serde_json::Value::as_str) {
-                        if s.starts_with('.') || s.starts_with('/') || s.contains("..") {
+                        if s.starts_with('.')
+                            || s.starts_with('/')
+                            || s.contains("..")
+                            || s.contains("${configDir}")
+                        {
                             check_target("extends", s, cfg_dir);
                         }
                     }
@@ -963,7 +998,7 @@ fn check_web_invariants(
                 let mut paths_base = cfg_dir.to_path_buf();
                 if let Some(base_url) = co.get("baseUrl").and_then(serde_json::Value::as_str) {
                     check_target("compilerOptions.baseUrl", base_url, cfg_dir);
-                    paths_base = cfg_dir.join(base_url);
+                    paths_base = cfg_dir.join(expand_tsconfig_dir_placeholder(base_url, cfg_dir));
                 }
                 for single in ["rootDir", "outDir"] {
                     if let Some(s) = co.get(single).and_then(serde_json::Value::as_str) {
@@ -985,7 +1020,8 @@ fn check_web_invariants(
                         if let Some(arr) = targets_val.as_array() {
                             for t in arr.iter().filter_map(serde_json::Value::as_str) {
                                 check_target("compilerOptions.paths", t, &paths_base);
-                                let t_prefix = t.split('*').next().unwrap_or(t);
+                                let expanded_t = expand_tsconfig_dir_placeholder(t, cfg_dir);
+                                let t_prefix = expanded_t.split('*').next().unwrap_or(&expanded_t);
                                 resolved_targets.push(paths_base.join(t_prefix));
                             }
                         }
@@ -1069,11 +1105,15 @@ fn check_web_invariants(
         }
     }
 
-    // 4. Scan all source, stylesheet, and HTML files across every unit (raw fail-closed)
+    // 4. Scan all source, stylesheet, and HTML files across every unit (raw fail-closed for imports)
     let html_asset_re =
         Regex::new(r#"\b(?:src|href)\s*=\s*['"]([^'"]+)['"]"#).expect("valid html asset regex");
+    let ds_pkg = ws.project.web.design_systems_package.as_str();
+    let ds_pkg_prefix = format!("{ds_pkg}/");
 
     for unit in &units {
+        let mut portal_imports_design_systems = false;
+
         for entry in WalkDir::new(&unit.dir)
             .into_iter()
             .filter_entry(|e| !should_skip_artifact_dir(e.path()))
@@ -1092,6 +1132,10 @@ fn check_web_invariants(
             if !(is_code || is_style || is_html) {
                 continue;
             }
+            let is_bundler_cfg = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_bundler_config_filename);
 
             let rel = rel_posix_from_root(&ws.root, &path);
             let raw = fs::read_to_string(&path)?;
@@ -1115,12 +1159,16 @@ fn check_web_invariants(
                 }
                 v
             } else {
-                extract_module_specifiers(&raw, is_style)
+                extract_module_specifiers(&raw, is_style, is_bundler_cfg)
             };
             specifiers.sort();
             specifiers.dedup();
 
             for (line_no, spec) in specifiers {
+                if !is_web_test_file(&rel) && (spec == ds_pkg || spec.starts_with(&ds_pkg_prefix)) {
+                    portal_imports_design_systems = true;
+                }
+
                 for other in &units {
                     if is_forbidden_unit_edge(unit, other)
                         && let Some(ref other_pkg) = other.pkg_name
@@ -1141,9 +1189,14 @@ fn check_web_invariants(
                     candidate_paths.push(PathBuf::from(&spec));
                 }
                 for (alias_prefix, targets) in &unit.path_aliases {
-                    if let Some(rest) = spec.strip_prefix(alias_prefix.as_str()) {
+                    if spec == *alias_prefix {
                         for t in targets {
-                            candidate_paths.push(t.join(rest));
+                            candidate_paths.push(t.clone());
+                        }
+                    } else if let Some(rest) = spec.strip_prefix(alias_prefix.as_str()) {
+                        let trimmed_rest = rest.trim_start_matches('/');
+                        for t in targets {
+                            candidate_paths.push(t.join(trimmed_rest));
                         }
                     }
                 }
@@ -1167,9 +1220,336 @@ fn check_web_invariants(
                 check_design_system_tokens(&raw, &rel, is_code, is_style, is_html, errors);
             }
         }
+
+        if unit.kind == WebUnitKind::Portal
+            && unit.dir.join("src").is_dir()
+            && !portal_imports_design_systems
+        {
+            errors.push(format!(
+                "invariants: web portal '{}' ('{}') must import '{ds_pkg}' so the `@theme` default-palette reset and semantic tokens are active",
+                unit.slug,
+                rel_posix_from_root(&ws.root, &unit.dir)
+            ));
+        }
     }
 
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_web_root_configs_and_files(
+    ws: &WorkspacePaths,
+    web_dir: &Path,
+    norm_web: &Path,
+    norm_kit: &Path,
+    units: &[WebUnit],
+    norm_services: Option<&Path>,
+    canon_services: Option<&Path>,
+    errors: &mut Vec<String>,
+) -> Result<()> {
+    let root_pkg = web_dir.join("package.json");
+    if root_pkg.is_file() {
+        let pkg_rel = rel_posix_from_root(&ws.root, &root_pkg);
+        let raw = fs::read_to_string(&root_pkg)?;
+        match serde_json::from_str::<serde_json::Value>(&raw) {
+            Err(err) => errors.push(format!("invariants: invalid JSON in {pkg_rel}: {err}")),
+            Ok(val) => {
+                if let Some(obj) = val.as_object() {
+                    let pkg_mgr_re = Regex::new(r"^pnpm@\d+\.\d+\.\d+(?:\+[A-Za-z0-9._-]+)?$")
+                        .expect("valid packageManager regex");
+                    let pm_val = obj
+                        .get("packageManager")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim);
+                    if !pm_val.is_some_and(|s| pkg_mgr_re.is_match(s)) {
+                        errors.push(format!(
+                            "invariants: {pkg_rel}: root web package.json must pin an exact `packageManager` (`\"pnpm@X.Y.Z\"`)"
+                        ));
+                    } else if let Some(web_pm) = pm_val {
+                        let kit_ts_pkg = ws.kit_dir().join("typescript").join("package.json");
+                        if kit_ts_pkg.is_file()
+                            && let Ok(kit_raw) = fs::read_to_string(&kit_ts_pkg)
+                            && let Ok(kit_json) =
+                                serde_json::from_str::<serde_json::Value>(&kit_raw)
+                            && let Some(kit_pm) = kit_json
+                                .get("packageManager")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::trim)
+                            && !kit_pm.is_empty()
+                            && kit_pm != web_pm
+                        {
+                            errors.push(format!(
+                                "invariants: {pkg_rel}: `packageManager` ('{web_pm}') must match kit/typescript/package.json ('{kit_pm}')"
+                            ));
+                        }
+                    }
+
+                    if let Some(ws_field) = obj.get("workspaces") {
+                        let patterns: Vec<&str> = match ws_field {
+                            serde_json::Value::Array(arr) => {
+                                arr.iter().filter_map(serde_json::Value::as_str).collect()
+                            }
+                            serde_json::Value::Object(m) => m
+                                .get("packages")
+                                .and_then(serde_json::Value::as_array)
+                                .map(|arr| {
+                                    arr.iter().filter_map(serde_json::Value::as_str).collect()
+                                })
+                                .unwrap_or_default(),
+                            _ => Vec::new(),
+                        };
+                        for pat in patterns {
+                            let prefix =
+                                pat.trim_start_matches('!').split('*').next().unwrap_or(pat);
+                            let norm = normalize_lexical_path(&web_dir.join(prefix));
+                            if !norm.starts_with(norm_web) && !norm.starts_with(norm_kit) {
+                                errors.push(format!(
+                                    "invariants: {pkg_rel}: `workspaces` entry '{pat}' escapes web_root and kit_root"
+                                ));
+                            }
+                            if norm_services.is_some_and(|srv| norm.starts_with(srv)) {
+                                errors.push(format!(
+                                    "invariants: {pkg_rel}: `workspaces` entry '{pat}' must not reference services_root"
+                                ));
+                            }
+                        }
+                    }
+
+                    let mut root_entries: Vec<(String, String)> = Vec::new();
+                    for sec in [
+                        "dependencies",
+                        "devDependencies",
+                        "peerDependencies",
+                        "optionalDependencies",
+                    ] {
+                        if let Some(m) = obj.get(sec).and_then(serde_json::Value::as_object) {
+                            for (k, v) in m {
+                                if let Some(s) = v.as_str() {
+                                    root_entries.push((k.clone(), s.trim().to_owned()));
+                                }
+                            }
+                        }
+                    }
+                    collect_json_override_entries(obj.get("overrides"), &mut root_entries);
+                    collect_json_override_entries(obj.get("resolutions"), &mut root_entries);
+                    collect_json_override_entries(
+                        obj.get("pnpm")
+                            .and_then(serde_json::Value::as_object)
+                            .and_then(|p| p.get("overrides")),
+                        &mut root_entries,
+                    );
+
+                    for (dep_name, spec) in root_entries {
+                        check_web_root_spec_target(
+                            web_dir,
+                            &pkg_rel,
+                            &dep_name,
+                            &spec,
+                            norm_web,
+                            norm_kit,
+                            units,
+                            norm_services,
+                            canon_services,
+                            errors,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let pnpm_ws = web_dir.join("pnpm-workspace.yaml");
+    if pnpm_ws.is_file() {
+        let ws_rel = rel_posix_from_root(&ws.root, &pnpm_ws);
+        let raw = fs::read_to_string(&pnpm_ws)?;
+        match serde_yaml_ng::from_str::<YamlValue>(&raw) {
+            Err(err) => errors.push(format!("invariants: invalid YAML in {ws_rel}: {err}")),
+            Ok(doc) => {
+                if let Some(map) = doc.as_mapping() {
+                    if let Some(pkgs) = map
+                        .get(YamlValue::String("packages".to_owned()))
+                        .and_then(YamlValue::as_sequence)
+                    {
+                        for item in pkgs.iter().filter_map(YamlValue::as_str) {
+                            let prefix = item
+                                .trim_start_matches('!')
+                                .split('*')
+                                .next()
+                                .unwrap_or(item);
+                            let norm = normalize_lexical_path(&web_dir.join(prefix));
+                            if !norm.starts_with(norm_web) && !norm.starts_with(norm_kit) {
+                                errors.push(format!(
+                                    "invariants: {ws_rel}: `packages` entry '{item}' escapes web_root and kit_root"
+                                ));
+                            }
+                            if norm_services.is_some_and(|srv| norm.starts_with(srv)) {
+                                errors.push(format!(
+                                    "invariants: {ws_rel}: `packages` entry '{item}' must not reference services_root"
+                                ));
+                            }
+                        }
+                    }
+                    let mut yaml_entries = Vec::new();
+                    for field in ["overrides", "catalog", "catalogs"] {
+                        if let Some(v) = map.get(YamlValue::String(field.to_owned())) {
+                            collect_yaml_override_entries(v, &mut yaml_entries);
+                        }
+                    }
+                    for (dep_name, spec) in yaml_entries {
+                        check_web_root_spec_target(
+                            web_dir,
+                            &ws_rel,
+                            &dep_name,
+                            &spec,
+                            norm_web,
+                            norm_kit,
+                            units,
+                            norm_services,
+                            canon_services,
+                            errors,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Scan loose code/style/html files directly inside `web_dir` (e.g. `web/tailwind.preset.ts`)
+    for entry in fs::read_dir(web_dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        let is_code = is_js_or_ts_ext(ext);
+        let is_style = is_style_ext(ext);
+        let is_html = is_markup_ext(ext);
+        if !(is_code || is_style || is_html) {
+            continue;
+        }
+        let is_bundler_cfg = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_bundler_config_filename);
+        let rel = rel_posix_from_root(&ws.root, &path);
+        let raw = fs::read_to_string(&path)?;
+
+        if !is_html {
+            for (line_no, spec) in extract_module_specifiers(&raw, is_style, is_bundler_cfg) {
+                for u in units.iter().filter(|u| u.kind == WebUnitKind::Portal) {
+                    if let Some(ref p_pkg) = u.pkg_name
+                        && (spec == *p_pkg || spec.starts_with(&format!("{p_pkg}/")))
+                    {
+                        errors.push(format!(
+                            "invariants: {rel}:{line_no}: root web file must not import portal package '{spec}'"
+                        ));
+                    }
+                }
+                if spec.starts_with('.') || spec.starts_with('/') || spec.contains("..") {
+                    let joined = if Path::new(&spec).is_absolute() {
+                        PathBuf::from(&spec)
+                    } else {
+                        web_dir.join(&spec)
+                    };
+                    let norm = normalize_lexical_path(&joined);
+                    for u in units.iter().filter(|u| u.kind == WebUnitKind::Portal) {
+                        if norm.starts_with(&u.norm_dir) {
+                            errors.push(format!(
+                                "invariants: {rel}:{line_no} ('{spec}'): root web file must not import from portal '{}'",
+                                u.slug
+                            ));
+                        }
+                    }
+                    if norm_services.is_some_and(|srv| norm.starts_with(srv)) {
+                        errors.push(format!(
+                            "invariants: {rel}:{line_no} ('{spec}'): root web file must not reference services_root"
+                        ));
+                    }
+                }
+            }
+        }
+
+        if !is_web_test_file(&rel) {
+            check_design_system_tokens(&raw, &rel, is_code, is_style, is_html, errors);
+        }
+    }
+
+    Ok(())
+}
+
+fn collect_yaml_override_entries(val: &YamlValue, out: &mut Vec<(String, String)>) {
+    if let Some(map) = val.as_mapping() {
+        for (k, v) in map {
+            let key = k.as_str().unwrap_or("entry").to_owned();
+            if let Some(s) = v.as_str() {
+                out.push((key, s.trim().to_owned()));
+            } else {
+                collect_yaml_override_entries(v, out);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_web_root_spec_target(
+    web_dir: &Path,
+    file_rel: &str,
+    dep_name: &str,
+    spec: &str,
+    norm_web: &Path,
+    norm_kit: &Path,
+    units: &[WebUnit],
+    norm_services: Option<&Path>,
+    canon_services: Option<&Path>,
+    errors: &mut Vec<String>,
+) {
+    let aliased = extract_aliased_pkg_name(dep_name, spec);
+    for u in units.iter().filter(|u| u.kind == WebUnitKind::Portal) {
+        if let Some(ref p_pkg) = u.pkg_name
+            && (dep_name == *p_pkg || aliased == Some(p_pkg.as_str()))
+        {
+            errors.push(format!(
+                "invariants: {file_rel}: root web manifest must not link or override portal package '{p_pkg}' (via '{dep_name}': '{spec}')"
+            ));
+        }
+    }
+    if let Some(raw_p) = extract_local_path_spec(spec) {
+        let joined = if Path::new(raw_p).is_absolute() {
+            PathBuf::from(raw_p)
+        } else {
+            web_dir.join(raw_p)
+        };
+        let norm = normalize_lexical_path(&joined);
+        let canon = canonicalize_with_existing_ancestor(&joined);
+        for u in units.iter().filter(|u| u.kind == WebUnitKind::Portal) {
+            let sym_hit = match (&canon, u.dir.canonicalize().ok()) {
+                (Some(c), Some(uc)) => c.starts_with(&uc),
+                _ => false,
+            };
+            if norm.starts_with(&u.norm_dir) || sym_hit {
+                errors.push(format!(
+                    "invariants: {file_rel} ('{dep_name}': '{spec}'): root web manifest must not reference portal '{}'",
+                    u.slug
+                ));
+            }
+        }
+        let srv_sym = match (&canon, canon_services) {
+            (Some(c), Some(sc)) => c.starts_with(sc),
+            _ => false,
+        };
+        if norm_services.is_some_and(|srv| norm.starts_with(srv)) || srv_sym {
+            errors.push(format!(
+                "invariants: {file_rel} ('{dep_name}': '{spec}'): root web manifest must not reference services_root"
+            ));
+        } else if !norm.starts_with(norm_web) && !norm.starts_with(norm_kit) {
+            errors.push(format!(
+                "invariants: {file_rel} ('{dep_name}': '{spec}'): path escapes web_root and kit_root"
+            ));
+        }
+    }
 }
 
 fn unit_label(kind: WebUnitKind) -> &'static str {
@@ -1244,6 +1624,25 @@ fn extract_local_path_spec(spec: &str) -> Option<&str> {
     None
 }
 
+fn canonicalize_with_existing_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut probe = path;
+    let mut tail = Vec::new();
+    while !probe.exists() {
+        if let Some(name) = probe.file_name() {
+            tail.push(name.to_owned());
+        }
+        match probe.parent() {
+            Some(p) if !p.as_os_str().is_empty() => probe = p,
+            _ => break,
+        }
+    }
+    let mut canon = probe.canonicalize().ok()?;
+    for seg in tail.into_iter().rev() {
+        canon.push(seg);
+    }
+    Some(normalize_lexical_path(&canon))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_resolved_path_against_boundaries(
     unit: &WebUnit,
@@ -1256,7 +1655,7 @@ fn check_resolved_path_against_boundaries(
     errors: &mut Vec<String>,
 ) {
     let norm = normalize_lexical_path(joined);
-    let canon = joined.canonicalize().ok();
+    let canon = canonicalize_with_existing_ancestor(joined);
 
     for other in all_units {
         if !is_forbidden_edge(unit, other) {
@@ -1303,6 +1702,10 @@ fn check_design_system_tokens(
         r"\b(?:[a-z0-9-]+:)*(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|outline|fill|stroke|from|via|to|divide|accent|caret|decoration|placeholder|shadow)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)(?:/[0-9]+)?|(?:white|black)(?:/[0-9]+)?)\b",
     )
     .expect("valid tw default palette regex");
+    let tw_dynamic_palette_re = Regex::new(
+        r"\b(?:[a-z0-9-]+:)*(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|outline|fill|stroke|from|via|to|divide|accent|caret|decoration|placeholder|shadow)-\$\{[^}\n]+\}-(?:50|[1-9]00|950)(?:/[0-9]+)?\b",
+    )
+    .expect("valid tw dynamic palette regex");
 
     let bracket_token_re =
         Regex::new(r"([A-Za-z0-9_:-]*)\[([^\]\n]+)\]").expect("valid bracket token regex");
@@ -1319,11 +1722,33 @@ fn check_design_system_tokens(
     )
     .expect("valid arbitrary css prop regex");
 
-    for (idx, line) in raw.lines().enumerate() {
+    let code_no_comments = if is_code {
+        strip_js_comments_jsx_safe(raw)
+    } else if is_html {
+        let html_comment_re = Regex::new(r"(?s)<!--.*?-->").expect("valid html comment regex");
+        html_comment_re
+            .replace_all(raw, |caps: &regex::Captures<'_>| {
+                caps[0]
+                    .chars()
+                    .map(|c| if c == '\n' { '\n' } else { ' ' })
+                    .collect::<String>()
+            })
+            .into_owned()
+    } else {
+        raw.to_owned()
+    };
+
+    for (idx, line) in code_no_comments.lines().enumerate() {
         let line_no = idx + 1;
         if let Some(m) = tw_default_palette_re.find(line) {
             errors.push(format!(
                 "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of default Tailwind palette class '{}'",
+                m.as_str()
+            ));
+        }
+        if let Some(m) = tw_dynamic_palette_re.find(line) {
+            errors.push(format!(
+                "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of interpolated Tailwind palette class '{}'",
                 m.as_str()
             ));
         }
@@ -1352,33 +1777,67 @@ fn check_design_system_tokens(
     }
 
     if is_code || is_html {
-        let svg_or_html_color_attr_re =
-            Regex::new(r#"\b(?:fill|stroke|color|bgcolor)\s*=\s*['"]([A-Za-z]+)['"]"#)
-                .expect("valid svg/html color attr regex");
+        let quoted_literal_re =
+            Regex::new(r#"(?:'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`)"#).expect("valid quoted literal");
+        let inline_style_named_re = Regex::new(
+            r#"\b(?:color|background(?:Color)?|border(?:(?:Top|Right|Bottom|Left)?Color)?|outline(?:Color)?|fill|stroke|caretColor|accentColor|textDecorationColor)\s*:\s*['"`]([A-Za-z]+)['"`]"#,
+        )
+        .expect("valid inline style named color regex");
+        // Lowercase native HTML/SVG tags only (`<path ...>`, `<svg ...>`, `<font ...>`), avoiding Uppercase `<Badge color="green">` props!
+        let native_tag_re =
+            Regex::new(r"<([a-z][a-z0-9-]*)\b([^>]*)>").expect("valid lowercase native tag regex");
+        let native_color_attr_re = Regex::new(
+            r#"\b(?:fill|stroke|color|bgcolor)\s*=\s*(?:\{\s*)?['"`]([A-Za-z]+)['"`](?:\s*\})?"#,
+        )
+        .expect("valid native color attr regex");
+        let exempt_attr_prefix_re =
+            Regex::new(r"(?:\b(?:xlink:)?href|\b(?:data|aria)-[A-Za-z0-9_-]+)\s*=\s*(?:\{\s*)?$")
+                .expect("valid exempt attr prefix regex");
+        let exempt_selector_call_re =
+            Regex::new(r"\b(?:querySelector(?:All)?|closest|matches|getElementById)\s*\(\s*$")
+                .expect("valid selector call regex");
 
-        for (idx, line) in raw.lines().enumerate() {
+        for (idx, line) in code_no_comments.lines().enumerate() {
             let line_no = idx + 1;
             if line_no == 1 && line.starts_with("#!") {
                 continue;
             }
+            let lower_line = line.to_ascii_lowercase();
+            let is_theme_color_meta =
+                lower_line.contains("<meta") && lower_line.contains("theme-color");
 
-            // Skip hex tokens inside `[...]` already reported above to avoid duplicate noise,
-            // while catching every other hex literal (`style`, `const RED="#..."`, `fill="#..."`).
+            // Remove `[...]` bracket utilities already reported above; inspect quoted/template literals
+            // so JS private class fields (`#added`, `this.#added`) outside quotes never false-positive.
             let line_without_brackets = bracket_token_re.replace_all(line, " ");
-            for m in hex_in_text_re.find_iter(&line_without_brackets) {
-                let before = &line_without_brackets[..m.start()];
-                let trimmed_before = before.trim_end();
-                let is_anchor_href = trimmed_before.ends_with("href=\"")
-                    || trimmed_before.ends_with("href='")
-                    || trimmed_before.ends_with("href=`");
-                let is_svg_url_ref = before.ends_with("url(")
-                    || before.ends_with("url(\"")
-                    || before.ends_with("url('");
-                if !is_anchor_href && !is_svg_url_ref {
-                    errors.push(format!(
-                        "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of hardcoded hex color '{}'",
-                        m.as_str()
-                    ));
+            if !is_theme_color_meta {
+                for lit_cap in quoted_literal_re.captures_iter(&line_without_brackets) {
+                    let Some(whole_m) = lit_cap.get(0) else {
+                        continue;
+                    };
+                    let Some(inner_m) = lit_cap
+                        .get(1)
+                        .or_else(|| lit_cap.get(2))
+                        .or_else(|| lit_cap.get(3))
+                    else {
+                        continue;
+                    };
+                    let before_quote = &line_without_brackets[..whole_m.start()];
+                    if exempt_attr_prefix_re.is_match(before_quote)
+                        || exempt_selector_call_re.is_match(before_quote)
+                    {
+                        continue;
+                    }
+                    let inner = inner_m.as_str();
+                    for hm in hex_in_text_re.find_iter(inner) {
+                        let before_hex = &inner[..hm.start()];
+                        if before_hex.ends_with("url(") {
+                            continue;
+                        }
+                        errors.push(format!(
+                            "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of hardcoded hex color '{}'",
+                            hm.as_str()
+                        ));
+                    }
                 }
             }
 
@@ -1399,21 +1858,37 @@ fn check_design_system_tokens(
                 }
             }
 
-            for cap in svg_or_html_color_attr_re.captures_iter(line) {
-                let val = &cap[1];
-                if !matches!(
-                    val.to_ascii_lowercase().as_str(),
-                    "none"
-                        | "currentcolor"
-                        | "inherit"
-                        | "transparent"
-                        | "context-fill"
-                        | "context-stroke"
-                ) && is_css_named_color(val)
-                {
-                    errors.push(format!(
-                        "invariants: {rel}:{line_no}: portal markup must use semantic tokens or `currentColor` instead of named color '{val}'"
-                    ));
+            if is_code {
+                for cap in inline_style_named_re.captures_iter(line) {
+                    let val = &cap[1];
+                    if is_css_named_color(val) {
+                        errors.push(format!(
+                            "invariants: {rel}:{line_no}: portal source must use semantic design-system tokens instead of inline style named color '{val}'"
+                        ));
+                    }
+                }
+            }
+
+            if !is_theme_color_meta {
+                for tag_cap in native_tag_re.captures_iter(line) {
+                    let attrs = &tag_cap[2];
+                    for attr_cap in native_color_attr_re.captures_iter(attrs) {
+                        let val = &attr_cap[1];
+                        if !matches!(
+                            val.to_ascii_lowercase().as_str(),
+                            "none"
+                                | "currentcolor"
+                                | "inherit"
+                                | "transparent"
+                                | "context-fill"
+                                | "context-stroke"
+                        ) && is_css_named_color(val)
+                        {
+                            errors.push(format!(
+                                "invariants: {rel}:{line_no}: portal markup must use semantic tokens or `currentColor` instead of named color '{val}'"
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -1470,7 +1945,8 @@ fn check_css_declaration_blocks(css: &str, rel: &str, errors: &mut Vec<String>) 
         cleaned.push(ch);
     }
 
-    let url_span_re = Regex::new(r"(?is)\burl\s*\([^)]*\)").expect("valid css url span regex");
+    let url_span_re = Regex::new(r#"(?is)\burl\s*\(\s*(?:"[^"]*"|'[^']*'|[^)'"]*)\s*\)"#)
+        .expect("valid css url span regex");
     let hex_re = Regex::new(r"#[0-9a-fA-F]{3,8}\b").expect("valid css hex regex");
     let fn_re = Regex::new(r"\b(rgba?|hsla?|oklch|oklab|hwb|lab|lch|color-mix)\s*\(\s*([^)]*)")
         .expect("valid css color fn regex");
@@ -1484,6 +1960,9 @@ fn check_css_declaration_blocks(css: &str, rel: &str, errors: &mut Vec<String>) 
     for (byte_idx, ch) in cleaned.char_indices() {
         if let Some(q) = str_q {
             stmt_buf.push(ch);
+            if ch == '\\' {
+                continue;
+            }
             if ch == q {
                 str_q = None;
             }
@@ -1500,7 +1979,8 @@ fn check_css_declaration_blocks(css: &str, rel: &str, errors: &mut Vec<String>) 
                 stmt_buf.clear();
                 stmt_start = byte_idx + 1;
             }
-            ';' if depth >= 1 => {
+            ';' => {
+                // Inspect both top-level SCSS variable declarations (`$brand: #ff0000;`) and block declarations
                 inspect_css_declaration(
                     &stmt_buf,
                     line_number_at_offset(&cleaned, stmt_start),
@@ -1561,6 +2041,10 @@ fn inspect_css_declaration(
         return;
     };
     let prop_name = prop.trim().to_ascii_lowercase();
+    // CSS `content: "#123"` is generated text content, not a color declaration.
+    if prop_name == "content" {
+        return;
+    }
     let val_without_urls = url_span_re.replace_all(raw_val, " ");
 
     if let Some(m) = hex_re.find(&val_without_urls) {
@@ -1580,7 +2064,9 @@ fn inspect_css_declaration(
         }
     }
 
-    let is_color_prop = prop_name.contains("color")
+    let is_color_prop = prop_name.starts_with("--")
+        || prop_name.starts_with('$')
+        || prop_name.contains("color")
         || prop_name.starts_with("background")
         || prop_name.starts_with("border")
         || prop_name.starts_with("outline")

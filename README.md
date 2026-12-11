@@ -14,7 +14,7 @@ Monorepo unifying formal domain specification (OKF v0.3), machine-readable inter
 ## Prerequisites
 
 - Rust stable (`>= 1.90`, with `rustfmt` and `clippy`)
-- Node.js (`>= 22`) and `pnpm` (`>= 10`) for TypeScript toolkit and portal verification
+- Node.js (`>= 22`) and `pnpm` (`10.34.10`, pinned via `packageManager` in `kit/typescript/package.json` and `web/package.json`) for TypeScript toolkit and portal verification
 - Docker with Compose v2 (for live-stack E2E, race suites, and `make attest-all`)
 
 ## Quick Start

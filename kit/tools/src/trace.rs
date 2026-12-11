@@ -13,7 +13,10 @@ use crate::config::WorkspacePaths;
 use crate::frontmatter::FieldValue;
 use crate::markdown;
 use crate::okf;
-use crate::web_common::{is_js_or_ts_ext, is_web_test_file, should_skip_artifact_dir};
+use crate::web_common::{
+    extract_module_specifiers, is_js_or_ts_ext, is_web_test_file, should_skip_artifact_dir,
+    strip_js_comments_jsx_safe,
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextDomainCoverage {
@@ -442,13 +445,19 @@ fn check_web_traceability(
         return Ok(());
     }
 
-    let inline_mock_re = Regex::new(
-        r"(?s)(?:HttpResponse\.json\s*\(\s*[\{\[]|new\s+Response\s*\(\s*JSON\.stringify\s*\(|(?:res|ctx)\.json\s*\(\s*[\{\[])",
+    let testing_pkg = ws.project.web.testing_package.as_str();
+    let raw_mock_response_re = Regex::new(
+        r"(?s)(?:\bHttpResponse\s*\.|\bnew\s+HttpResponse\s*\(|\bResponse\s*\.\s*json\s*\(|\bnew\s+Response\s*\(|\b(?:res|ctx)\s*\.\s*json\s*\()",
     )
-    .expect("valid inline mock regex");
-    let skipped_test_re =
-        Regex::new(r"\b(?:test|it|describe|Scenario|Feature)\s*\.\s*(?:skip|todo|only)\s*\(")
-            .expect("valid skipped test regex");
+    .expect("valid raw mock response regex");
+    let bypass_http_mock_re = Regex::new(
+        r#"(?s)(?:\b(?:vi|jest)\s*\.\s*(?:mock|doMock)\s*\(|\b(?:vi|jest)\s*\.\s*spyOn\s*\([^)]*['"`]fetch['"`]|\b(?:vi|jest)\s*\.\s*stubGlobal\s*\(\s*['"`]fetch['"`]|\b(?:globalThis|window|global)\s*\.\s*fetch\s*=)"#,
+    )
+    .expect("valid http mock bypass regex");
+    let skipped_test_re = Regex::new(
+        r"(?:\b(?:test|it|describe|Scenario|Feature)\s*(?:\.\s*(?:concurrent|sequential|each)\b(?:\s*\([^)]*\))?)*\s*\.\s*(?:skip|skipIf|todo|only|fails)\s*\(|\b(?:xit|xtest|xdescribe|fit|ftest|fdescribe)\s*\()",
+    )
+    .expect("valid skipped test regex");
 
     // 1. Scan all JS/TS modules under web_dir
     let mut web_ts_records: Vec<(PathBuf, bool, Vec<String>)> = Vec::new();
@@ -459,16 +468,33 @@ fn check_web_traceability(
         }
         *web_modules_scanned += 1;
         let is_test = is_web_test_file(&rel);
+        let is_mock_module = rel.contains("/mocks/") || rel.contains("/__mocks__/");
         let content = fs::read_to_string(&path)?;
+        let code_only = strip_js_comments_jsx_safe(&content);
         let declared = scan_web_implements_header(&content, &rel, known_ids, errors);
 
-        if is_test {
-            if inline_mock_re.is_match(&content) {
+        for (line_no, spec) in extract_module_specifiers(&content, false, false) {
+            if spec == "msw" || spec.starts_with("msw/") {
                 errors.push(format!(
-                    "trace: {rel}: inline JSON wire mock payload is forbidden; bind MSW responses to validated contract golden samples"
+                    "trace: {rel}:{line_no}: direct 'msw' import is forbidden under web_root; build mock HTTP handlers exclusively through '{testing_pkg}' contract-sample helpers"
                 ));
             }
-            if skipped_test_re.is_match(&content) {
+        }
+
+        if bypass_http_mock_re.is_match(&code_only) {
+            errors.push(format!(
+                "trace: {rel}: HTTP client mocking/stubbing (`vi.mock`, `jest.mock`, or `fetch` spy/stub) is forbidden; intercept HTTP exclusively through '{testing_pkg}' contract-sample handlers"
+            ));
+        }
+
+        if (is_test || is_mock_module) && raw_mock_response_re.is_match(&code_only) {
+            errors.push(format!(
+                "trace: {rel}: raw `HttpResponse` / `Response` mock payload constructors are forbidden; bind MSW responses exclusively through '{testing_pkg}' contract-sample helpers"
+            ));
+        }
+
+        if is_test {
+            if skipped_test_re.is_match(&code_only) {
                 errors.push(format!(
                     "trace: {rel}: skipped/todo/only test modifiers are forbidden in web verification suites"
                 ));
@@ -558,19 +584,27 @@ fn check_web_traceability(
             Some(step_path) => {
                 let step_rel = rel_display(&ws.root, &step_path);
                 let step_src = fs::read_to_string(&step_path)?;
-                if !step_src.contains(feature_filename) {
+                let step_code = strip_js_comments_jsx_safe(&step_src);
+
+                let load_feature_pat = format!(
+                    r#"\b(?:loadFeature|defineFeature|describeFeature)\s*\(\s*['"`][^'"`\n]*?{}['"`]"#,
+                    regex::escape(feature_filename)
+                );
+                let load_feature_re =
+                    Regex::new(&load_feature_pat).expect("valid loadFeature regex");
+                if !load_feature_re.is_match(&step_code) {
                     errors.push(format!(
-                        "trace: step/test file {step_rel} must load or reference '{feature_filename}'"
+                        "trace: step/test file {step_rel} must call `loadFeature` (or `defineFeature`/`describeFeature`) on '{feature_filename}' in executable code"
                     ));
                 }
-                let binds_contract_samples = step_src.contains("@kit/testing")
-                    || step_src.contains("contracts/samples")
-                    || step_src.contains("contracts/refusals")
-                    || step_src.contains("loadContractSample")
-                    || step_src.contains("loadRefusalSample");
-                if !binds_contract_samples {
+
+                let testing_pkg_prefix = format!("{testing_pkg}/");
+                let imports_testing_pkg = extract_module_specifiers(&step_code, false, false)
+                    .iter()
+                    .any(|(_, spec)| spec == testing_pkg || spec.starts_with(&testing_pkg_prefix));
+                if !imports_testing_pkg {
                     errors.push(format!(
-                        "trace: step/test file {step_rel} must bind mock handlers to contract golden samples (@kit/testing or contracts/samples)"
+                        "trace: step/test file {step_rel} must import '{testing_pkg}' in executable code to bind contract golden samples"
                     ));
                 }
             }
@@ -656,7 +690,7 @@ fn check_web_traceability(
             }
         }
 
-        for guarded_subdir in ["routes", "pages", "screens"] {
+        for guarded_subdir in ["routes", "pages", "screens", "views"] {
             let dir = src_dir.join(guarded_subdir);
             if dir.is_dir() {
                 for (path, is_test, _) in &web_ts_records {
@@ -670,6 +704,57 @@ fn check_web_traceability(
                         }
                     }
                 }
+            }
+        }
+
+        // Any JSX/TSX UI module outside thin root entrypoints (`src/main.tsx`, `src/App.tsx`, `src/router.tsx`, `src/index.tsx`)
+        // must reside inside a `.feature`-governed slice directory; and `src/App.tsx` when present must import from `features/`.
+        for (path, is_test, _) in &web_ts_records {
+            if *is_test || !path.starts_with(&src_dir) {
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "tsx" | "jsx") {
+                continue;
+            }
+            let parent = path.parent().unwrap_or(&src_dir);
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let is_root_entry = parent == src_dir
+                && matches!(
+                    fname,
+                    "main.tsx"
+                        | "main.jsx"
+                        | "App.tsx"
+                        | "App.jsx"
+                        | "router.tsx"
+                        | "index.tsx"
+                        | "index.jsx"
+                );
+            if is_root_entry {
+                if matches!(fname, "App.tsx" | "App.jsx") {
+                    let app_src = fs::read_to_string(path)?;
+                    let app_code = strip_js_comments_jsx_safe(&app_src);
+                    let delegates_to_features = extract_module_specifiers(&app_code, false, false)
+                        .iter()
+                        .any(|(_, spec)| spec.contains("features/"));
+                    if !delegates_to_features {
+                        errors.push(format!(
+                            "trace: portal entrypoint '{}' must delegate UI slices to 'src/features/<slice>/' rather than embedding ungoverned screens",
+                            rel_display(&ws.root, path)
+                        ));
+                    }
+                }
+                continue;
+            }
+            // Avoid duplicate error if already reported under `routes|pages|screens|views`
+            let under_guarded_subdir = ["routes", "pages", "screens", "views"]
+                .iter()
+                .any(|sub| path.starts_with(src_dir.join(sub)));
+            if !under_guarded_subdir && !design_ids_by_dir.contains_key(parent) {
+                errors.push(format!(
+                    "trace: web UI component '{}' must reside inside a .feature-governed 'src/features/<slice>/' directory",
+                    rel_display(&ws.root, path)
+                ));
             }
         }
     }
@@ -849,7 +934,14 @@ fn validate_web_gherkin_scenarios(content: &str, rel: &str, errors: &mut Vec<Str
                 let lower = tag.to_ascii_lowercase();
                 if matches!(
                     lower.as_str(),
-                    "@skip" | "@wip" | "@todo" | "@ignore" | "@pending" | "@only"
+                    "@skip"
+                        | "@wip"
+                        | "@todo"
+                        | "@ignore"
+                        | "@pending"
+                        | "@only"
+                        | "@manual"
+                        | "@disabled"
                 ) {
                     errors.push(format!(
                         "trace: web feature {rel}:{}: forbidden tag '{tag}' in Gherkin specification",

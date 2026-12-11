@@ -6,12 +6,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use regex::Regex;
 use walkdir::WalkDir;
 
 use crate::config::WorkspacePaths;
 use crate::web_common::{
-    extract_module_specifiers, is_js_or_ts_ext, is_style_ext, path_stays_within,
-    should_skip_artifact_dir, strip_jsonc_comments_and_trailing_commas,
+    extract_module_specifiers, is_bundler_config_filename, is_js_or_ts_ext, is_style_ext,
+    path_stays_within, resolve_out_of_repo_extract_base, should_skip_artifact_dir,
+    strip_jsonc_comments_and_trailing_commas,
 };
 
 static EXTRACT_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -23,6 +25,9 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
     }
 
     let mut errors = Vec::new();
+
+    // 0. Forbid symlinks and install-hook/registry override files inside kit/
+    check_no_symlinks_or_hook_files(&kit_dir, &mut errors)?;
 
     // 1. Purity check: zero forbidden project terms or ID prefixes inside kit/
     check_purity(&kit_dir, ws, &mut errors)?;
@@ -40,17 +45,16 @@ pub fn check_extraction(ws: &WorkspacePaths) -> Result<Vec<String>> {
         return Ok(errors);
     }
 
-    // 3. Isolated extraction build & test in a true out-of-repository temporary directory
-    // so upward Node `node_modules` resolution or parent workspace configs cannot leak in.
+    // 3. Isolated extraction build & test in a true out-of-repository directory
+    // preferring same-filesystem user cache (`SPECCTL_EXTRACT_DIR` / `$XDG_CACHE_HOME` / `~/.cache`)
+    // so upward Node `node_modules` resolution cannot leak in AND pnpm store hardlinks avoid `/tmp` tmpfs EDQUOT.
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let seq = EXTRACT_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let scratch_root = std::env::temp_dir().join(format!(
-        "specctl-extract-{}-{nanos}-{seq}",
-        std::process::id()
-    ));
+    let extract_base = resolve_out_of_repo_extract_base(&ws.root);
+    let scratch_root = extract_base.join(format!("run-{}-{nanos}-{seq}", std::process::id()));
     let cargo_target = ws.root.join("target").join("extract-check").join("target");
     if scratch_root.exists() {
         fs::remove_dir_all(&scratch_root)?;
@@ -309,11 +313,45 @@ fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<()> {
         if should_skip_artifact_dir(&p) {
             continue;
         }
+        let ft = fs::symlink_metadata(&p)?.file_type();
+        if ft.is_symlink() {
+            bail!("refusing to copy symlink inside kit/: {}", p.display());
+        }
         let target = dst.join(entry.file_name());
-        if p.is_dir() {
+        if ft.is_dir() {
             copy_dir_filtered(&p, &target)?;
-        } else if p.is_file() {
+        } else if ft.is_file() {
             fs::copy(&p, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_no_symlinks_or_hook_files(kit_dir: &Path, errors: &mut Vec<String>) -> Result<()> {
+    for entry in WalkDir::new(kit_dir)
+        .into_iter()
+        .filter_entry(|e| !should_skip_artifact_dir(e.path()))
+    {
+        let entry = entry?;
+        let path = entry.path();
+        let rel = crate::okf::rel_posix(kit_dir, path);
+        if entry.path_is_symlink() {
+            errors.push(format!(
+                "kit/{rel}: symlinks inside kit/ are forbidden to guarantee standalone purity and extraction"
+            ));
+            continue;
+        }
+        if entry.file_type().is_file() {
+            let fname = entry.file_name().to_string_lossy();
+            if fname == ".npmrc"
+                || fname == ".pnpmfile.cjs"
+                || fname == ".pnpmfile.mjs"
+                || fname == ".pnpmfile.js"
+            {
+                errors.push(format!(
+                    "kit/{rel}: `{fname}` registry/hook configuration files are forbidden inside kit/"
+                ));
+            }
         }
     }
     Ok(())
@@ -390,6 +428,8 @@ fn check_ts_manifests_and_imports(
     let mut parsed_pkgs: Vec<(PathBuf, String, serde_json::Value)> = Vec::new();
     let mut internal_pkg_names = BTreeSet::new();
     let mut subpackage_rel_dirs = Vec::new();
+    let pkg_mgr_re = Regex::new(r"^pnpm@\d+\.\d+\.\d+(?:\+[A-Za-z0-9._-]+)?$")
+        .expect("valid packageManager regex");
 
     for path in &pkg_files {
         let rel = crate::okf::rel_posix(kit_dir, path);
@@ -442,11 +482,26 @@ fn check_ts_manifests_and_imports(
             errors.push(format!(
                 "kit/{rel}: package.json must define a non-empty `scripts.check` command for standalone verification"
             ));
-        } else if path != &ts_root_pkg
+        }
+        if path != &ts_root_pkg
             && let Some(pkg_dir) = path.parent()
             && pkg_dir.starts_with(&ts_root)
         {
             subpackage_rel_dirs.push(crate::okf::rel_posix(&ts_root, pkg_dir));
+        }
+
+        if path == &ts_root_pkg {
+            let pm_ok = obj
+                .get("packageManager")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|s| pkg_mgr_re.is_match(s.trim()));
+            if !pm_ok {
+                has_valid_ts_root = false;
+                errors.push(
+                    "kit/typescript/package.json: root package.json must pin an exact `packageManager` (`\"pnpm@X.Y.Z\"`)"
+                        .to_owned(),
+                );
+            }
         }
 
         parsed_pkgs.push((path.clone(), rel, val));
@@ -555,14 +610,35 @@ fn check_ts_manifests_and_imports(
                 errors,
             );
         }
+        // Validate package entrypoints (`main`, `module`, `types`, `typings`, `bin`, `exports`, `imports`)
+        for entry_field in [
+            "main", "module", "types", "typings", "bin", "exports", "imports",
+        ] {
+            if let Some(entry_val) = obj.get(entry_field) {
+                validate_pkg_entrypoint_paths(
+                    kit_dir,
+                    manifest_dir,
+                    rel,
+                    entry_field,
+                    entry_val,
+                    errors,
+                );
+            }
+        }
     }
 
-    if has_external_npm_deps && !ts_root.join("pnpm-lock.yaml").is_file() {
+    let lockfile_path = ts_root.join("pnpm-lock.yaml");
+    if has_external_npm_deps && !lockfile_path.is_file() {
         has_valid_ts_root = false;
         errors.push(
             "kit/typescript/pnpm-lock.yaml: missing lockfile while package.json declares external npm dependencies"
                 .to_owned(),
         );
+    }
+    if lockfile_path.is_file()
+        && !validate_pnpm_lockfile(&lockfile_path, &subpackage_rel_dirs, errors)?
+    {
+        has_valid_ts_root = false;
     }
 
     // Validate pnpm-workspace.yaml files
@@ -632,8 +708,12 @@ fn check_ts_manifests_and_imports(
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(is_style_ext);
+        let is_bundler_cfg = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_bundler_config_filename);
         let raw = fs::read_to_string(path)?;
-        for (line_no, spec) in extract_module_specifiers(&raw, is_style) {
+        for (line_no, spec) in extract_module_specifiers(&raw, is_style, is_bundler_cfg) {
             if (spec.starts_with('.') || spec.starts_with('/') || spec.contains(".."))
                 && !path_stays_within(kit_dir, parent, &spec)
             {
@@ -648,6 +728,122 @@ fn check_ts_manifests_and_imports(
         has_valid_ts_root,
         subpackage_rel_dirs,
     })
+}
+
+fn validate_pkg_entrypoint_paths(
+    kit_dir: &Path,
+    manifest_dir: &Path,
+    rel: &str,
+    field_label: &str,
+    val: &serde_json::Value,
+    errors: &mut Vec<String>,
+) {
+    match val {
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            if (trimmed.starts_with('.') || trimmed.starts_with('/') || trimmed.contains(".."))
+                && !path_stays_within(kit_dir, manifest_dir, trimmed)
+            {
+                errors.push(format!(
+                    "kit/{rel}: `{field_label}` path '{trimmed}' escapes kit/"
+                ));
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                validate_pkg_entrypoint_paths(
+                    kit_dir,
+                    manifest_dir,
+                    rel,
+                    field_label,
+                    item,
+                    errors,
+                );
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for child in map.values() {
+                validate_pkg_entrypoint_paths(
+                    kit_dir,
+                    manifest_dir,
+                    rel,
+                    field_label,
+                    child,
+                    errors,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn validate_pnpm_lockfile(
+    lockfile_path: &Path,
+    expected_subpackages: &[String],
+    errors: &mut Vec<String>,
+) -> Result<bool> {
+    let raw = fs::read_to_string(lockfile_path)?;
+    let doc: serde_yaml_ng::Value = match serde_yaml_ng::from_str(&raw) {
+        Ok(v) => v,
+        Err(err) => {
+            errors.push(format!(
+                "kit/typescript/pnpm-lock.yaml: invalid YAML in pnpm-lock.yaml: {err}"
+            ));
+            return Ok(false);
+        }
+    };
+    let Some(map) = doc.as_mapping() else {
+        errors.push(
+            "kit/typescript/pnpm-lock.yaml: pnpm-lock.yaml top-level document must be a YAML mapping"
+                .to_owned(),
+        );
+        return Ok(false);
+    };
+
+    let mut ok = true;
+    let ver_str = match map.get(serde_yaml_ng::Value::String("lockfileVersion".to_owned())) {
+        Some(serde_yaml_ng::Value::String(s)) => Some(s.trim().to_owned()),
+        Some(serde_yaml_ng::Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    };
+    if !ver_str
+        .as_deref()
+        .is_some_and(|v| v.starts_with("9.") || v == "9")
+    {
+        ok = false;
+        errors.push(format!(
+            "kit/typescript/pnpm-lock.yaml: missing or unsupported `lockfileVersion` {:?} (expected '9.0')",
+            ver_str
+        ));
+    }
+
+    let Some(importers) = map
+        .get(serde_yaml_ng::Value::String("importers".to_owned()))
+        .and_then(serde_yaml_ng::Value::as_mapping)
+    else {
+        errors.push(
+            "kit/typescript/pnpm-lock.yaml: missing `importers` mapping in pnpm-lock.yaml"
+                .to_owned(),
+        );
+        return Ok(false);
+    };
+
+    if !importers.contains_key(serde_yaml_ng::Value::String(".".to_owned())) {
+        ok = false;
+        errors.push(
+            "kit/typescript/pnpm-lock.yaml: missing root importer `.` in `importers`".to_owned(),
+        );
+    }
+    for sub in expected_subpackages {
+        if !importers.contains_key(serde_yaml_ng::Value::String(sub.clone())) {
+            ok = false;
+            errors.push(format!(
+                "kit/typescript/pnpm-lock.yaml: missing subpackage importer `{sub}` in `importers`"
+            ));
+        }
+    }
+
+    Ok(ok)
 }
 
 /// Validates a single dependency version specifier; returns `true` if it refers to an external npm package.
@@ -823,7 +1019,10 @@ fn check_tsconfig_paths_stay_in_kit(
     // `extends` can reference a bare npm preset name (`@tsconfig/node22/tsconfig.json`);
     // treat as filesystem path whenever it starts with `.`/`/` or contains `..`.
     let check_extends = |target: &str, errors: &mut Vec<String>| {
-        if (target.starts_with('.') || target.starts_with('/') || target.contains(".."))
+        if (target.starts_with('.')
+            || target.starts_with('/')
+            || target.contains("..")
+            || target.contains("${configDir}"))
             && !path_stays_within(kit_dir, cfg_dir, target)
         {
             errors.push(format!(
@@ -865,7 +1064,9 @@ fn check_tsconfig_paths_stay_in_kit(
         let mut paths_base = cfg_dir.to_path_buf();
         if let Some(base_url) = co.get("baseUrl").and_then(serde_json::Value::as_str) {
             check_fs_path("compilerOptions.baseUrl", base_url, cfg_dir, errors);
-            paths_base = cfg_dir.join(base_url);
+            paths_base = cfg_dir.join(crate::web_common::expand_tsconfig_dir_placeholder(
+                base_url, cfg_dir,
+            ));
         }
         for single_field in ["rootDir", "outDir"] {
             if let Some(v) = co.get(single_field).and_then(serde_json::Value::as_str) {
@@ -920,7 +1121,6 @@ fn run_standalone_ts_check(
     if copied_ts_dir.join("pnpm-lock.yaml").is_file() {
         let install_status = Command::new("pnpm")
             .args(["install", "--frozen-lockfile", "--prefer-offline"])
-            .env("npm_config_package_import_method", "copy")
             .current_dir(copied_ts_dir)
             .status()
             .context("failed to invoke pnpm install for standalone kit/typescript test")?;

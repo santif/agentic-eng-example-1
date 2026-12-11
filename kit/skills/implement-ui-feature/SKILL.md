@@ -42,12 +42,16 @@ a strict Gherkin-first, golden-sample-backed workflow.
      leading comment `// @implements UC-..., BR-...` headers bidirectionally
      matching `# Design:` (and no non-test module anywhere under `<web_root>/`
      may declare `@implements` outside a `.feature`-governed slice).
-2. **Golden-sample MSW anti-drift (enforced mechanically by `specctl trace`):**
-   - Step/test files (`*.steps.*`, `*.test.*`, `*.spec.*`) MUST load responses
-     and refusals through contract-sample helpers bound to
-     `<contracts_root>/samples/` and `<contracts_root>/refusals.yaml` — inline
-     wire mock literals (`HttpResponse.json({...})`, `new Response(JSON.stringify(...))`)
-     are rejected by `specctl trace`.
+2. **Positive-allowlist golden-sample anti-drift (enforced mechanically by `specctl trace`):**
+   - Every `<slice>.steps.ts(x)` / `<slice>.test.ts(x)` MUST import `@kit/testing`
+     and call `loadFeature` (or `defineFeature` / `describeFeature`) with
+     `<slice>.feature` in executable non-comment code.
+   - Direct imports from `msw` (`msw`, `msw/node`, `msw/browser`), raw mock
+     response constructors (`HttpResponse.*`, `new HttpResponse(...)`,
+     `Response.json(...)`, `new Response(...)`), `vi.mock` / `jest.mock`, and
+     `fetch` spies/stubs are forbidden anywhere under `<web_root>/` — all mock
+     HTTP handlers MUST be constructed via `@kit/testing` sample loaders backed
+     by `<contracts_root>/samples/` and `<contracts_root>/refusals.yaml`.
 3. **Portal isolation and Design System token discipline (`specctl invariants`):**
    - Mount each portal under its assigned `<DesignSystemProvider>` (`atelier`,
      `ledger`, or `tactile`) and import `@kit/design-systems` theme CSS.

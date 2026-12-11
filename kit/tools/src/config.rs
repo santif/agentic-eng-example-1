@@ -16,6 +16,8 @@ pub struct ProjectConfig {
     pub purity: PurityConfig,
     #[serde(default)]
     pub invariants: InvariantsConfig,
+    #[serde(default)]
+    pub web: WebConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -118,6 +120,31 @@ fn default_prod_stage_name() -> String {
 
 fn default_true() -> bool {
     true
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WebConfig {
+    #[serde(default = "default_testing_package")]
+    pub testing_package: String,
+    #[serde(default = "default_design_systems_package")]
+    pub design_systems_package: String,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self {
+            testing_package: default_testing_package(),
+            design_systems_package: default_design_systems_package(),
+        }
+    }
+}
+
+fn default_testing_package() -> String {
+    "@kit/testing".to_owned()
+}
+
+fn default_design_systems_package() -> String {
+    "@kit/design-systems".to_owned()
 }
 
 #[derive(Debug, Clone, Deserialize)]

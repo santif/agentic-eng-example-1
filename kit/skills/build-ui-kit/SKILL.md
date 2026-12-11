@@ -34,10 +34,12 @@ design-system presets, and frontend test harnesses inside `<kit_root>/typescript
    comments, fixtures, or tests).
 2. **Self-contained TypeScript workspace:** Every `package.json`,
    `pnpm-workspace.yaml`, and `tsconfig*.json` under `<kit_root>/typescript/`
-   must stay strictly inside `<kit_root>/`, every `package.json` (root and each
-   subpackage) must expose a deterministic `"check"` script running typecheck
-   and unit tests, and `<kit_root>/typescript/pnpm-lock.yaml` is mandatory
-   whenever any external npm dependency is declared.
+   must stay strictly inside `<kit_root>/` (with zero symlinks or `.pnpmfile.*`
+   hooks), `<kit_root>/typescript/package.json` must pin `"packageManager":
+   "pnpm@<exact-version>"`, every `package.json` (root and each subpackage) must
+   expose a deterministic `"check"` script running typecheck and unit tests, and
+   a valid v9 `<kit_root>/typescript/pnpm-lock.yaml` covering all workspace
+   importers is mandatory whenever any external npm dependency is declared.
 3. **Complete semantic token contract across every Design System:**
    - Reset Tailwind's default named palette (`@theme { --color-*: initial; }`) so
      only semantic token utilities are generated.

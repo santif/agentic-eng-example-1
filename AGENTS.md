@@ -12,7 +12,7 @@ Monorepo structured into:
 
 ## Commands
 
-Requires Rust stable (`>= 1.90`, `rustfmt`, `clippy`), Node.js (`>= 22`), and `pnpm` (`>= 10`).
+Requires Rust stable (`>= 1.90`, `rustfmt`, `clippy`), Node.js (`>= 22`), and `pnpm` (`10.34.10`, pinned via `packageManager` in `kit/typescript/package.json` and `web/package.json`).
 
 - `make check` — Rust formatting, clippy (`-D warnings`), tests, frontend toolkit/portal checks (when present), and `specctl check`.
 - `make okf-check` — OKF v0.3 structural validation on `kb/`.
