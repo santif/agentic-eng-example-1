@@ -621,12 +621,15 @@ export function createPlaywrightChromiumDriverFactory(
           response_headers: redactHeadersMap(res.headers()),
         });
 
-        const isAllowlisted = allowedStatuses.some(
-          (rule) =>
-            rule.status === status &&
-            (rule.urlSubstring === undefined || url.includes(rule.urlSubstring)),
-        );
-        if (!isAllowlisted && (status >= 500 || status === 403)) {
+        const isAllowlisted =
+          status >= 400 &&
+          status < 500 &&
+          allowedStatuses.some(
+            (rule) =>
+              rule.status === status &&
+              (rule.urlSubstring === undefined || url.includes(rule.urlSubstring)),
+          );
+        if (status >= 500 || (status >= 400 && !isAllowlisted)) {
           unexpectedHttpStatuses.push({ method, url, status });
         }
       });
@@ -673,8 +676,22 @@ export function createPlaywrightChromiumDriverFactory(
         await page.emulateMedia({ colorScheme: scheme });
         await page
           .evaluate((targetScheme) => {
-            for (const el of document.querySelectorAll('[data-mode]')) {
-              el.setAttribute('data-mode', targetScheme);
+            const freeze = document.createElement('style');
+            freeze.setAttribute('data-kit-axe-freeze', 'true');
+            freeze.textContent =
+              '*,*::before,*::after{transition-property:none!important;transition-duration:0s!important;transition-delay:0s!important;animation:none!important;}';
+            (document.head ?? document.documentElement)?.appendChild(freeze);
+            try {
+              for (const el of document.querySelectorAll('[data-mode]')) {
+                el.setAttribute('data-mode', targetScheme);
+              }
+              void document.documentElement?.getBoundingClientRect();
+              if (document.body) {
+                void getComputedStyle(document.body).color;
+              }
+            } finally {
+              freeze.remove();
+              void document.documentElement?.getBoundingClientRect();
             }
           }, scheme)
           .catch(() => undefined);
@@ -837,8 +854,56 @@ export function createPlaywrightChromiumDriverFactory(
 
           const summaries: EvidenceAxeViolationSummary[] = [];
           try {
+            await page
+              .evaluate(() => {
+                for (const existing of document.querySelectorAll('[data-kit-axe-freeze]')) {
+                  existing.remove();
+                }
+                const freezeStyle = document.createElement('style');
+                freezeStyle.setAttribute('data-kit-axe-freeze', 'true');
+                freezeStyle.textContent =
+                  '*,*::before,*::after{transition-property:none!important;transition-duration:0s!important;transition-delay:0s!important;animation:none!important;}';
+                (document.head ?? document.documentElement)?.appendChild(freezeStyle);
+              })
+              .catch(() => undefined);
+
             for (const scheme of axeColorSchemes) {
-              await applyColorScheme(scheme);
+              activeColorScheme = scheme;
+              await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+              await page
+                .evaluate(async (targetScheme) => {
+                  for (const el of document.querySelectorAll('[data-mode]')) {
+                    el.setAttribute('data-mode', targetScheme);
+                  }
+                  const animations =
+                    typeof document.getAnimations === 'function' ? document.getAnimations() : [];
+                  for (const anim of animations) {
+                    try {
+                      anim.finish();
+                    } catch {
+                      try {
+                        anim.cancel();
+                      } catch {
+                        // Ignore non-finishable animations
+                      }
+                    }
+                  }
+                  void document.documentElement?.getBoundingClientRect();
+                  if (document.body) {
+                    void getComputedStyle(document.body).color;
+                  }
+                  await new Promise<void>((resolveFrame) => {
+                    const fallback = setTimeout(resolveFrame, 40);
+                    requestAnimationFrame(() => {
+                      requestAnimationFrame(() => {
+                        clearTimeout(fallback);
+                        resolveFrame();
+                      });
+                    });
+                  });
+                }, scheme)
+                .catch(() => undefined);
+
               const axeResult = await page.evaluate(async () => {
                 const axeApi = (
                   globalThis as unknown as {
@@ -861,7 +926,9 @@ export function createPlaywrightChromiumDriverFactory(
               }
             }
           } finally {
-            await page.emulateMedia({ colorScheme: priorScheme }).catch(() => undefined);
+            await page
+              .emulateMedia({ colorScheme: priorScheme, reducedMotion: 'reduce' })
+              .catch(() => undefined);
             activeColorScheme = priorScheme;
             await page
               .evaluate((entries) => {
@@ -869,7 +936,18 @@ export function createPlaywrightChromiumDriverFactory(
                 for (const item of entries) {
                   nodes[item.idx]?.setAttribute('data-mode', item.mode);
                 }
+                void document.documentElement?.getBoundingClientRect();
+                if (document.body) {
+                  void getComputedStyle(document.body).color;
+                }
+                for (const freezeNode of document.querySelectorAll('[data-kit-axe-freeze]')) {
+                  freezeNode.remove();
+                }
+                void document.documentElement?.getBoundingClientRect();
               }, savedDataModes)
+              .catch(() => undefined);
+            await page
+              .emulateMedia({ colorScheme: priorScheme, reducedMotion: null })
               .catch(() => undefined);
           }
 
@@ -1140,7 +1218,7 @@ export function createBrowserVerificationSession(
 
   const assertionTimeoutMs = Math.max(0, options.assertionTimeoutMs ?? 5_000);
   const pollIntervalMs = Math.max(5, options.pollIntervalMs ?? 50);
-  const negativeStabilityMs = Math.max(0, options.negativeStabilityMs ?? 160);
+  const negativeStabilityMs = Math.max(0, options.negativeStabilityMs ?? 280);
 
   async function pollAssertion<TObserved>(
     evaluate: () => Promise<{ observed: TObserved; passed: boolean }>,
@@ -1653,7 +1731,7 @@ export function createBrowserVerificationSession(
                 postChecks.push(`${String(telemetry.pageErrors.length)} uncaught pageerror(s)`);
               }
               if (telemetry.unexpectedHttpStatuses.length > 0 || hasServer5xx) {
-                postChecks.push('unexpected HTTP >=500 or unallowlisted 403 status');
+                postChecks.push('unexpected HTTP >=500 or unallowlisted 4xx status');
               }
               if (failedReqs.length > 0) {
                 postChecks.push(`${String(failedReqs.length)} failed network request(s)`);

@@ -58,16 +58,40 @@ clean stack state.
   - Every `PASS` scenario MUST complete a real-browser `axe-core` audit across `light` and
     `dark` color schemes (`emulateMedia({ colorScheme })`) with `0` `serious`/`critical`
     violations and `0` `console.error`, uncaught `pageerror`, failed/dangling network
-    requests, or unexpected HTTP `>= 500` / unallowlisted `403` responses.
+    requests, or unexpected HTTP `>= 400` responses:
+    - **Strict `>= 400` HTTP policy (`ctx.allowHttpStatus`):** Every expected HTTP `4xx`
+      response in a scenario (including anonymous `GET /auth/session` -> `401` on sign-in
+      screens and expected domain/edge refusals `400/401/403/404/409/422/429`) MUST be
+      explicitly declared in `Given` or `When` via `ctx.allowHttpStatus(status, pathPattern?)`
+      (recorded in `step.actions` and cross-checked against `network_trace` by
+      `specctl evidence verify`). Any unallowlisted `4xx` response (such as an optimistic UI
+      masking a `422` or a broken `404` asset) fails the scenario.
+    - **HTTP `5xx` responses (`>= 500`, e.g., `502/503/504`) can never be allowlisted in
+      real-browser runs** (`allowHttpStatus(>= 500)` throws `BrowserVerificationIntegrityError`);
+      upstream unavailability refusals (`502/503/504`) belong to the deterministic
+      `ContractTestServer` floor (`useRefusal(...)`).
+  - **Negative-assertion stability window (`negativeStabilityMs`):** `expectHidden`,
+    `expectElementCount(..., 0)`, and `expectOrderedTexts(..., [])` hold a configurable
+    post-quiescence stability window (`negativeStabilityMs`, default `280 ms`) while
+    re-checking network quiescence and visibility so debounced UI inputs cannot produce
+    false `PASS` verdicts.
 - **Strict phase separation (`Given` vs `When` vs `Then`):**
   - Privileged setup capabilities (`POST /reset`, frozen clock `PUT /clock`, token minting
     `POST /tokens`, BFF dev session exchange `POST /auth/session`, upstream seeding) are
     permitted **only in `Given`**.
   - `When` drives the real UI exclusively through accessible ARIA roles, labels, and
-    keyboard interactions — never `page.route` network mocks or direct storage injection.
-  - `Then` blocks mutating UI inputs (`click*`, `fill*`, `select*`, `pressKey`, `navigate`)
-    while permitting read-only **`reload()`** to verify durable server-side persistence
-    across full page reloads alongside mechanical assertions.
+    keyboard interactions (including explicit page reloads when verifying persistence across
+    navigation/reload) — never `page.route` network mocks or direct storage injection.
+  - `Then` steps are **strictly observational**: mutating UI actions (`click*`, `fill*`,
+    `select*`, `pressKey`, `navigate`) are mechanically blocked, and the Verifier Agent MUST
+    NOT perform UI actions or call `reload()` inside a `Then` step (page reloads and dialog
+    dismissals must be declared as explicit `When` steps in the `.feature` file).
+  - **Specification defect escalation (`INCONCLUSIVE`, never hidden workarounds):** If a
+    `.feature` scenario places a UI action or undeclared reload inside a `Then` step, or
+    promises behavior in its `Scenario:` title that is absent from its `Given`/`When`/`Then`
+    steps, the Verifier Agent MUST emit **`INCONCLUSIVE`** (`throw new StepInconclusiveError(...)`)
+    rather than compressing hidden UI round-trips into an earlier `When` step or substituting
+    UI navigation with `reload()`.
 - **Secret redaction:** Never persist raw JWTs (`eyJ...`), full-line `Cookie`/`Set-Cookie`
   headers, sensitive query parameters, `Authorization`, or `X-CSRF-Token` values in
   `evidence.json`, `report.md`, or `.har` traces.

@@ -1,0 +1,12 @@
+{
+  "name": "@the-shop/web-root",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "scripts": {
+    "build": "pnpm --filter \"./apps/*\" run build",
+    "typecheck": "pnpm --filter \"./apps/*\" run typecheck",
+    "test": "pnpm --filter \"./apps/*\" run test",
+    "check": "pnpm run typecheck && pnpm run test && pnpm run build"
+  }
+}

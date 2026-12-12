@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { Minus, Plus } from 'lucide-react';
 
@@ -84,10 +84,16 @@ export function FormField({
  * without floating-point rounding drift.
  */
 export function formatMinorUnitsToDecimal(minorUnits: number, scale = 2): string {
-  if (!Number.isFinite(minorUnits) || !Number.isSafeInteger(Math.trunc(minorUnits))) {
+  if (
+    !Number.isFinite(minorUnits) ||
+    !Number.isSafeInteger(minorUnits) ||
+    !Number.isSafeInteger(scale) ||
+    scale < 0 ||
+    scale > 15
+  ) {
     return '';
   }
-  const rounded = Math.trunc(minorUnits);
+  const rounded = minorUnits;
   const sign = rounded < 0 ? '-' : '';
   const abs = Math.abs(rounded);
   if (scale <= 0) {
@@ -145,6 +151,7 @@ export interface AmountInputProps {
   readonly id?: string;
   readonly valueMinor: number | null;
   readonly onChangeMinor: (nextMinor: number | null) => void;
+  readonly onValidityChange?: (valid: boolean) => void;
   readonly currencySymbol?: string;
   readonly currencyCode?: string;
   readonly minorUnitScale?: number;
@@ -163,6 +170,7 @@ export function AmountInput({
   id,
   valueMinor,
   onChangeMinor,
+  onValidityChange,
   currencySymbol,
   currencyCode,
   minorUnitScale = 2,
@@ -184,14 +192,22 @@ export function AmountInput({
     valueMinor !== null ? formatMinorUnitsToDecimal(valueMinor, minorUnitScale) : '',
   );
   const [draftInvalid, setDraftInvalid] = useState(false);
+  const internalInvalidNullRef = useRef(false);
 
   useEffect(() => {
     if (isFocused) {
       return;
     }
-    setDraftText(
-      valueMinor !== null ? formatMinorUnitsToDecimal(valueMinor, minorUnitScale) : '',
-    );
+    if (valueMinor !== null) {
+      internalInvalidNullRef.current = false;
+      setDraftText(formatMinorUnitsToDecimal(valueMinor, minorUnitScale));
+      setDraftInvalid(false);
+      return;
+    }
+    if (internalInvalidNullRef.current) {
+      return;
+    }
+    setDraftText('');
     setDraftInvalid(false);
   }, [valueMinor, minorUnitScale, isFocused]);
 
@@ -219,22 +235,27 @@ export function AmountInput({
   function commitDraft(rawDraft: string): void {
     const trimmed = rawDraft.trim();
     if (trimmed === '') {
+      internalInvalidNullRef.current = false;
       setDraftText('');
       setDraftInvalid(false);
+      onValidityChange?.(true);
       onChangeMinor(null);
       return;
     }
     const parsed = parseDecimalToMinorUnits(trimmed, minorUnitScale);
     if (parsed !== null) {
+      internalInvalidNullRef.current = false;
       const clamped = clampMinor(parsed);
       onChangeMinor(clamped);
       setDraftText(formatMinorUnitsToDecimal(clamped, minorUnitScale));
       setDraftInvalid(false);
+      onValidityChange?.(true);
     } else {
-      setDraftText(
-        valueMinor !== null ? formatMinorUnitsToDecimal(valueMinor, minorUnitScale) : '',
-      );
-      setDraftInvalid(false);
+      internalInvalidNullRef.current = true;
+      setDraftText(rawDraft);
+      setDraftInvalid(true);
+      onValidityChange?.(false);
+      onChangeMinor(null);
     }
   }
 
@@ -271,16 +292,23 @@ export function AmountInput({
           const nextRaw = e.target.value;
           setDraftText(nextRaw);
           if (nextRaw.trim() === '') {
+            internalInvalidNullRef.current = false;
             setDraftInvalid(false);
+            onValidityChange?.(true);
             onChangeMinor(null);
             return;
           }
           const parsed = parseDecimalToMinorUnits(nextRaw, minorUnitScale);
           if (parsed === null || !isWithinBounds(parsed)) {
+            internalInvalidNullRef.current = true;
             setDraftInvalid(true);
+            onValidityChange?.(parsed !== null);
+            onChangeMinor(null);
             return;
           }
+          internalInvalidNullRef.current = false;
           setDraftInvalid(false);
+          onValidityChange?.(true);
           onChangeMinor(parsed);
         }}
         onKeyDown={(e) => {
