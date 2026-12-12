@@ -20,7 +20,8 @@ Feature: Add a new product to the catalogue
       Given product "PEAR-CONF" is already registered in the catalogue
       When the merchandiser opens the add product dialog and submits duplicate code "PEAR-CONF", name "Duplicate pears", selling method "Weighed", and initial price "2.50"
       Then a refusal alert inside the add product dialog states that the product code is already taken
-      And the existing "PEAR-CONF" entry in the catalogue remains unchanged
+      When the merchandiser cancels the add product dialog
+      Then the existing "PEAR-CONF" entry in the catalogue remains unchanged
 
     Scenario: Adding a product with a zero price is refused
       When the merchandiser opens the add product dialog and submits code "ZERO-ITEM", name "Zero priced item", selling method "Unit", and initial price "0.00"

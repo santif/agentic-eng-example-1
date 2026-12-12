@@ -25,14 +25,19 @@ Feature: Merchandising portal access and workspace shell
 
   Rule: Authenticated merchandisers can switch color themes and sign out cleanly
 
-    Scenario: Merchandiser signs in, toggles dark and light theme, and signs out
+    Scenario: Merchandiser signs in and switches between dark and light themes
       Given an unauthenticated visitor is on the merchandising sign-in screen
       When the visitor signs in with a valid merchandiser operator credential
       Then the authenticated header displays the merchandiser identity and role
       And the catalogue administration workspace is displayed
+      When the merchandiser switches the workspace theme to dark mode
+      Then the workspace is presented in dark mode with an option to switch to light mode
+      When the merchandiser switches the workspace theme to light mode
+      Then the workspace is presented in light mode with an option to switch to dark mode
 
     Scenario: Signed-in merchandiser revokes the active session
       Given an authenticated merchandiser is viewing the catalogue administration workspace
       When the merchandiser activates sign out
       Then the merchandising sign-in screen is restored
-      And reloading the portal keeps the visitor signed out
+      When the visitor reloads the merchandising portal
+      Then the merchandising sign-in screen remains displayed

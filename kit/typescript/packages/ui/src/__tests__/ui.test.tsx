@@ -427,6 +427,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
 
     function FormHarness() {
       const [minor, setMinor] = useState<number | null>(1500);
+      const [minorValid, setMinorValid] = useState<boolean>(true);
       const [qty, setQty] = useState<number>(10);
 
       return (
@@ -455,6 +456,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
                 {...fieldProps}
                 valueMinor={minor}
                 onChangeMinor={setMinor}
+                onValidityChange={setMinorValid}
                 minMinor={500}
                 maxMinor={5000}
                 currencyCode="EUR"
@@ -462,6 +464,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
             )}
           </FormField>
           <span data-testid="minor-out">{String(minor)}</span>
+          <span data-testid="minor-valid">{String(minorValid)}</span>
 
           <FormField label="Measure">
             {(fieldProps) => (
@@ -533,6 +536,75 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(amountField).toHaveValue('50.00');
     expect(amountField).not.toHaveAttribute('aria-invalid');
     expect(screen.getByTestId('minor-out')).toHaveTextContent('5000');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('true');
+
+    // H1: Typing valid "8.00" (800) followed by invalid "2,45", "1e3", or "abc" MUST immediately emit onChangeMinor(null)
+    // and MUST NOT silently revert on Enter or blur (preserving raw draft text + aria-invalid="true")
+    await user.clear(amountField);
+    await user.type(amountField, '8.00');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('800');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('true');
+
+    await user.clear(amountField);
+    await user.type(amountField, '8');
+    await user.type(amountField, ',45');
+    expect(amountField).toHaveValue('8,45');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+
+    // Pressing Enter while invalid preserves "8,45", aria-invalid="true", and null valueMinor
+    await user.keyboard('{Enter}');
+    expect(amountField).toHaveValue('8,45');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+
+    // Blurring while invalid ALSO preserves "8,45", aria-invalid="true", and null valueMinor
+    await user.tab();
+    expect(amountField).toHaveValue('8,45');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+
+    for (const invalidDraft of ['1e3', 'abc']) {
+      await user.clear(amountField);
+      await user.type(amountField, '8.00');
+      expect(screen.getByTestId('minor-out')).toHaveTextContent('800');
+      await user.clear(amountField);
+      await user.type(amountField, invalidDraft);
+      expect(amountField).toHaveValue(invalidDraft);
+      expect(amountField).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+      expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+      await user.keyboard('{Enter}');
+      await user.tab();
+      expect(amountField).toHaveValue(invalidDraft);
+      expect(amountField).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+      expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+    }
+
+    // Restoring a valid decimal clears aria-invalid and updates valueMinor cleanly
+    await user.clear(amountField);
+    await user.type(amountField, '15.00');
+    expect(amountField).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('1500');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('true');
+
+    // ProblemBanner with status 0 (network/client error) omits fake "HTTP 0" badge while status >= 100 renders HTTP badge
+    expect(container.textContent).toContain('HTTP 429');
+    const { container: offlineBanner } = renderWithDesignSystem(
+      <ProblemBanner
+        problem={normalizeProblemPayload(0, {
+          code: 'network-error',
+          title: 'Network request failed',
+          detail: 'Connection refused.',
+        })}
+      />,
+    );
+    expect(offlineBanner.textContent).toContain('network-error');
+    expect(offlineBanner.textContent).not.toContain('HTTP 0');
 
     // H4 + L9: QuantityInput with min=5 allows user.clear + typing "12" -> 12 (NOT "52"!), clamps on blur, and steps via ArrowUp & ArrowDown
     const qtyInput = screen.getByRole('spinbutton', { name: 'Measure' });

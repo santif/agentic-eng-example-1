@@ -475,7 +475,7 @@ services:
   merchandising-bff:
     build:
       context: .
-      target: dev-service
+      target: dev-merchandising-bff
       args:
         BIN: merchandising-bff
     restart: unless-stopped

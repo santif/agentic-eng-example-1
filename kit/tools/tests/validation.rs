@@ -5018,6 +5018,21 @@ portals:
             "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the gateway returns 503 with an outage banner\n",
             "HTTP status phrase 'returns 503 with'",
         ),
+        (
+            "L2 answers 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the service answers 422 for the malformed field\n",
+            "HTTP status phrase 'answers 422'",
+        ),
+        (
+            "L2 fails with 409 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the submission fails with 409 on duplicate code\n",
+            "HTTP status phrase 'fails with 409'",
+        ),
+        (
+            "L2 a 422 refusal noun phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the workspace displays a 422 refusal message\n",
+            "HTTP status phrase '422 refusal'",
+        ),
     ] {
         tmp.write(
             "web/apps/intake-portal/src/features/intake/intake.feature",

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { ProblemError, normalizeProblemPayload } from '@kit/http';
+
+import { toStructuredProblem } from '../lib/api.js';
 import {
   createIdempotencyKeyTracker,
   generateIdempotencyKey,
@@ -35,8 +38,13 @@ describe('merchandising money conversion and Idempotency-Key lifecycle helpers',
     expect(parsePriceInputToCents('1.234')).toBeNull();
     expect(parsePriceInputToCents('abc')).toBeNull();
 
-    expect(() => formatCentsDecimal(2.5)).toThrow(RangeError);
-    expect(() => formatCentsDecimal(Number.NaN)).toThrow(RangeError);
+    expect(formatCentsDecimal(2.5)).toBe('—');
+    expect(formatCentsDecimal(Number.NaN)).toBe('—');
+    expect(formatCentsDecimal(Number.POSITIVE_INFINITY)).toBe('—');
+    expect(formatCentsDecimal(Number.MAX_SAFE_INTEGER + 1)).toBe('—');
+    expect(formatCentsDecimal(-Number.MAX_SAFE_INTEGER - 1)).toBe('—');
+    expect(formatCentsDecimal(-1)).toBe('—');
+    expect(formatProductPriceLabel(Number.MAX_SAFE_INTEGER + 1, 'weighed')).toBe('— / kg');
   });
 
   it('reuses Idempotency-Key on identical transient retries and rotates on changed intent or settlement', () => {
@@ -74,5 +82,24 @@ describe('merchandising money conversion and Idempotency-Key lifecycle helpers',
     expect(postSettlementKey).toBe('idem-key-3');
 
     expect(generateIdempotencyKey().length).toBeGreaterThanOrEqual(16);
+  });
+
+  it('enriches missing refusal details for all edge/shared refusal codes and marks network errors with status 0', () => {
+    const reqProblem = toStructuredProblem(
+      new ProblemError(normalizeProblemPayload(401, { refusal: 'requester-not-identified' })),
+    );
+    expect(reqProblem.code).toBe('requester-not-identified');
+    expect(reqProblem.detail).toContain('requester identity');
+
+    const rateUnavailable = toStructuredProblem(
+      new ProblemError(normalizeProblemPayload(503, { refusal: 'rate-limit-unavailable' })),
+    );
+    expect(rateUnavailable.code).toBe('rate-limit-unavailable');
+    expect(rateUnavailable.detail).toContain('rate-limiting store');
+
+    const netErr = toStructuredProblem(new TypeError('Failed to fetch'));
+    expect(netErr.status).toBe(0);
+    expect(netErr.code).toBe('network-error');
+    expect(netErr.detail).toBe('Failed to fetch');
   });
 });

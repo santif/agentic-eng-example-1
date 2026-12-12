@@ -70,7 +70,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           el.textContent = body.message;
           document.getElementById('status-slot').appendChild(el);
         }
-      }, 150);
+      }, 245);
     });
     document.getElementById('btn-optimistic-422').addEventListener('click', async () => {
       const p = document.createElement('p');
@@ -131,7 +131,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         setTimeout(() => {
           res.writeHead(422, { 'Content-Type': 'application/problem+json' });
           res.end(JSON.stringify({ message: 'Debounced filter rejected' }));
-        }, 120);
+        }, 25);
         return;
       }
 

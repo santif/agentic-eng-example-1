@@ -16,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { MerchandisingWorkspace } from '../features/portal-shell/PortalShell.js';
+import { createMerchandisingApiClient, type MerchandisingApiClient } from '../lib/api.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const CONTRACTS_ROOT = resolve(THIS_DIR, '../../../../../contracts');
@@ -23,7 +24,10 @@ const CONTRACTS_ROOT = resolve(THIS_DIR, '../../../../../contracts');
 const catalog = loadContractSampleCatalog({ contractsRoot: CONTRACTS_ROOT });
 const server = createContractTestServer({ catalog });
 
-function renderMerchandisingPortal(colorMode: 'light' | 'dark' = 'light') {
+function renderMerchandisingPortal(
+  colorMode: 'light' | 'dark' = 'light',
+  apiClient?: MerchandisingApiClient,
+) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -35,7 +39,7 @@ function renderMerchandisingPortal(colorMode: 'light' | 'dark' = 'light') {
 
   return renderWithDesignSystem(
     <QueryClientProvider client={queryClient}>
-      <MerchandisingWorkspace />
+      <MerchandisingWorkspace {...(apiClient ? { apiClient } : {})} />
     </QueryClientProvider>,
     {
       system: 'ledger',
@@ -116,7 +120,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
     server.stop();
   });
 
-  it('renders unauthenticated sign-in view on GET /auth/session 401 with zero axe violations in ledger light and dark', async () => {
+  it('renders unauthenticated sign-in view on GET /auth/session 401 with zero error alerts and zero axe violations in ledger light and dark', async () => {
     for (const mode of ['light', 'dark'] as const) {
       await withContractTest(
         server,
@@ -133,6 +137,8 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           expect(
             await screen.findByRole('heading', { name: 'Sign in to Merchandising' }),
           ).toBeInTheDocument();
+          // M1.7: Initial anonymous 401 session probe MUST NOT render an error alert
+          expect(screen.queryByRole('alert')).not.toBeInTheDocument();
           expect(
             screen.getByRole('link', { name: /Sign in with Single Sign-On/i }),
           ).toHaveAttribute('href', '/auth/login?return_to=%2Fcatalogue');
@@ -144,11 +150,12 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
     }
   });
 
-  it('handles POST /auth/session 403 not-authorised, 401 not-authenticated, and 200 session establishment', async () => {
+  it('handles POST /auth/session refusals, propagates session CSRF token into post-login mutations, and clears CSRF state on DELETE /auth/session', async () => {
     await withContractTest(
       server,
-      'POST /auth/session 403 role refusal, 401 invalid token refusal, and 200 merchandiser login',
+      'POST /auth/session 403/401 refusals, 200 CSRF lifecycle propagation to mutation, and DELETE /auth/session cleanup',
       async () => {
+        let postAuthCalls = 0;
         server.useRefusal({
           method: 'get',
           path: '/auth/session',
@@ -160,21 +167,38 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           path: '/auth/session',
           refusal: 'not-authorised',
           sample: 'http/refusal-not-authorised.json',
+          onRequest: () => {
+            postAuthCalls += 1;
+          },
         });
 
+        const api = createMerchandisingApiClient();
         const user = userEvent.setup();
-        const { container } = renderMerchandisingPortal('light');
+        const { container } = renderMerchandisingPortal('light', api);
         await screen.findByRole('heading', { name: 'Sign in to Merchandising' });
+        expect(api.getCsrfToken()).toBeNull();
+
+        // Blank operator token triggers client-side validation with zero HTTP calls and zero fake HTTP badge
+        await user.click(screen.getByRole('button', { name: /Sign in with operator token/i }));
+        const blankTokenAlert = await screen.findByRole('alert');
+        expect(within(blankTokenAlert).getByText('credential-required')).toBeInTheDocument();
+        expect(blankTokenAlert.textContent).not.toMatch(/HTTP\s+\d+/);
+        expect(postAuthCalls).toBe(0);
 
         await user.type(screen.getByLabelText('Operator access token'), 'customer-jwt-token');
         await user.click(screen.getByRole('button', { name: /Sign in with operator token/i }));
 
         const roleAlert = await screen.findByRole('alert');
         expect(within(roleAlert).getByText('not-authorised')).toBeInTheDocument();
-        expect(within(roleAlert).getByText(/merchandiser role/i)).toBeInTheDocument();
+        expect(
+          within(roleAlert).getByText(
+            'This credential does not hold the merchandiser role required for catalogue administration.',
+          ),
+        ).toBeInTheDocument();
+        expect(api.getCsrfToken()).toBeNull();
         await expectNoAxeViolations(container);
 
-        // Next attempt returns 401 not-authenticated
+        // Next attempt returns 401 not-authenticated with REFUSAL_DESCRIPTIONS detail
         server.useRefusal({
           method: 'post',
           path: '/auth/session',
@@ -187,8 +211,14 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
 
         const authAlert = await screen.findByRole('alert');
         expect(within(authAlert).getByText('not-authenticated')).toBeInTheDocument();
+        expect(
+          within(authAlert).getByText(
+            'Your session is not authenticated or the supplied credential could not be verified.',
+          ),
+        ).toBeInTheDocument();
+        expect(api.getCsrfToken()).toBeNull();
 
-        // Valid merchandiser token succeeds and loads UC-015 catalogue products
+        // Valid merchandiser token succeeds, stores csrf_token in memory, and sends it on the next mutation (M1.2)
         server.useSample({
           method: 'post',
           path: '/auth/session',
@@ -197,7 +227,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         server.useSample({
           method: 'get',
           path: '/api/ordering/products',
-          sample: 'http/ordering-catalogue-products.json',
+          sample: 'http/ordering-catalogue-products-page-1.json',
         });
 
         await user.clear(screen.getByLabelText('Operator access token'));
@@ -209,11 +239,51 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         ).toBeInTheDocument();
         expect(screen.getByText('merchandiser · M-1')).toBeInTheDocument();
         expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+        expect(api.getCsrfToken()).toBe('csrf-merchandiser-01');
+
+        let mutationCsrfAfterTokenLogin: string | null = null;
+        server.useSample({
+          method: 'put',
+          path: '/api/ordering/products/:code/price',
+          sample: 'http/ordering-product-pear-confirmation.json',
+          assertRequestSample: 'http/ordering-set-product-price-request.json',
+          onRequest: ({ request }) => {
+            mutationCsrfAfterTokenLogin = request.headers.get('x-csrf-token');
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
+        const priceDialog = await screen.findByRole('dialog', {
+          name: 'Update price for PEAR-CONF',
+        });
+        const priceInput = within(priceDialog).getByLabelText('New price');
+        await user.clear(priceInput);
+        await user.type(priceInput, '2.45');
+        await user.click(within(priceDialog).getByRole('button', { name: 'Save price' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(mutationCsrfAfterTokenLogin).toBe('csrf-merchandiser-01');
+
+        // DELETE /auth/session sends X-CSRF-Token and clears in-memory CSRF state (M1.2)
+        let logoutCsrfHeader: string | null = null;
+        server.useNoContent({
+          method: 'delete',
+          path: '/auth/session',
+          onRequest: ({ request }) => {
+            logoutCsrfHeader = request.headers.get('x-csrf-token');
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to Merchandising' }),
+        ).toBeInTheDocument();
+        expect(logoutCsrfHeader).toBe('csrf-merchandiser-01');
+        expect(api.getCsrfToken()).toBeNull();
       },
     );
   });
 
-  it('renders authenticated catalogue workspace in ledger light and dark, toggles theme, and executes DELETE /auth/session (403 csrf-rejected & 204)', async () => {
+  it('renders authenticated catalogue workspace in ledger light and dark, toggles theme, and handles DELETE /auth/session (403 csrf-rejected resync, 204, and 401 already-closed)', async () => {
     for (const mode of ['light', 'dark'] as const) {
       await withContractTest(
         server,
@@ -239,12 +309,16 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
 
     await withContractTest(
       server,
-      'DELETE /auth/session enforces X-CSRF-Token and handles 403 csrf-rejected then 204 logout',
+      'DELETE /auth/session resynchronizes session on 403 csrf-rejected then completes 204 logout',
       async () => {
+        let sessionProbeCount = 0;
         server.useSample({
           method: 'get',
           path: '/auth/session',
           sample: 'http/bff-session-merchandiser.json',
+          onRequest: () => {
+            sessionProbeCount += 1;
+          },
         });
         server.useSample({
           method: 'get',
@@ -261,6 +335,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         const user = userEvent.setup();
         renderMerchandisingPortal('light');
         await screen.findByText('Conference pears');
+        expect(sessionProbeCount).toBe(1);
 
         // Toggle theme mode via header action
         await user.click(screen.getByRole('button', { name: 'Switch to dark theme' }));
@@ -268,10 +343,12 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           screen.getByRole('button', { name: 'Switch to light theme' }),
         ).toBeInTheDocument();
 
-        // First sign-out gets 403 csrf-rejected -> surfaces ProblemBanner without losing state
+        // First sign-out gets 403 csrf-rejected -> re-queries GET /auth/session once and surfaces synchronized banner
         await user.click(screen.getByRole('button', { name: 'Sign out' }));
         const csrfAlert = await screen.findByRole('alert');
         expect(within(csrfAlert).getByText('csrf-rejected')).toBeInTheDocument();
+        expect(within(csrfAlert).getByText(/refreshed from the active session/i)).toBeInTheDocument();
+        expect(sessionProbeCount).toBe(2);
 
         // Second sign-out gets 204 No Content and verifies X-CSRF-Token header
         let observedLogoutCsrf: string | null = null;
@@ -290,12 +367,49 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         expect(observedLogoutCsrf).toBe('csrf-merchandiser-01');
       },
     );
-  });
 
-  it('exercises UC-015 cursor pagination, search/filter cursor reset, empty state, and query refusals', async () => {
+    // M3.1: DELETE /auth/session returning 401 not-authenticated treats session as already closed cleanly
     await withContractTest(
       server,
-      'UC-015 cursor pagination and search reset',
+      'DELETE /auth/session 401 transitions cleanly to sign-in with zero blocking error and cleared CSRF',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-merchandiser.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products.json',
+        });
+        server.useRefusal({
+          method: 'delete',
+          path: '/auth/session',
+          refusal: 'not-authenticated',
+          sample: 'http/refusal-not-authenticated.json',
+        });
+
+        const api = createMerchandisingApiClient();
+        const user = userEvent.setup();
+        renderMerchandisingPortal('light', api);
+        await screen.findByText('Conference pears');
+        expect(api.getCsrfToken()).toBe('csrf-merchandiser-01');
+
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to Merchandising' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(api.getCsrfToken()).toBeNull();
+      },
+    );
+  });
+
+  it('exercises UC-015 Next/Previous/First page navigation, cursor reset from Page 2 across all filters/search/limit, and cursor-invalid recovery', async () => {
+    await withContractTest(
+      server,
+      'UC-015 forward/backward cursor pagination and exhaustive BR-GEN-004 cursor reset from Page 2',
       async () => {
         const observedUrls: string[] = [];
         server.useSample({
@@ -319,27 +433,94 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         expect(screen.getAllByText('2.01 / kg')).toHaveLength(2);
         expect(screen.getByText(/Page 1/)).toBeInTheDocument();
 
-        // Advance to page 2 using next_cursor
+        const advanceToPage2 = async () => {
+          server.useSample({
+            method: 'get',
+            path: '/api/ordering/products',
+            sample: 'http/ordering-catalogue-products-page-2.json',
+            onRequest: ({ request }) => {
+              observedUrls.push(request.url);
+            },
+          });
+          await user.click(screen.getByRole('button', { name: 'Next page' }));
+          expect(await screen.findByText('Olive oil, 1 litre')).toBeInTheDocument();
+          expect(screen.getByText(/Page 2/)).toBeInTheDocument();
+          expect(observedUrls[observedUrls.length - 1]).toContain('cursor=');
+        };
+
+        // 1. M1.5: Page 1 -> Next page (Page 2) -> Previous page restores Page 1 with zero cursor
+        await advanceToPage2();
+        expect(screen.getByText('8.90 / unit')).toBeInTheDocument();
+
         server.useSample({
           method: 'get',
           path: '/api/ordering/products',
-          sample: 'http/ordering-catalogue-products-page-2.json',
+          sample: 'http/ordering-catalogue-products-page-1.json',
           onRequest: ({ request }) => {
             observedUrls.push(request.url);
           },
         });
-        await user.click(screen.getByRole('button', { name: 'Next page' }));
+        await user.click(screen.getByRole('button', { name: 'Previous page' }));
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+        expect(screen.getByText(/Page 1/)).toBeInTheDocument();
+        expect(observedUrls[observedUrls.length - 1]).not.toContain('cursor=');
 
-        expect(await screen.findByText('Olive oil, 1 litre')).toBeInTheDocument();
-        expect(screen.getByText('8.90 / unit')).toBeInTheDocument();
-        expect(screen.getByText(/Page 2/)).toBeInTheDocument();
-        expect(observedUrls[observedUrls.length - 1]).toContain('cursor=');
-
-        // Changing Offer status, Selling method, and Sort by resets cursor and sends exact query params
+        // 2. M1.5: Page 1 -> Next page (Page 2) -> First page restores Page 1 with zero cursor
+        await advanceToPage2();
         server.useSample({
           method: 'get',
           path: '/api/ordering/products',
-          sample: 'http/ordering-catalogue-products-price-desc.json',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'First page' }));
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+        expect(screen.getByText(/Page 1/)).toBeInTheDocument();
+        expect(observedUrls[observedUrls.length - 1]).not.toContain('cursor=');
+
+        // 3. M1.4: Changing Offer status FROM Page 2 sends offer_status=withdrawn and strips cursor
+        await advanceToPage2();
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByLabelText('Offer status'));
+        await user.click(await screen.findByRole('option', { name: 'Withdrawn' }));
+        await waitFor(() => {
+          expect(observedUrls[observedUrls.length - 1]).toContain('offer_status=withdrawn');
+        });
+        expect(observedUrls[observedUrls.length - 1]).not.toContain('cursor=');
+        expect(screen.getByText(/Page 1/)).toBeInTheDocument();
+
+        // 4. M1.4: Changing Selling method FROM Page 2 sends selling_method=unit and strips cursor
+        await advanceToPage2();
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByLabelText('Selling method'));
+        await user.click(await screen.findByRole('option', { name: 'Unit' }));
+        await waitFor(() => {
+          expect(observedUrls[observedUrls.length - 1]).toContain('selling_method=unit');
+        });
+        expect(observedUrls[observedUrls.length - 1]).not.toContain('cursor=');
+
+        // 5. M1.4: Changing Sort by FROM Page 2 sends sort=price_desc and strips cursor
+        await advanceToPage2();
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
           onRequest: ({ request }) => {
             observedUrls.push(request.url);
           },
@@ -351,7 +532,25 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         });
         expect(observedUrls[observedUrls.length - 1]).not.toContain('cursor=');
 
-        // Applying a search query resets cursor back to page 1 and renders EmptyState on 0 matches
+        // 6. M1.4: Changing Rows per page (limit) FROM Page 2 sends limit=10 and strips cursor
+        await advanceToPage2();
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByLabelText('Rows per page'));
+        await user.click(await screen.findByRole('option', { name: '10' }));
+        await waitFor(() => {
+          expect(observedUrls[observedUrls.length - 1]).toContain('limit=10');
+        });
+        expect(observedUrls[observedUrls.length - 1]).not.toContain('cursor=');
+
+        // 7. M1.4: Submitting search query FROM Page 2 sends q=... and strips cursor, rendering EmptyState
+        await advanceToPage2();
         server.useSample({
           method: 'get',
           path: '/api/ordering/products',
@@ -368,38 +567,78 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         ).toBeInTheDocument();
         const searchReqUrl = observedUrls[observedUrls.length - 1]!;
         expect(searchReqUrl).toContain('q=nonexistent-sku');
+        expect(searchReqUrl).toContain('offer_status=withdrawn');
+        expect(searchReqUrl).toContain('selling_method=unit');
+        expect(searchReqUrl).toContain('sort=price_desc');
+        expect(searchReqUrl).toContain('limit=10');
         expect(searchReqUrl).not.toContain('cursor=');
       },
     );
 
+    // M3.4: cursor-invalid on Page 2 offers direct "Return to first page" recovery clearing cursor
     await withContractTest(
       server,
-      'UC-015 query refusal renders ProblemBanner cleanly',
+      'UC-015 cursor-invalid refusal on Page 2 recovers to Page 1 without cursor',
       async () => {
+        const observedUrls: string[] = [];
         server.useSample({
           method: 'get',
           path: '/auth/session',
           sample: 'http/bff-session-merchandiser.json',
         });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+
+        const user = userEvent.setup();
+        const { container } = renderMerchandisingPortal('dark');
+        await screen.findByText('Conference pears');
+
         server.useRefusal({
           method: 'get',
           path: '/api/ordering/products',
           refusal: 'cursor-invalid',
           sample: 'http/refusal-cursor-invalid.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
         });
+        await user.click(screen.getByRole('button', { name: 'Next page' }));
 
-        const { container } = renderMerchandisingPortal('dark');
         const alert = await screen.findByRole('alert');
         expect(within(alert).getByText('cursor-invalid')).toBeInTheDocument();
+        expect(
+          within(alert).getByText(
+            'Pagination cursor no longer matches the active search, filter, or sort criteria.',
+          ),
+        ).toBeInTheDocument();
         await expectNoAxeViolations(container);
+
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+        await user.click(within(alert).getByRole('button', { name: 'Return to first page' }));
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+        expect(screen.getByText(/Page 1/)).toBeInTheDocument();
+        expect(observedUrls[observedUrls.length - 1]).not.toContain('cursor=');
       },
     );
   });
 
-  it('exercises UC-011 addProduct (503 retry preserving Idempotency-Key, 409/422 refusals, and 201 creation with CSRF header)', async () => {
+  it('exercises UC-011 addProduct (H1 invalid decimal drafts, 422/409 refusal descriptions without optimistic status, and 503 Idempotency-Key preservation + post-settlement rotation)', async () => {
     await withContractTest(
       server,
-      'UC-011 addProduct transient 503 idempotent retry, 409 refusal, and 201 golden-sample submission',
+      'UC-011 addProduct H1 client validation, 422/503/201/409 lifecycle',
       async () => {
         server.useSample({
           method: 'get',
@@ -410,6 +649,17 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           method: 'get',
           path: '/api/ordering/products',
           sample: 'http/ordering-catalogue-products.json',
+        });
+
+        let postAttemptCount = 0;
+        server.useRefusal({
+          method: 'post',
+          path: '/api/ordering/products',
+          refusal: 'product-price-below-one-cent',
+          sample: 'http/refusal-product-price-below-one-cent.json',
+          onRequest: () => {
+            postAttemptCount += 1;
+          },
         });
 
         const user = userEvent.setup();
@@ -423,9 +673,41 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         await user.type(within(dialog).getByLabelText('Product name'), 'Raspberries');
         await user.click(within(dialog).getByLabelText('Selling method'));
         await user.click(await screen.findByRole('option', { name: 'Unit' }));
-        await user.type(within(dialog).getByLabelText('Initial price'), '4.50');
 
-        // 1. First submit hits transient 503 ordering-unavailable
+        const initialPriceInput = within(dialog).getByLabelText('Initial price');
+
+        // H1: Invalid drafts ("2" -> "2,45", "1e3", "abc") block Enter & Save with 0 HTTP calls and zero fake HTTP badges
+        for (const badDraft of ['2,45', '1e3', 'abc']) {
+          await user.clear(initialPriceInput);
+          await user.type(initialPriceInput, '2');
+          await user.clear(initialPriceInput);
+          await user.type(initialPriceInput, badDraft);
+          await user.keyboard('{Enter}');
+          await user.click(within(dialog).getByRole('button', { name: 'Create product' }));
+
+          expect(postAttemptCount).toBe(0);
+          expect(initialPriceInput).toHaveValue(badDraft);
+          expect(initialPriceInput).toHaveAttribute('aria-invalid', 'true');
+          const validationAlert = await within(dialog).findByRole('alert');
+          expect(validationAlert).toHaveTextContent(/valid decimal price/i);
+          expect(dialog.textContent).not.toMatch(/HTTP\s+\d+/);
+        }
+
+        // Submitting "0.00" sends wire request -> 422 product-price-below-one-cent with descriptive detail and zero optimistic status
+        await user.clear(initialPriceInput);
+        await user.type(initialPriceInput, '0.00');
+        await user.click(within(dialog).getByRole('button', { name: 'Create product' }));
+        expect(postAttemptCount).toBe(1);
+        const zeroPriceAlert = await within(dialog).findByRole('alert');
+        expect(within(zeroPriceAlert).getByText('product-price-below-one-cent')).toBeInTheDocument();
+        expect(
+          within(zeroPriceAlert).getByText('Product price must be at least one cent (0.01).'),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+        // 1. Valid 4.50 first hits transient 503 ordering-unavailable
+        await user.clear(initialPriceInput);
+        await user.type(initialPriceInput, '4.50');
         const capturedAddHeaders: Array<{ csrf: string | null; idem: string | null }> = [];
         server.useRefusal({
           method: 'post',
@@ -481,12 +763,20 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         expect(capturedAddHeaders[0]!.idem).toBeTruthy();
         expect(capturedAddHeaders[1]!.idem).toBe(capturedAddHeaders[0]!.idem);
 
-        // 3. Re-opening dialog and submitting duplicate code surfaces 409 product-code-taken
+        // Dismiss the previous confirmation notice so we can assert zero optimistic notice on 409 refusal (M1.6)
+        await user.click(screen.getByRole('button', { name: 'Dismiss notice' }));
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+        // 3. Re-opening dialog and submitting duplicate code uses a rotated Idempotency-Key and surfaces 409 description
+        let duplicateAttemptIdem: string | null = null;
         server.useRefusal({
           method: 'post',
           path: '/api/ordering/products',
           refusal: 'product-code-taken',
           sample: 'http/refusal-product-code-taken.json',
+          onRequest: ({ request }) => {
+            duplicateAttemptIdem = request.headers.get('idempotency-key');
+          },
         });
         await user.click(screen.getByRole('button', { name: /Add product/i }));
         const dupDialog = await screen.findByRole('dialog', { name: 'Add catalogue product' });
@@ -497,14 +787,22 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
 
         const dupAlert = await within(dupDialog).findByRole('alert');
         expect(within(dupAlert).getByText('product-code-taken')).toBeInTheDocument();
+        expect(
+          within(dupAlert).getByText(
+            'This product code is already registered in the catalogue.',
+          ),
+        ).toBeInTheDocument();
+        expect(duplicateAttemptIdem).toBeTruthy();
+        expect(duplicateAttemptIdem).not.toBe(capturedAddHeaders[0]!.idem);
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
       },
     );
   });
 
-  it('exercises UC-012 setProductPrice and UC-013 changeOfferStatus across on-offer and withdrawn rows', async () => {
+  it('exercises UC-012 & UC-013 (H1 invalid drafts, 503 Idempotency-Key preservation & rotation, offer-status headers/encoded path, and M2 WCAG 2.4.3 focus restoration)', async () => {
     await withContractTest(
       server,
-      'UC-012 price update (422 zero-price refusal + 200 golden sample) and UC-013 withdraw & return to offer',
+      'UC-012 & UC-013 H1 validation, 503 retries, headers/paths, and M2 focus restoration',
       async () => {
         server.useSample({
           method: 'get',
@@ -517,42 +815,125 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           sample: 'http/ordering-catalogue-products-page-1.json',
         });
 
+        const api = createMerchandisingApiClient();
         const user = userEvent.setup();
-        const { container } = renderMerchandisingPortal('light');
+        const { container } = renderMerchandisingPortal('light', api);
         await screen.findByText('Conference pears');
 
-        // 1. UC-012: Update price for PEAR-CONF -> first try 0.00 -> 422 product-price-below-one-cent
+        // M2: Opening Update price and pressing Escape restores focus to the trigger button
+        const setPriceTrigger = screen.getByRole('button', { name: 'Set price for PEAR-CONF' });
+        await user.click(setPriceTrigger);
+        await screen.findByRole('dialog', { name: 'Update price for PEAR-CONF' });
+        await user.keyboard('{Escape}');
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Set price for PEAR-CONF' }),
+        );
+
+        // H1 + M2: Re-open Update price, test "2,45", "1e3", "abc" -> 0 PUT requests, Cancel restores focus & preserves 2.01 / kg
+        let putPriceCalls = 0;
+        server.useRefusal({
+          method: 'put',
+          path: '/api/ordering/products/:code/price',
+          refusal: 'product-price-below-one-cent',
+          sample: 'http/refusal-product-price-below-one-cent.json',
+          onRequest: () => {
+            putPriceCalls += 1;
+          },
+        });
+
+        await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
+        const invalidDialog = await screen.findByRole('dialog', {
+          name: 'Update price for PEAR-CONF',
+        });
+        const invalidInput = within(invalidDialog).getByLabelText('New price');
+        expect(invalidInput).toHaveValue('2.01');
+
+        for (const badPrice of ['2,45', '1e3', 'abc']) {
+          await user.clear(invalidInput);
+          await user.type(invalidInput, '2');
+          await user.clear(invalidInput);
+          await user.type(invalidInput, badPrice);
+          await user.keyboard('{Enter}');
+          await user.click(within(invalidDialog).getByRole('button', { name: 'Save price' }));
+
+          expect(putPriceCalls).toBe(0);
+          expect(invalidInput).toHaveValue(badPrice);
+          expect(invalidInput).toHaveAttribute('aria-invalid', 'true');
+          const fieldAlert = await within(invalidDialog).findByRole('alert');
+          expect(fieldAlert).toHaveTextContent(/valid decimal price/i);
+          expect(invalidDialog.textContent).not.toMatch(/HTTP\s+\d+/);
+        }
+
+        await user.click(within(invalidDialog).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Set price for PEAR-CONF' }),
+        );
+        expect(screen.getAllByText('2.01 / kg')).toHaveLength(2);
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+        // 1. UC-012: Update price for PEAR-CONF -> "0.00" -> 422 product-price-below-one-cent (with REFUSAL_DESCRIPTIONS & zero optimistic status)
         await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
         const priceDialog = await screen.findByRole('dialog', {
           name: 'Update price for PEAR-CONF',
         });
         const priceInput = within(priceDialog).getByLabelText('New price');
 
-        server.useRefusal({
-          method: 'put',
-          path: '/api/ordering/products/:code/price',
-          refusal: 'product-price-below-one-cent',
-          sample: 'http/refusal-product-price-below-one-cent.json',
-        });
         await user.clear(priceInput);
         await user.type(priceInput, '0.00');
         await user.click(within(priceDialog).getByRole('button', { name: 'Save price' }));
+        expect(putPriceCalls).toBe(1);
 
         const priceAlert = await within(priceDialog).findByRole('alert');
         expect(within(priceAlert).getByText('product-price-below-one-cent')).toBeInTheDocument();
+        expect(
+          within(priceAlert).getByText('Product price must be at least one cent (0.01).'),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
         await expectNoAxeViolations(container);
 
-        // Now submit valid 2.45 matching golden request sample `ordering-set-product-price-request.json`
-        let capturedPriceCsrf: string | null = null;
-        let capturedPriceIdem: string | null = null;
+        // M1.3: Valid 2.45 hits transient 503 ordering-unavailable first, then Retry preserves exact Idempotency-Key -> 200
+        const capturedPriceRequests: Array<{
+          pathname: string;
+          csrf: string | null;
+          idem: string | null;
+        }> = [];
+        server.useRefusal({
+          method: 'put',
+          path: '/api/ordering/products/:code/price',
+          refusal: 'ordering-unavailable',
+          sample: 'http/refusal-ordering-unavailable.json',
+          onRequest: ({ request }) => {
+            capturedPriceRequests.push({
+              pathname: new URL(request.url).pathname,
+              csrf: request.headers.get('x-csrf-token'),
+              idem: request.headers.get('idempotency-key'),
+            });
+          },
+        });
+
+        await user.clear(priceInput);
+        await user.type(priceInput, '2.45');
+        await user.click(within(priceDialog).getByRole('button', { name: 'Save price' }));
+        const price503Alert = await within(priceDialog).findByRole('alert');
+        expect(within(price503Alert).getByText('ordering-unavailable')).toBeInTheDocument();
+
         server.useSample({
           method: 'put',
           path: '/api/ordering/products/:code/price',
           sample: 'http/ordering-product-pear-confirmation.json',
           assertRequestSample: 'http/ordering-set-product-price-request.json',
           onRequest: ({ request }) => {
-            capturedPriceCsrf = request.headers.get('x-csrf-token');
-            capturedPriceIdem = request.headers.get('idempotency-key');
+            capturedPriceRequests.push({
+              pathname: new URL(request.url).pathname,
+              csrf: request.headers.get('x-csrf-token'),
+              idem: request.headers.get('idempotency-key'),
+            });
           },
         });
         server.useSample({
@@ -561,37 +942,76 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           sample: 'http/ordering-catalogue-products-after-price-update.json',
         });
 
-        await user.clear(priceInput);
-        await user.type(priceInput, '2.45');
-        await user.click(within(priceDialog).getByRole('button', { name: 'Save price' }));
+        await user.click(within(price503Alert).getByRole('button', { name: 'Retry' }));
 
         await waitFor(() => {
           expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         });
+        // M2: Focus restores to Set price for PEAR-CONF after successful save
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Set price for PEAR-CONF' }),
+        );
         expect(
           await screen.findByText('Updated price for PEAR-CONF to 2.45 / kg.'),
         ).toBeInTheDocument();
-        expect(capturedPriceCsrf).toBe('csrf-merchandiser-01');
-        expect(capturedPriceIdem).toBeTruthy();
+        expect(capturedPriceRequests).toHaveLength(2);
+        expect(capturedPriceRequests[0]!.pathname).toBe('/api/ordering/products/PEAR-CONF/price');
+        expect(capturedPriceRequests[0]!.csrf).toBe('csrf-merchandiser-01');
+        expect(capturedPriceRequests[0]!.idem).toBeTruthy();
+        expect(capturedPriceRequests[1]!.idem).toBe(capturedPriceRequests[0]!.idem);
 
-        // 2. UC-013: Withdraw an on-offer row (PEAR-CONF) AND return a withdrawn row (APPL-GALA) to offer
-        server.useSample({
-          method: 'get',
-          path: '/api/ordering/products',
-          sample: 'http/ordering-catalogue-products-page-1.json',
+        // M1.3: Re-opening price dialog after settlement mints a fresh Idempotency-Key
+        await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
+        const secondPriceDialog = await screen.findByRole('dialog', {
+          name: 'Update price for PEAR-CONF',
         });
-        // Trigger return-to-offer on withdrawn APPL-GALA (present in page-1 sample? Let's re-load page-1 or click Return to offer on withdrawn row if visible)
-        // In `ordering-catalogue-products-after-price-update.json`, let's withdraw PEAR-CONF first:
-        server.useSample({
+        await user.click(within(secondPriceDialog).getByRole('button', { name: 'Save price' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(capturedPriceRequests).toHaveLength(3);
+        expect(capturedPriceRequests[2]!.idem).not.toBe(capturedPriceRequests[0]!.idem);
+
+        // 2. UC-013 + M2 + M1.1 + M1.3: Withdraw dialog Escape/Cancel focus restoration, 503 Idempotency-Key preservation, and exact headers/path
+        await user.click(screen.getByRole('button', { name: 'Withdraw PEAR-CONF from offer' }));
+        await screen.findByRole('dialog', { name: 'Withdraw PEAR-CONF from offer' });
+        await user.keyboard('{Escape}');
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Withdraw PEAR-CONF from offer' }),
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Withdraw PEAR-CONF from offer' }));
+        const cancelWithdrawDialog = await screen.findByRole('dialog', {
+          name: 'Withdraw PEAR-CONF from offer',
+        });
+        await user.click(within(cancelWithdrawDialog).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Withdraw PEAR-CONF from offer' }),
+        );
+
+        const capturedOfferRequests: Array<{
+          pathname: string;
+          csrf: string | null;
+          idem: string | null;
+        }> = [];
+        server.useRefusal({
           method: 'put',
           path: '/api/ordering/products/:code/offer-status',
-          sample: 'http/ordering-product-pear-confirmation.json',
-          assertRequestSample: 'http/ordering-withdraw-offer-status-request.json',
-        });
-        server.useSample({
-          method: 'get',
-          path: '/api/ordering/products',
-          sample: 'http/ordering-catalogue-products-withdrawn.json',
+          refusal: 'ordering-unavailable',
+          sample: 'http/refusal-ordering-unavailable.json',
+          onRequest: ({ request }) => {
+            capturedOfferRequests.push({
+              pathname: new URL(request.url).pathname,
+              csrf: request.headers.get('x-csrf-token'),
+              idem: request.headers.get('idempotency-key'),
+            });
+          },
         });
 
         await user.click(screen.getByRole('button', { name: 'Withdraw PEAR-CONF from offer' }));
@@ -601,6 +1021,29 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         await user.click(
           within(withdrawDialog).getByRole('button', { name: 'Confirm withdrawal' }),
         );
+        const offer503Alert = await within(withdrawDialog).findByRole('alert');
+        expect(within(offer503Alert).getByText('ordering-unavailable')).toBeInTheDocument();
+
+        server.useSample({
+          method: 'put',
+          path: '/api/ordering/products/:code/offer-status',
+          sample: 'http/ordering-product-pear-confirmation.json',
+          assertRequestSample: 'http/ordering-withdraw-offer-status-request.json',
+          onRequest: ({ request }) => {
+            capturedOfferRequests.push({
+              pathname: new URL(request.url).pathname,
+              csrf: request.headers.get('x-csrf-token'),
+              idem: request.headers.get('idempotency-key'),
+            });
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-withdrawn.json',
+        });
+
+        await user.click(within(offer503Alert).getByRole('button', { name: 'Retry' }));
 
         await waitFor(() => {
           expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -608,17 +1051,33 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         expect(
           await screen.findByText('Product PEAR-CONF is now withdrawn from offer.'),
         ).toBeInTheDocument();
+        expect(capturedOfferRequests).toHaveLength(2);
+        expect(capturedOfferRequests[0]!.pathname).toBe(
+          '/api/ordering/products/PEAR-CONF/offer-status',
+        );
+        expect(capturedOfferRequests[0]!.csrf).toBe('csrf-merchandiser-01');
+        expect(capturedOfferRequests[0]!.idem).toBeTruthy();
+        expect(capturedOfferRequests[1]!.idem).toBe(capturedOfferRequests[0]!.idem);
 
-        // Now click `Return to offer for APPL-GALA` on the withdrawn row shown in `ordering-catalogue-products-withdrawn.json`
+        await user.click(screen.getByRole('button', { name: 'Dismiss notice' }));
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+        // Return to offer for APPL-GALA: 404 product-not-found description + zero optimistic notice, then 200
         const returnButton = await screen.findByRole('button', {
           name: 'Return to offer for APPL-GALA',
         });
-
         server.useRefusal({
           method: 'put',
           path: '/api/ordering/products/:code/offer-status',
           refusal: 'product-not-found',
           sample: 'http/refusal-product-not-found.json',
+          onRequest: ({ request }) => {
+            capturedOfferRequests.push({
+              pathname: new URL(request.url).pathname,
+              csrf: request.headers.get('x-csrf-token'),
+              idem: request.headers.get('idempotency-key'),
+            });
+          },
         });
         await user.click(returnButton);
         const returnDialog = await screen.findByRole('dialog');
@@ -627,13 +1086,25 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         );
         const notFoundAlert = await within(returnDialog).findByRole('alert');
         expect(within(notFoundAlert).getByText('product-not-found')).toBeInTheDocument();
+        expect(
+          within(notFoundAlert).getByText(
+            'The requested product code is not registered in the catalogue.',
+          ),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
-        // Succeed on returning to offer with golden request sample `ordering-change-offer-status-request.json`
         server.useSample({
           method: 'put',
           path: '/api/ordering/products/:code/offer-status',
           sample: 'http/ordering-product-appl-confirmation.json',
           assertRequestSample: 'http/ordering-change-offer-status-request.json',
+          onRequest: ({ request }) => {
+            capturedOfferRequests.push({
+              pathname: new URL(request.url).pathname,
+              csrf: request.headers.get('x-csrf-token'),
+              idem: request.headers.get('idempotency-key'),
+            });
+          },
         });
         server.useSample({
           method: 'get',
@@ -647,6 +1118,144 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         });
         expect(await screen.findByText(/returned to offer\./i)).toBeInTheDocument();
+        expect(capturedOfferRequests[2]!.pathname).toBe(
+          '/api/ordering/products/APPL-GALA/offer-status',
+        );
+        expect(capturedOfferRequests[3]!.idem).not.toBe(capturedOfferRequests[2]!.idem);
+
+        // M1.1: Reserved slash/dot product codes are percent-encoded via encodeURIComponent in both price and offer-status paths
+        let encodedOfferPathname = '';
+        server.useSample({
+          method: 'put',
+          path: '/api/ordering/products/:code/offer-status',
+          sample: 'http/ordering-product-pear-confirmation.json',
+          onRequest: ({ request }) => {
+            encodedOfferPathname = new URL(request.url).pathname;
+          },
+        });
+        await api.changeOfferStatus('SKU/A..B', { offer_status: 'withdrawn' }, 'idem-reserved-1');
+        expect(encodedOfferPathname).toBe('/api/ordering/products/SKU%2FA..B/offer-status');
+      },
+    );
+  });
+
+  it('recovers from mid-session 403 csrf-rejected mutations and transitions cleanly to sign-in on mid-session 401 expiration', async () => {
+    await withContractTest(
+      server,
+      'M3 mutation 403 csrf-rejected resyncs session once and 401 transitions to Session expired sign-in',
+      async () => {
+        let sessionCheckCalls = 0;
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-merchandiser.json',
+          onRequest: () => {
+            sessionCheckCalls += 1;
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+        });
+
+        const api = createMerchandisingApiClient();
+        const user = userEvent.setup();
+        renderMerchandisingPortal('light', api);
+        await screen.findByText('Conference pears');
+        expect(sessionCheckCalls).toBe(1);
+
+        // 1. M3.3: Mutation receives 403 csrf-rejected -> re-queries GET /auth/session once and enables one-click Retry
+        server.useRefusal({
+          method: 'put',
+          path: '/api/ordering/products/:code/price',
+          refusal: 'csrf-rejected',
+          sample: 'http/refusal-csrf-rejected.json',
+        });
+        await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
+        const priceDialog = await screen.findByRole('dialog', {
+          name: 'Update price for PEAR-CONF',
+        });
+        const priceInput = within(priceDialog).getByLabelText('New price');
+        await user.clear(priceInput);
+        await user.type(priceInput, '2.45');
+        await user.click(within(priceDialog).getByRole('button', { name: 'Save price' }));
+
+        const syncAlert = await within(priceDialog).findByRole('alert');
+        expect(within(syncAlert).getByText('csrf-rejected')).toBeInTheDocument();
+        expect(within(syncAlert).getByText(/refreshed from the active session/i)).toBeInTheDocument();
+        expect(sessionCheckCalls).toBe(2);
+
+        server.useSample({
+          method: 'put',
+          path: '/api/ordering/products/:code/price',
+          sample: 'http/ordering-product-pear-confirmation.json',
+          assertRequestSample: 'http/ordering-set-product-price-request.json',
+        });
+        await user.click(within(syncAlert).getByRole('button', { name: 'Retry' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+
+        // 2. M3.2: Next mutation receives 401 not-authenticated -> clears CSRF and transitions to sign-in with Session expired notice
+        server.useRefusal({
+          method: 'put',
+          path: '/api/ordering/products/:code/offer-status',
+          refusal: 'not-authenticated',
+          sample: 'http/refusal-not-authenticated.json',
+        });
+        await user.click(screen.getByRole('button', { name: 'Withdraw PEAR-CONF from offer' }));
+        const withdrawDialog = await screen.findByRole('dialog', {
+          name: 'Withdraw PEAR-CONF from offer',
+        });
+        await user.click(
+          within(withdrawDialog).getByRole('button', { name: 'Confirm withdrawal' }),
+        );
+
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to Merchandising' }),
+        ).toBeInTheDocument();
+        const expiredAlert = await screen.findByRole('alert');
+        expect(within(expiredAlert).getByText('Session expired')).toBeInTheDocument();
+        expect(api.getCsrfToken()).toBeNull();
+      },
+    );
+
+    // M3.2: Mid-session catalogue query returning 401 not-authenticated transitions to Sign in instead of a Retry loop
+    await withContractTest(
+      server,
+      'M3 catalogue query 401 transitions automatically to Session expired sign-in screen',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-merchandiser.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+        });
+
+        const api = createMerchandisingApiClient();
+        const user = userEvent.setup();
+        renderMerchandisingPortal('light', api);
+        await screen.findByText('Conference pears');
+
+        server.useRefusal({
+          method: 'get',
+          path: '/api/ordering/products',
+          refusal: 'not-authenticated',
+          sample: 'http/refusal-not-authenticated.json',
+        });
+        await user.click(screen.getByRole('button', { name: 'Next page' }));
+
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to Merchandising' }),
+        ).toBeInTheDocument();
+        const expiredAlert = await screen.findByRole('alert');
+        expect(within(expiredAlert).getByText('Session expired')).toBeInTheDocument();
+        expect(api.getCsrfToken()).toBeNull();
       },
     );
   });

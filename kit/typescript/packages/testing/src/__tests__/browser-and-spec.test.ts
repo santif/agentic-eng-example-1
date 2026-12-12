@@ -935,4 +935,65 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('L2: assertPureGherkinHttpProse rejects answers 422, fails with 409, and a 422 refusal while permitting business quantities', () => {
+    const ws = createTempWorkspace('kit-http-prose-parity-');
+    try {
+      const fPath = join(
+        ws,
+        'web',
+        'apps',
+        'ops-portal',
+        'src',
+        'features',
+        'queue',
+        'prose.feature',
+      );
+      mkdirSync(join(ws, 'web', 'apps', 'ops-portal', 'src', 'features', 'queue'), {
+        recursive: true,
+      });
+
+      for (const badLine of [
+        'Then the workspace answers 422 for the invalid entry',
+        'Then the operation fails with 409 due to a duplicate key',
+        'Then the form displays a 422 refusal to the operator',
+        'Then the form displays a 409 rejection banner',
+      ]) {
+        writeFileSync(
+          fPath,
+          [
+            '# Design: UC-101',
+            'Feature: Prose parity',
+            '  Scenario: Leak check',
+            '    Given open',
+            `    ${badLine}`,
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        expect(() => loadFeatureSpec(fPath), `expected rejection for: ${badLine}`).toThrow(
+          ContractAntiDriftError,
+        );
+      }
+
+      // Business quantities such as "200 items", "300 entries", and "404 grams" MUST pass without false positives
+      writeFileSync(
+        fPath,
+        [
+          '# Design: UC-101',
+          'Feature: Pure business quantities',
+          '  Scenario: Large batch counts',
+          '    Given the warehouse holds 200 items and 300 entries',
+          '    When the operator weighs 404 grams into a 500 gram container',
+          '    Then the batch returns 200 items to the active shelf',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      const validSpec = loadFeatureSpec(fPath);
+      expect(validSpec.feature.scenarios).toHaveLength(1);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });

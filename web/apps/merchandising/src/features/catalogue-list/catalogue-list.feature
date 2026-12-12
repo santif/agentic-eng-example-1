@@ -32,8 +32,15 @@ Feature: Full catalogue listing, filtering, sorting, and cursor pagination
       When the merchandiser changes the catalogue sort order to "Price: high to low"
       Then the listed products appear ordered from highest price to lowest price
 
-    Scenario: Cursor pagination advances to the next page and resets when filters change
+    Scenario: Cursor pagination advances to the next page and returns to the first page
       Given the catalogue contains more products than the selected page size
       When the merchandiser navigates to the next catalogue page
       Then the subsequent slice of catalogue products is displayed
-      And returning to the first page restores the initial slice
+      When the merchandiser returns to the first catalogue page
+      Then the initial slice of catalogue products is restored
+
+    Scenario: Changing a catalogue filter from a later page resets pagination to the first page
+      Given the catalogue contains more products than the selected page size across on-offer and withdrawn states
+      When the merchandiser navigates to the next catalogue page
+      And filters by offer status "Withdrawn"
+      Then the first page of matching withdrawn products is displayed

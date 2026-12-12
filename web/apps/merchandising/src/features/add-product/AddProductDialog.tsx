@@ -1,7 +1,7 @@
 // @implements UC-011, BR-ORD-001, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-GEN-001
 import { useRef, useState, type FormEvent } from 'react';
 
-import { normalizeProblemPayload, type StructuredProblem } from '@kit/http';
+import type { StructuredProblem } from '@kit/http';
 import {
   AmountInput,
   Button,
@@ -23,51 +23,73 @@ import {
 } from '@kit/ui';
 import { Plus } from 'lucide-react';
 
-import { toStructuredProblem, type AddProductRequest, type MerchandisingApiClient } from '../../lib/api.js';
+import {
+  toStructuredProblem,
+  type AddProductRequest,
+  type MerchandisingApiClient,
+} from '../../lib/api.js';
 import {
   createIdempotencyKeyTracker,
   isTransientRetryableStatus,
 } from '../../lib/idempotency.js';
 import type { SellingMethod } from '../../lib/money.js';
 
+export type CsrfResyncOutcome = 'resynced' | 'expired' | 'failed';
+
 export interface AddProductDialogProps {
   readonly api: MerchandisingApiClient;
   readonly onProductAdded: (announcement: string) => void | Promise<void>;
+  readonly onSessionExpired?: () => void | Promise<void>;
+  readonly onCsrfRejected?: () => Promise<CsrfResyncOutcome>;
 }
 
-export function AddProductDialog({ api, onProductAdded }: AddProductDialogProps) {
+export function AddProductDialog({
+  api,
+  onProductAdded,
+  onSessionExpired,
+  onCsrfRejected,
+}: AddProductDialogProps) {
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [sellingMethod, setSellingMethod] = useState<SellingMethod>('weighed');
   const [priceCents, setPriceCents] = useState<number | null>(null);
+  const [priceDraftValid, setPriceDraftValid] = useState(true);
+  const [priceFieldError, setPriceFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<StructuredProblem | null>(null);
 
   const idempotencyRef = useRef(createIdempotencyKeyTracker());
+  const submissionEpochRef = useRef(0);
 
   function resetForm(): void {
+    submissionEpochRef.current += 1;
     setCode('');
     setName('');
     setSellingMethod('weighed');
     setPriceCents(null);
+    setPriceDraftValid(true);
+    setPriceFieldError(null);
     setProblem(null);
     setSubmitting(false);
     idempotencyRef.current.markSettled();
   }
 
   async function submitAddProduct(): Promise<void> {
-    if (priceCents === null) {
-      setProblem(
-        normalizeProblemPayload(422, {
-          code: 'product-price-below-one-cent',
-          title: 'Product price below one cent',
-          detail: 'Product price must be at least one cent (0.01).',
-        }),
+    if (!priceDraftValid) {
+      setProblem(null);
+      setPriceFieldError(
+        'Enter a valid decimal price using digits and a dot separator (for example 2.45).',
       );
       return;
     }
+    if (priceCents === null) {
+      setProblem(null);
+      setPriceFieldError('Enter an initial price of at least 0.01 before creating the product.');
+      return;
+    }
 
+    setPriceFieldError(null);
     const payload: AddProductRequest = {
       code: code.trim(),
       name: name.trim(),
@@ -76,18 +98,53 @@ export function AddProductDialog({ api, onProductAdded }: AddProductDialogProps)
     };
     const fingerprint = `addProduct:${JSON.stringify(payload)}`;
     const idempotencyKey = idempotencyRef.current.acquire(fingerprint);
+    const epoch = ++submissionEpochRef.current;
 
     setSubmitting(true);
     setProblem(null);
     try {
       const confirmed = await api.addProduct(payload, idempotencyKey);
+      if (epoch !== submissionEpochRef.current) {
+        return;
+      }
       idempotencyRef.current.markSettled();
       const addedCode = confirmed.product_code;
       setOpen(false);
       resetForm();
       await onProductAdded(`Product ${addedCode} was added on offer.`);
     } catch (err) {
+      if (epoch !== submissionEpochRef.current) {
+        return;
+      }
       const nextProblem = toStructuredProblem(err);
+      if (nextProblem.status === 401 || nextProblem.code === 'not-authenticated') {
+        idempotencyRef.current.markSettled();
+        setOpen(false);
+        resetForm();
+        await onSessionExpired?.();
+        return;
+      }
+      if (nextProblem.status === 403 && nextProblem.code === 'csrf-rejected' && onCsrfRejected) {
+        idempotencyRef.current.markTransientFailure();
+        const syncOutcome = await onCsrfRejected();
+        if (epoch !== submissionEpochRef.current) {
+          return;
+        }
+        if (syncOutcome === 'expired') {
+          setOpen(false);
+          resetForm();
+          return;
+        }
+        if (syncOutcome === 'resynced') {
+          setProblem({
+            ...nextProblem,
+            title: 'Session security token synchronized',
+            detail:
+              'Your session security token was refreshed from the active session. Retry your action now.',
+          });
+          return;
+        }
+      }
       if (isTransientRetryableStatus(nextProblem.status)) {
         idempotencyRef.current.markTransientFailure();
       } else {
@@ -95,7 +152,9 @@ export function AddProductDialog({ api, onProductAdded }: AddProductDialogProps)
       }
       setProblem(nextProblem);
     } finally {
-      setSubmitting(false);
+      if (epoch === submissionEpochRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -108,6 +167,9 @@ export function AddProductDialog({ api, onProductAdded }: AddProductDialogProps)
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
+        if (!nextOpen && submitting) {
+          return;
+        }
         setOpen(nextOpen);
         if (!nextOpen) {
           resetForm();
@@ -121,7 +183,23 @@ export function AddProductDialog({ api, onProductAdded }: AddProductDialogProps)
         </Button>
       </DialogTrigger>
 
-      <DialogContent>
+      <DialogContent
+        onEscapeKeyDown={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+        onPointerDownOutside={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+        onInteractOutside={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Add catalogue product</DialogTitle>
           <DialogDescription>
@@ -134,7 +212,7 @@ export function AddProductDialog({ api, onProductAdded }: AddProductDialogProps)
             problem={problem}
             heading="Unable to add product"
             onRetry={
-              isTransientRetryableStatus(problem.status)
+              isTransientRetryableStatus(problem.status) || problem.code === 'csrf-rejected'
                 ? () => {
                     void submitAddProduct();
                   }
@@ -205,13 +283,24 @@ export function AddProductDialog({ api, onProductAdded }: AddProductDialogProps)
                 ? 'Positive amount per kilogram (minimum 0.01).'
                 : 'Positive amount per unit (minimum 0.01).'
             }
+            error={priceFieldError ?? undefined}
           >
             {(controlProps) => (
               <AmountInput
-                id={controlProps.id}
-                aria-describedby={controlProps['aria-describedby']}
+                {...controlProps}
                 valueMinor={priceCents}
-                onChangeMinor={setPriceCents}
+                onChangeMinor={(next) => {
+                  setPriceCents(next);
+                  if (next !== null) {
+                    setPriceFieldError(null);
+                  }
+                }}
+                onValidityChange={(valid) => {
+                  setPriceDraftValid(valid);
+                  if (valid) {
+                    setPriceFieldError(null);
+                  }
+                }}
                 placeholder="0.00"
                 disabled={submitting}
               />
@@ -223,7 +312,10 @@ export function AddProductDialog({ api, onProductAdded }: AddProductDialogProps)
               type="button"
               variant="outline"
               disabled={submitting}
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setOpen(false);
+                resetForm();
+              }}
             >
               Cancel
             </Button>

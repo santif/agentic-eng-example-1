@@ -1,5 +1,5 @@
 // @implements UC-015, ADR-0013, ADR-0014, FR-GEN-001
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 
 import { useDesignSystem } from '@kit/design-systems';
 import { isProblemError, normalizeProblemPayload, type StructuredProblem } from '@kit/http';
@@ -29,12 +29,17 @@ import {
   type CatalogueProductItem,
   type MerchandisingApiClient,
 } from '../../lib/api.js';
-import { AddProductDialog } from '../add-product/AddProductDialog.js';
+import { AddProductDialog, type CsrfResyncOutcome } from '../add-product/AddProductDialog.js';
 import { CatalogueList } from '../catalogue-list/CatalogueList.js';
 import {
   ChangeOfferStatusDialog,
   UpdateProductPriceDialog,
 } from '../manage-product/ManageProductDialogs.js';
+
+interface ControlledProductDialogState {
+  readonly product: CatalogueProductItem;
+  readonly trigger: HTMLElement | null;
+}
 
 export interface MerchandisingWorkspaceProps {
   readonly apiClient?: MerchandisingApiClient;
@@ -57,8 +62,51 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
 
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [priceDialogProduct, setPriceDialogProduct] = useState<CatalogueProductItem | null>(null);
-  const [offerDialogProduct, setOfferDialogProduct] = useState<CatalogueProductItem | null>(null);
+  const [priceDialogState, setPriceDialogState] = useState<ControlledProductDialogState | null>(
+    null,
+  );
+  const [offerDialogState, setOfferDialogState] = useState<ControlledProductDialogState | null>(
+    null,
+  );
+
+  const clearAuthenticatedWorkspaceState = useCallback(
+    async (signInBanner: StructuredProblem | null): Promise<void> => {
+      api.setCsrfToken(null);
+      await queryClient.cancelQueries({ queryKey: ['merchandising-catalogue-products'] });
+      queryClient.removeQueries({ queryKey: ['merchandising-catalogue-products'] });
+      setSession(null);
+      setStatusNotice(null);
+      setPriceDialogState(null);
+      setOfferDialogState(null);
+      setAuthProblem(signInBanner);
+      setSessionState('unauthenticated');
+    },
+    [api, queryClient],
+  );
+
+  const handleSessionExpired = useCallback(async (): Promise<void> => {
+    await clearAuthenticatedWorkspaceState(
+      normalizeProblemPayload(401, {
+        code: 'not-authenticated',
+        title: 'Session expired',
+        detail: 'Your merchandising session expired. Sign in again to continue.',
+      }),
+    );
+  }, [clearAuthenticatedWorkspaceState]);
+
+  const handleCsrfRejected = useCallback(async (): Promise<CsrfResyncOutcome> => {
+    try {
+      const refreshed = await api.getBffSession();
+      setSession(refreshed);
+      return 'resynced';
+    } catch (err) {
+      if (isProblemError(err) && err.problem.status === 401) {
+        await handleSessionExpired();
+        return 'expired';
+      }
+      return 'failed';
+    }
+  }, [api, handleSessionExpired]);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,6 +125,7 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
         if (cancelled) {
           return;
         }
+        api.setCsrfToken(null);
         setSession(null);
         if (isProblemError(err) && err.problem.status === 401) {
           setAuthProblem(null);
@@ -96,8 +145,8 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
     const trimmedToken = tokenInput.trim();
     if (!trimmedToken) {
       setAuthProblem(
-        normalizeProblemPayload(400, {
-          code: 'request-unreadable',
+        normalizeProblemPayload(0, {
+          code: 'credential-required',
           title: 'Operator credential required',
           detail: 'Enter a valid merchandiser operator token before signing in.',
         }),
@@ -114,6 +163,7 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
       setStatusNotice(null);
       setSessionState('authenticated');
     } catch (err) {
+      api.setCsrfToken(null);
       setAuthProblem(toStructuredProblem(err));
       setSession(null);
       setSessionState('unauthenticated');
@@ -127,15 +177,26 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
     setAuthProblem(null);
     try {
       await api.deleteBffSession();
-      await queryClient.cancelQueries({ queryKey: ['merchandising-catalogue-products'] });
-      queryClient.removeQueries({ queryKey: ['merchandising-catalogue-products'] });
-      setSession(null);
-      setStatusNotice(null);
-      setPriceDialogProduct(null);
-      setOfferDialogProduct(null);
-      setSessionState('unauthenticated');
+      await clearAuthenticatedWorkspaceState(null);
     } catch (err) {
-      setAuthProblem(toStructuredProblem(err));
+      const prob = toStructuredProblem(err);
+      if (prob.status === 401 || prob.code === 'not-authenticated') {
+        await clearAuthenticatedWorkspaceState(null);
+      } else if (prob.status === 403 && prob.code === 'csrf-rejected') {
+        const syncOutcome = await handleCsrfRejected();
+        if (syncOutcome === 'resynced') {
+          setAuthProblem({
+            ...prob,
+            title: 'Session security token synchronized',
+            detail:
+              'Your session security token was refreshed from the active session. Activate Sign out again to close the session.',
+          });
+        } else if (syncOutcome === 'failed') {
+          setAuthProblem(prob);
+        }
+      } else {
+        setAuthProblem(prob);
+      }
     } finally {
       setSigningOut(false);
     }
@@ -199,7 +260,9 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
           {authProblem ? (
             <ProblemBanner
               problem={authProblem}
-              heading="Sign-in refused"
+              heading={
+                authProblem.title === 'Session expired' ? 'Session expired' : 'Sign-in refused'
+              }
               onDismiss={() => setAuthProblem(null)}
             />
           ) : null}
@@ -254,7 +317,9 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
                 <div className="flex justify-end">
                   <Button type="submit" variant="secondary" disabled={signingIn}>
                     <KeyRound className="h-4 w-4" aria-hidden="true" />
-                    <span>{signingIn ? 'Verifying credential...' : 'Sign in with operator token'}</span>
+                    <span>
+                      {signingIn ? 'Verifying credential...' : 'Sign in with operator token'}
+                    </span>
                   </Button>
                 </div>
               </form>
@@ -308,6 +373,8 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
         actions={
           <AddProductDialog
             api={api}
+            onSessionExpired={handleSessionExpired}
+            onCsrfRejected={handleCsrfRejected}
             onProductAdded={async (msg) => {
               await handleCatalogueMutated(msg);
             }}
@@ -319,6 +386,14 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
         <ProblemBanner
           problem={authProblem}
           heading="Session action refused"
+          onRetry={
+            authProblem.code === 'csrf-rejected'
+              ? () => {
+                  void handleSignOut();
+                }
+              : undefined
+          }
+          retryLabel={authProblem.code === 'csrf-rejected' ? 'Retry sign out' : 'Retry'}
           onDismiss={() => setAuthProblem(null)}
           className="mb-4"
         />
@@ -343,14 +418,22 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
       <CatalogueList
         api={api}
         refreshVersion={refreshVersion}
-        onSelectUpdatePrice={(product) => setPriceDialogProduct(product)}
-        onSelectChangeOfferStatus={(product) => setOfferDialogProduct(product)}
+        onSessionExpired={handleSessionExpired}
+        onSelectUpdatePrice={(product, triggerElement) =>
+          setPriceDialogState({ product, trigger: triggerElement ?? null })
+        }
+        onSelectChangeOfferStatus={(product, triggerElement) =>
+          setOfferDialogState({ product, trigger: triggerElement ?? null })
+        }
       />
 
       <UpdateProductPriceDialog
         api={api}
-        product={priceDialogProduct}
-        onClose={() => setPriceDialogProduct(null)}
+        product={priceDialogState?.product ?? null}
+        returnFocusTo={priceDialogState?.trigger ?? null}
+        onClose={() => setPriceDialogState(null)}
+        onSessionExpired={handleSessionExpired}
+        onCsrfRejected={handleCsrfRejected}
         onPriceUpdated={async (msg) => {
           await handleCatalogueMutated(msg);
         }}
@@ -358,8 +441,11 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
 
       <ChangeOfferStatusDialog
         api={api}
-        product={offerDialogProduct}
-        onClose={() => setOfferDialogProduct(null)}
+        product={offerDialogState?.product ?? null}
+        returnFocusTo={offerDialogState?.trigger ?? null}
+        onClose={() => setOfferDialogState(null)}
+        onSessionExpired={handleSessionExpired}
+        onCsrfRejected={handleCsrfRejected}
         onOfferStatusChanged={async (msg) => {
           await handleCatalogueMutated(msg);
         }}

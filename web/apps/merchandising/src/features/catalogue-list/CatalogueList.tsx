@@ -1,5 +1,5 @@
 // @implements UC-015, BR-ORD-029, BR-GEN-003, BR-GEN-004
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
 import {
   Badge,
@@ -39,8 +39,15 @@ type SellingMethodFilterChoice = 'all' | SellingMethod;
 export interface CatalogueListProps {
   readonly api: MerchandisingApiClient;
   readonly refreshVersion: number;
-  readonly onSelectUpdatePrice: (product: CatalogueProductItem) => void;
-  readonly onSelectChangeOfferStatus: (product: CatalogueProductItem) => void;
+  readonly onSelectUpdatePrice: (
+    product: CatalogueProductItem,
+    triggerElement?: HTMLElement | null,
+  ) => void;
+  readonly onSelectChangeOfferStatus: (
+    product: CatalogueProductItem,
+    triggerElement?: HTMLElement | null,
+  ) => void;
+  readonly onSessionExpired?: () => void | Promise<void>;
 }
 
 export function CatalogueList({
@@ -48,6 +55,7 @@ export function CatalogueList({
   refreshVersion,
   onSelectUpdatePrice,
   onSelectChangeOfferStatus,
+  onSessionExpired,
 }: CatalogueListProps) {
   const [searchDraft, setSearchDraft] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
@@ -154,7 +162,7 @@ export function CatalogueList({
               variant="outline"
               size="sm"
               aria-label={`Set price for ${row.code}`}
-              onClick={() => onSelectUpdatePrice(row)}
+              onClick={(e) => onSelectUpdatePrice(row, e.currentTarget)}
             >
               Set price
             </Button>
@@ -163,7 +171,7 @@ export function CatalogueList({
                 variant="outline"
                 size="sm"
                 aria-label={`Withdraw ${row.code} from offer`}
-                onClick={() => onSelectChangeOfferStatus(row)}
+                onClick={(e) => onSelectChangeOfferStatus(row, e.currentTarget)}
               >
                 Withdraw
               </Button>
@@ -172,7 +180,7 @@ export function CatalogueList({
                 variant="secondary"
                 size="sm"
                 aria-label={`Return to offer for ${row.code}`}
-                onClick={() => onSelectChangeOfferStatus(row)}
+                onClick={(e) => onSelectChangeOfferStatus(row, e.currentTarget)}
               >
                 Return to offer
               </Button>
@@ -187,6 +195,15 @@ export function CatalogueList({
   const rows = catalogueQuery.data?.products ?? [];
   const nextCursor = catalogueQuery.data?.next_cursor ?? null;
   const queryProblem = catalogueQuery.error ? toStructuredProblem(catalogueQuery.error) : null;
+  const isAuthExpiredProblem =
+    queryProblem !== null &&
+    (queryProblem.status === 401 || queryProblem.code === 'not-authenticated');
+
+  useEffect(() => {
+    if (isAuthExpiredProblem) {
+      void onSessionExpired?.();
+    }
+  }, [isAuthExpiredProblem, onSessionExpired]);
 
   return (
     <section aria-label="Catalogue products explorer" className="flex flex-col gap-4">
@@ -309,12 +326,17 @@ export function CatalogueList({
         </FormField>
       </div>
 
-      {queryProblem ? (
+      {isAuthExpiredProblem ? null : queryProblem ? (
         <ProblemBanner
           problem={queryProblem}
           heading="Unable to load catalogue products"
+          retryLabel={queryProblem.code === 'cursor-invalid' ? 'Return to first page' : 'Retry'}
           onRetry={() => {
-            void catalogueQuery.refetch();
+            if (queryProblem.code === 'cursor-invalid' && activeCursor !== undefined) {
+              resetToFirstPage();
+            } else {
+              void catalogueQuery.refetch();
+            }
           }}
         />
       ) : (

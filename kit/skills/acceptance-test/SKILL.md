@@ -80,10 +80,18 @@ clean stack state.
     `POST /tokens`, BFF dev session exchange `POST /auth/session`, upstream seeding) are
     permitted **only in `Given`**.
   - `When` drives the real UI exclusively through accessible ARIA roles, labels, and
-    keyboard interactions — never `page.route` network mocks or direct storage injection.
-  - `Then` blocks mutating UI inputs (`click*`, `fill*`, `select*`, `pressKey`, `navigate`)
-    while permitting read-only **`reload()`** to verify durable server-side persistence
-    across full page reloads alongside mechanical assertions.
+    keyboard interactions (including explicit page reloads when verifying persistence across
+    navigation/reload) — never `page.route` network mocks or direct storage injection.
+  - `Then` steps are **strictly observational**: mutating UI actions (`click*`, `fill*`,
+    `select*`, `pressKey`, `navigate`) are mechanically blocked, and the Verifier Agent MUST
+    NOT perform UI actions or call `reload()` inside a `Then` step (page reloads and dialog
+    dismissals must be declared as explicit `When` steps in the `.feature` file).
+  - **Specification defect escalation (`INCONCLUSIVE`, never hidden workarounds):** If a
+    `.feature` scenario places a UI action or undeclared reload inside a `Then` step, or
+    promises behavior in its `Scenario:` title that is absent from its `Given`/`When`/`Then`
+    steps, the Verifier Agent MUST emit **`INCONCLUSIVE`** (`throw new StepInconclusiveError(...)`)
+    rather than compressing hidden UI round-trips into an earlier `When` step or substituting
+    UI navigation with `reload()`.
 - **Secret redaction:** Never persist raw JWTs (`eyJ...`), full-line `Cookie`/`Set-Cookie`
   headers, sensitive query parameters, `Authorization`, or `X-CSRF-Token` values in
   `evidence.json`, `report.md`, or `.har` traces.

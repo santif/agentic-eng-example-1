@@ -19,7 +19,15 @@ Feature: Update product prices and manage offer availability
       Given product "PEAR-CONF" is listed on offer at price "2.01 / kg"
       When the merchandiser attempts to update the price of "PEAR-CONF" to "0.00"
       Then a refusal alert inside the update price dialog states that the product price must be at least one cent
-      And closing the dialog leaves "PEAR-CONF" listed at "2.01 / kg"
+      When the merchandiser cancels the update price dialog
+      Then the catalogue row for "PEAR-CONF" displays price "2.01 / kg"
+
+    Scenario: Entering a malformed decimal price shows a validation alert without overwriting the current price
+      Given product "PEAR-CONF" is listed on offer at price "2.01 / kg"
+      When the merchandiser enters an invalid decimal price "2,45" in the update price dialog for "PEAR-CONF" and attempts to save
+      Then a validation alert inside the update price dialog requests a valid decimal price using a dot separator
+      When the merchandiser cancels the update price dialog
+      Then the catalogue row for "PEAR-CONF" displays price "2.01 / kg"
 
   Rule: Merchandisers can withdraw products from offer and return withdrawn products to offer
 

@@ -1,7 +1,7 @@
 // @implements UC-012, UC-013, BR-ORD-001, BR-ORD-025, BR-GEN-001
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
-import { normalizeProblemPayload, type StructuredProblem } from '@kit/http';
+import type { StructuredProblem } from '@kit/http';
 import {
   AmountInput,
   Badge,
@@ -30,49 +30,94 @@ import {
   formatSellingMethodLabel,
   type OfferStatus,
 } from '../../lib/money.js';
+import type { CsrfResyncOutcome } from '../add-product/AddProductDialog.js';
+
+function restoreControlledDialogFocus(
+  triggerElement: HTMLElement | null | undefined,
+  fallbackAriaLabels: ReadonlyArray<string>,
+): void {
+  if (triggerElement && triggerElement.isConnected) {
+    triggerElement.focus();
+    return;
+  }
+  if (typeof document === 'undefined' || fallbackAriaLabels.length === 0) {
+    return;
+  }
+  for (const label of fallbackAriaLabels) {
+    for (const btn of document.querySelectorAll('button')) {
+      if (btn.getAttribute('aria-label') === label) {
+        btn.focus();
+        return;
+      }
+    }
+  }
+}
 
 export interface UpdateProductPriceDialogProps {
   readonly api: MerchandisingApiClient;
   readonly product: CatalogueProductItem | null;
+  readonly returnFocusTo?: HTMLElement | null;
   readonly onClose: () => void;
   readonly onPriceUpdated: (announcement: string) => void | Promise<void>;
+  readonly onSessionExpired?: () => void | Promise<void>;
+  readonly onCsrfRejected?: () => Promise<CsrfResyncOutcome>;
 }
 
 export function UpdateProductPriceDialog({
   api,
   product,
+  returnFocusTo,
   onClose,
   onPriceUpdated,
+  onSessionExpired,
+  onCsrfRejected,
 }: UpdateProductPriceDialogProps) {
   const [priceCents, setPriceCents] = useState<number | null>(product?.price_cents ?? null);
+  const [priceDraftValid, setPriceDraftValid] = useState(true);
+  const [priceFieldError, setPriceFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<StructuredProblem | null>(null);
+
   const idempotencyRef = useRef(createIdempotencyKeyTracker());
+  const submissionEpochRef = useRef(0);
+  const lastProductCodeRef = useRef<string | null>(null);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    submissionEpochRef.current += 1;
+    if (product) {
+      lastProductCodeRef.current = product.code;
+      lastTriggerRef.current = returnFocusTo ?? null;
+    }
     setPriceCents(product?.price_cents ?? null);
+    setPriceDraftValid(true);
+    setPriceFieldError(null);
     setProblem(null);
     setSubmitting(false);
     idempotencyRef.current.markSettled();
-  }, [product]);
+  }, [product, returnFocusTo]);
 
   async function submitPriceUpdate(): Promise<void> {
     if (!product) {
       return;
     }
-    if (priceCents === null) {
-      setProblem(
-        normalizeProblemPayload(422, {
-          code: 'product-price-below-one-cent',
-          title: 'Product price below one cent',
-          detail: 'Product price must be at least one cent (0.01).',
-        }),
+    if (!priceDraftValid) {
+      setProblem(null);
+      setPriceFieldError(
+        'Enter a valid decimal price using digits and a dot separator (for example 2.45).',
       );
       return;
     }
+    if (priceCents === null) {
+      setProblem(null);
+      setPriceFieldError('Enter a replacement price of at least 0.01 before saving.');
+      return;
+    }
 
+    setPriceFieldError(null);
     const fingerprint = `setProductPrice:${product.code}:${String(priceCents)}`;
     const idempotencyKey = idempotencyRef.current.acquire(fingerprint);
+    const epoch = ++submissionEpochRef.current;
 
     setSubmitting(true);
     setProblem(null);
@@ -82,12 +127,44 @@ export function UpdateProductPriceDialog({
         { price_cents: priceCents },
         idempotencyKey,
       );
+      if (epoch !== submissionEpochRef.current) {
+        return;
+      }
       idempotencyRef.current.markSettled();
       const formatted = formatProductPriceLabel(priceCents, product.selling_method);
       onClose();
       await onPriceUpdated(`Updated price for ${confirmed.product_code} to ${formatted}.`);
     } catch (err) {
+      if (epoch !== submissionEpochRef.current) {
+        return;
+      }
       const nextProblem = toStructuredProblem(err);
+      if (nextProblem.status === 401 || nextProblem.code === 'not-authenticated') {
+        idempotencyRef.current.markSettled();
+        onClose();
+        await onSessionExpired?.();
+        return;
+      }
+      if (nextProblem.status === 403 && nextProblem.code === 'csrf-rejected' && onCsrfRejected) {
+        idempotencyRef.current.markTransientFailure();
+        const syncOutcome = await onCsrfRejected();
+        if (epoch !== submissionEpochRef.current) {
+          return;
+        }
+        if (syncOutcome === 'expired') {
+          onClose();
+          return;
+        }
+        if (syncOutcome === 'resynced') {
+          setProblem({
+            ...nextProblem,
+            title: 'Session security token synchronized',
+            detail:
+              'Your session security token was refreshed from the active session. Retry saving the price now.',
+          });
+          return;
+        }
+      }
       if (isTransientRetryableStatus(nextProblem.status)) {
         idempotencyRef.current.markTransientFailure();
       } else {
@@ -95,7 +172,9 @@ export function UpdateProductPriceDialog({
       }
       setProblem(nextProblem);
     } finally {
-      setSubmitting(false);
+      if (epoch === submissionEpochRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -108,12 +187,36 @@ export function UpdateProductPriceDialog({
     <Dialog
       open={product !== null}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) {
+        if (!nextOpen && !submitting) {
           onClose();
         }
       }}
     >
-      <DialogContent>
+      <DialogContent
+        onEscapeKeyDown={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+        onPointerDownOutside={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+        onInteractOutside={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const code = lastProductCodeRef.current;
+          restoreControlledDialogFocus(
+            lastTriggerRef.current,
+            code ? [`Set price for ${code}`] : [],
+          );
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {product ? `Update price for ${product.code}` : 'Update product price'}
@@ -130,7 +233,7 @@ export function UpdateProductPriceDialog({
             problem={problem}
             heading="Unable to update product price"
             onRetry={
-              isTransientRetryableStatus(problem.status)
+              isTransientRetryableStatus(problem.status) || problem.code === 'csrf-rejected'
                 ? () => {
                     void submitPriceUpdate();
                   }
@@ -156,13 +259,25 @@ export function UpdateProductPriceDialog({
                   ? 'Positive amount per kilogram (minimum 0.01).'
                   : 'Positive amount per unit (minimum 0.01).'
               }
+              error={priceFieldError ?? undefined}
             >
               {(controlProps) => (
                 <AmountInput
-                  id={controlProps.id}
-                  aria-describedby={controlProps['aria-describedby']}
+                  key={product.code}
+                  {...controlProps}
                   valueMinor={priceCents}
-                  onChangeMinor={setPriceCents}
+                  onChangeMinor={(next) => {
+                    setPriceCents(next);
+                    if (next !== null) {
+                      setPriceFieldError(null);
+                    }
+                  }}
+                  onValidityChange={(valid) => {
+                    setPriceDraftValid(valid);
+                    if (valid) {
+                      setPriceFieldError(null);
+                    }
+                  }}
                   placeholder="0.00"
                   disabled={submitting}
                 />
@@ -187,25 +302,39 @@ export function UpdateProductPriceDialog({
 export interface ChangeOfferStatusDialogProps {
   readonly api: MerchandisingApiClient;
   readonly product: CatalogueProductItem | null;
+  readonly returnFocusTo?: HTMLElement | null;
   readonly onClose: () => void;
   readonly onOfferStatusChanged: (announcement: string) => void | Promise<void>;
+  readonly onSessionExpired?: () => void | Promise<void>;
+  readonly onCsrfRejected?: () => Promise<CsrfResyncOutcome>;
 }
 
 export function ChangeOfferStatusDialog({
   api,
   product,
+  returnFocusTo,
   onClose,
   onOfferStatusChanged,
+  onSessionExpired,
+  onCsrfRejected,
 }: ChangeOfferStatusDialogProps) {
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<StructuredProblem | null>(null);
   const idempotencyRef = useRef(createIdempotencyKeyTracker());
+  const submissionEpochRef = useRef(0);
+  const lastProductCodeRef = useRef<string | null>(null);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    submissionEpochRef.current += 1;
+    if (product) {
+      lastProductCodeRef.current = product.code;
+      lastTriggerRef.current = returnFocusTo ?? null;
+    }
     setProblem(null);
     setSubmitting(false);
     idempotencyRef.current.markSettled();
-  }, [product]);
+  }, [product, returnFocusTo]);
 
   const targetStatus: OfferStatus =
     product?.offer_status === 'on-offer' ? 'withdrawn' : 'on-offer';
@@ -216,6 +345,7 @@ export function ChangeOfferStatusDialog({
     }
     const fingerprint = `changeOfferStatus:${product.code}:${targetStatus}`;
     const idempotencyKey = idempotencyRef.current.acquire(fingerprint);
+    const epoch = ++submissionEpochRef.current;
 
     setSubmitting(true);
     setProblem(null);
@@ -225,6 +355,9 @@ export function ChangeOfferStatusDialog({
         { offer_status: targetStatus },
         idempotencyKey,
       );
+      if (epoch !== submissionEpochRef.current) {
+        return;
+      }
       idempotencyRef.current.markSettled();
       onClose();
       const message =
@@ -233,7 +366,36 @@ export function ChangeOfferStatusDialog({
           : `Product ${confirmed.product_code} returned to offer.`;
       await onOfferStatusChanged(message);
     } catch (err) {
+      if (epoch !== submissionEpochRef.current) {
+        return;
+      }
       const nextProblem = toStructuredProblem(err);
+      if (nextProblem.status === 401 || nextProblem.code === 'not-authenticated') {
+        idempotencyRef.current.markSettled();
+        onClose();
+        await onSessionExpired?.();
+        return;
+      }
+      if (nextProblem.status === 403 && nextProblem.code === 'csrf-rejected' && onCsrfRejected) {
+        idempotencyRef.current.markTransientFailure();
+        const syncOutcome = await onCsrfRejected();
+        if (epoch !== submissionEpochRef.current) {
+          return;
+        }
+        if (syncOutcome === 'expired') {
+          onClose();
+          return;
+        }
+        if (syncOutcome === 'resynced') {
+          setProblem({
+            ...nextProblem,
+            title: 'Session security token synchronized',
+            detail:
+              'Your session security token was refreshed from the active session. Retry changing offer status now.',
+          });
+          return;
+        }
+      }
       if (isTransientRetryableStatus(nextProblem.status)) {
         idempotencyRef.current.markTransientFailure();
       } else {
@@ -241,7 +403,9 @@ export function ChangeOfferStatusDialog({
       }
       setProblem(nextProblem);
     } finally {
-      setSubmitting(false);
+      if (epoch === submissionEpochRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -249,12 +413,36 @@ export function ChangeOfferStatusDialog({
     <Dialog
       open={product !== null}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) {
+        if (!nextOpen && !submitting) {
           onClose();
         }
       }}
     >
-      <DialogContent>
+      <DialogContent
+        onEscapeKeyDown={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+        onPointerDownOutside={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+        onInteractOutside={(event) => {
+          if (submitting) {
+            event.preventDefault();
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const code = lastProductCodeRef.current;
+          restoreControlledDialogFocus(
+            lastTriggerRef.current,
+            code ? [`Withdraw ${code} from offer`, `Return to offer for ${code}`] : [],
+          );
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {product
@@ -277,7 +465,7 @@ export function ChangeOfferStatusDialog({
             problem={problem}
             heading="Unable to change offer status"
             onRetry={
-              isTransientRetryableStatus(problem.status)
+              isTransientRetryableStatus(problem.status) || problem.code === 'csrf-rejected'
                 ? () => {
                     void submitOfferChange();
                   }

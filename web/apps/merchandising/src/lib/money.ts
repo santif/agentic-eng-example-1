@@ -5,11 +5,11 @@ export type OfferStatus = 'on-offer' | 'withdrawn';
 
 /**
  * Formats integer price cents into an exact two-decimal amount string (`201` -> `"2.01"`),
- * rejecting non-finite or non-safe-integer inputs without IEEE-754 float drift.
+ * guarding `Number.isSafeInteger` without throwing unhandled exceptions on out-of-range inputs.
  */
 export function formatCentsDecimal(priceCents: number): string {
-  if (!Number.isSafeInteger(priceCents)) {
-    throw new RangeError(`Expected safe integer cents, received ${String(priceCents)}.`);
+  if (!Number.isSafeInteger(priceCents) || priceCents < 0) {
+    return '—';
   }
   return formatMinorUnitsToDecimal(priceCents, 2);
 }

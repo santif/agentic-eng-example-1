@@ -1119,15 +1119,15 @@ impl GherkinPurityLinter {
             )
             .expect("valid http endpoint regex"),
             explicit_http_status_re: Regex::new(
-                r"(?i)(?:\bHTTP(?:/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|\bstatus(?:\s+code)?\s*:?\s*[1-5]\d{2}\b|\b(?:responds?(?:\s+with)?|responded(?:\s+with)?)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b|\b(?:returns?|returned)\s+(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:with|because|when|if|due\s+to)\b)",
+                r"(?i)(?:\bHTTP(?:/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|\bstatus(?:\s+code)?\s*:?\s*[1-5]\d{2}\b|\b(?:responds?(?:\s+with)?|responded(?:\s+with)?|answers?\s+with|answered\s+with)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b|\b(?:answers?|answered|fails?(?:\s+with)?|failed(?:\s+with)?)\s+(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b|\b(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:refusals?|rejections?|errors?|responses?|status(?:es)?|problems?|codes?)\b|\b(?:returns?|returned)\s+(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:with|because|when|if|due\s+to)\b)",
             )
             .expect("valid explicit http status regex"),
             verb_http_status_re: Regex::new(
-                r"(?i)\b(?:returns?|returned)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b",
+                r"(?i)\b(?:returns?|returned|answers?|answered)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b",
             )
             .expect("valid verb http status regex"),
             verb_http_trailing_re: Regex::new(
-                r#"(?i)^\s*(?:$|[,.;:!?)}\]"']|(?:(?:with|because(?:\s+of)?)\s+(?:an?\s+|the\s+)?)?(?:status|responses?|errors?|codes?|http|refusals?|problems?|payloads?|bod(?:y|ies)|headers?|json|ok|created|accepted|no\s+content|bad\s+request|unauthorized|forbidden|not\s+found|method\s+not\s+allowed|conflict|gone|precondition|unsupported|unprocessable|too\s+many|internal|bad\s+gateway|unavailable|gateway\s+timeout)\b)"#,
+                r#"(?i)^\s*(?:$|[,.;:!?)}\]"']|(?:(?:with|because(?:\s+of)?)\s+(?:an?\s+|the\s+)?)?(?:status|responses?|errors?|codes?|http|refusals?|rejections?|problems?|payloads?|bod(?:y|ies)|headers?|json|ok|created|accepted|no\s+content|bad\s+request|unauthorized|forbidden|not\s+found|method\s+not\s+allowed|conflict|gone|precondition|unsupported|unprocessable|too\s+many|internal|bad\s+gateway|unavailable|gateway\s+timeout)\b)"#,
             )
             .expect("valid verb http trailing regex"),
             wire_header_media_re: Regex::new(

@@ -68,8 +68,12 @@ const REFUSAL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'not-authenticated': 'Your session is not authenticated or the supplied credential could not be verified.',
   'not-authorised': 'This credential does not hold the merchandiser role required for catalogue administration.',
   'csrf-rejected': 'Session security token check failed. Refresh your session and try again.',
+  'route-not-found': 'The requested gateway route does not exist.',
+  'method-not-allowed': 'The HTTP method is not supported on this gateway route.',
+  'unsupported-media-type': 'Request payload must be encoded as JSON.',
   'request-unreadable': 'The request payload or query parameters could not be decoded.',
   'request-identifier-blank': 'A non-empty request identifier is required for mutating commands.',
+  'requester-not-identified': 'Authenticated requester identity could not be verified by the service.',
   'request-identifier-conflict': 'This request identifier was already committed with different product details.',
   'product-code-blank': 'Product code cannot be blank and must contain at least one visible character.',
   'product-name-blank': 'Product name cannot be blank and must contain at least one visible character.',
@@ -87,6 +91,7 @@ const REFUSAL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'upstream-timeout': 'Catalogue upstream service timed out before responding.',
   'authentication-unavailable': 'Authentication verification service is temporarily unavailable.',
   'session-unavailable': 'Session store is temporarily unavailable.',
+  'rate-limit-unavailable': 'Gateway rate-limiting store is temporarily unavailable.',
 };
 
 export function toStructuredProblem(error: unknown): StructuredProblem {
@@ -182,8 +187,15 @@ export function createMerchandisingApiClient(baseUrl?: string): MerchandisingApi
       return session;
     },
     async deleteBffSession(): Promise<void> {
-      await http.delete<void>('/auth/session');
-      csrfToken = null;
+      try {
+        await http.delete<void>('/auth/session');
+        csrfToken = null;
+      } catch (err) {
+        if (isProblemError(err) && err.problem.status === 401) {
+          csrfToken = null;
+        }
+        throw err;
+      }
     },
     async listCatalogueProducts(
       params?: ListCatalogueProductsParams,

@@ -32,7 +32,8 @@ FROM base-src AS build-prod
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/workspace/target-prod \
-    CARGO_TARGET_DIR=/workspace/target-prod \
+    find kit services \( -name '*.rs' -o -name 'Cargo.toml' \) -exec touch {} + \
+    && CARGO_TARGET_DIR=/workspace/target-prod \
     cargo build --release --locked \
       --bin migrator \
       --bin outbox-relay \
@@ -66,7 +67,8 @@ FROM base-src AS build-dev
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/workspace/target-dev \
-    CARGO_TARGET_DIR=/workspace/target-dev \
+    find kit services \( -name '*.rs' -o -name 'Cargo.toml' \) -exec touch {} + \
+    && CARGO_TARGET_DIR=/workspace/target-dev \
     cargo build --profile dev-image --locked \
       --features shop-runtime/dev-clock,ops/dev-clock \
       --bin migrator \
@@ -102,10 +104,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM ${DISTROLESS_IMAGE} AS dev-service
 ARG BIN
 COPY --from=build-dev /out/dev/${BIN} /usr/local/bin/service
-COPY --from=build-web /out/static/merchandising /srv/static/merchandising
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/service"]
+
+# Merchandising BFF dev target (layers compiled SPA bundle without coupling the other 19 Rust dev containers to build-web)
+FROM dev-service AS dev-merchandising-bff
+COPY --from=build-web /out/static/merchandising /srv/static/merchandising
+ENV STATIC_DIR=/srv/static/merchandising
 
 # --- 18 explicit distroless production image targets ---
 FROM ${DISTROLESS_IMAGE} AS migrator
