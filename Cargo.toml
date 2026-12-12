@@ -31,6 +31,7 @@ members = [
     "services/bins/migrator",
     "services/bins/outbox-relay",
     "services/bins/gateways",
+    "services/bins/bffs",
     "services/bins/ordering-api",
     "services/bins/ordering-worker",
     "services/bins/billing-api",

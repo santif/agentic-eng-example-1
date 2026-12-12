@@ -1,12 +1,13 @@
 //! Centralized contract golden-sample round-trip coverage test enforcing 100% coverage of
 //! `contracts/samples/manifest.json`, domain-to-DTO response projections, full consumer field
 //! assertions, shared fixture parity (`tests/fixtures/*.json`), and HTTP structural boundary checks.
-//! @implements ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0011
+//! @implements UC-014, UC-015, UC-016, UC-017, ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0011, ADR-0013
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Router;
@@ -40,13 +41,21 @@ use ordering_domain::order::{
     CancelRefusal, LineRefundRefusal, Order, OrderLine, OrderStage, OrderingEvent,
     PlacementRefusal, PlacementViolation,
 };
+use ordering_domain::queries::{
+    CatalogueProductView, CatalogueProductsQuery, CustomerOrdersQuery, OfferedCatalogueQuery,
+    OfferedProductView, OrderSummary, PageResult as OrdPageResult, browse_offered_catalogue,
+    list_catalogue_products, list_customer_orders,
+};
 use ordering_domain::types::{
     CancellationReason, DeliveryAddress, FailureReason as OrdFailureReason, HistoryEntry,
     OfferStatus, PaymentDisplayStatus, PaymentFacts, PickedQuantity, Product, RefundCause,
     RefundReason, RefundRecord, RefundStage, RequestedQuantity, SellingMethod,
 };
 use ordering_infra::messaging::events_dto as ord_events;
-use ordering_presentation::dto::{OrderViewResponse, PlaceOrderRequest, PlacedOrderResponse};
+use ordering_presentation::dto::{
+    CatalogueProductsResponse, CustomerOrdersResponse, OfferedCatalogueResponse, OrderViewResponse,
+    PlaceOrderRequest, PlacedOrderResponse,
+};
 use ordering_presentation::refusals as ord_refusals;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -55,13 +64,19 @@ use shipping_application::ports::{
     IncomingEvent as ShpIncomingEvent, RequestRecord as ShpRequestRecord, ShippingStore, ShippingTx,
 };
 use shipping_application::use_cases::{PickFailureRefusal, ShippingService};
+use shipping_domain::queries::{
+    CarrierShipmentSummary, CarrierShipmentsQuery, PageResult as ShpPageResult,
+    list_carrier_shipments,
+};
 use shipping_domain::shipment::{
     self, DeliveryAddress as ShpAddress, FailureReason as ShpFailureReason, PickRefusal,
     PickingProblem, PickingViolation, Quantity, SellingMethod as ShpSellingMethod, ShipmentLine,
-    ShippingEscalation, ShippingEvent,
+    ShipmentStage, ShippingEscalation, ShippingEvent,
 };
 use shipping_infra::messaging::events_dto as shp_events;
-use shipping_presentation::dto::{PickingListResponse, PickingResultRequest};
+use shipping_presentation::dto::{
+    CarrierShipmentsResponse, PickingListResponse, PickingResultRequest,
+};
 use shipping_presentation::refusals as shp_refusals;
 use tower::ServiceExt;
 use workflow::{CommitError, Failure};
@@ -1068,6 +1083,148 @@ fn verify_internal_http_samples() -> Vec<String> {
     let f_pick_req = "http/shipping-picking-result-request.json";
     assert_dto_roundtrip::<PickingResultRequest>(f_pick_req);
 
+    // UC-014, UC-015 (full + page 1 with deterministic cursor), UC-016, UC-017 domain -> DTO projections
+    let f_cat_offered = "http/ordering-offered-catalogue.json";
+    let offered_catalogue_products = vec![
+        Product {
+            code: "PEAR-CONF".to_owned(),
+            version: 1,
+            name: "Conference pears".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            price_cents: 201,
+            offer_status: OfferStatus::OnOffer,
+        },
+        Product {
+            code: "APPL-GALA".to_owned(),
+            version: 1,
+            name: "Gala apples".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            price_cents: 201,
+            offer_status: OfferStatus::OnOffer,
+        },
+        Product {
+            code: "OIL-OLIV-1L".to_owned(),
+            version: 1,
+            name: "Olive oil, 1 litre".to_owned(),
+            selling_method: SellingMethod::Unit,
+            price_cents: 890,
+            offer_status: OfferStatus::OnOffer,
+        },
+        Product {
+            code: "BERRY-WDRN".to_owned(),
+            version: 1,
+            name: "Withdrawn berries".to_owned(),
+            selling_method: SellingMethod::Unit,
+            price_cents: 550,
+            offer_status: OfferStatus::Withdrawn,
+        },
+    ];
+    let q_uc014 = OfferedCatalogueQuery::validate(None, None, None, None, None).unwrap();
+    let res_uc014 = OfferedCatalogueResponse::from(browse_offered_catalogue(
+        &offered_catalogue_products,
+        &q_uc014,
+    ));
+    assert_eq!(
+        serde_json::to_value(res_uc014).unwrap(),
+        read_sample(f_cat_offered).1
+    );
+
+    let f_cat_products = "http/ordering-catalogue-products.json";
+    let f_cat_products_p1 = "http/ordering-catalogue-products-page-1.json";
+    let merch_products = vec![
+        Product {
+            code: "PEAR-CONF".to_owned(),
+            version: 1,
+            name: "Conference pears".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            price_cents: 201,
+            offer_status: OfferStatus::OnOffer,
+        },
+        Product {
+            code: "APPL-GALA".to_owned(),
+            version: 2,
+            name: "Gala apples".to_owned(),
+            selling_method: SellingMethod::Weighed,
+            price_cents: 201,
+            offer_status: OfferStatus::Withdrawn,
+        },
+        Product {
+            code: "OIL-OLIV-1L".to_owned(),
+            version: 1,
+            name: "Olive oil, 1 litre".to_owned(),
+            selling_method: SellingMethod::Unit,
+            price_cents: 890,
+            offer_status: OfferStatus::OnOffer,
+        },
+    ];
+    let q_uc015_all = CatalogueProductsQuery::validate(None, None, None, None, None, None).unwrap();
+    let res_uc015_all =
+        CatalogueProductsResponse::from(list_catalogue_products(&merch_products, &q_uc015_all));
+    assert_eq!(
+        serde_json::to_value(res_uc015_all).unwrap(),
+        read_sample(f_cat_products).1
+    );
+
+    let q_uc015_p1 =
+        CatalogueProductsQuery::validate(None, None, None, None, Some("2"), None).unwrap();
+    let res_uc015_p1 =
+        CatalogueProductsResponse::from(list_catalogue_products(&merch_products, &q_uc015_p1));
+    assert_eq!(
+        serde_json::to_value(res_uc015_p1).unwrap(),
+        read_sample(f_cat_products_p1).1
+    );
+
+    let f_cust_orders = "http/ordering-customer-orders.json";
+    let mut order_o1002 = domain_delivered.clone();
+    order_o1002.order_number = "O-1002".to_owned();
+    order_o1002.placed_at = ts("2026-03-02T11:30:00Z");
+    order_o1002.delivery_date = NaiveDate::parse_from_str("2026-03-05", "%Y-%m-%d").unwrap();
+    order_o1002.order_cut_off = ts("2026-03-04T20:00:00Z");
+    order_o1002.lines.truncate(2);
+    order_o1002.estimated_total_cents = 2270;
+    order_o1002.maximum_total_cents = 2290;
+    order_o1002.stage = OrderStage::Confirmed {
+        confirmed_at: ts("2026-03-02T11:31:00Z"),
+    };
+    order_o1002.payment.status = PaymentDisplayStatus::Authorized;
+    let q_uc016 = CustomerOrdersQuery::validate("CUST-1", None, None, None, None, None).unwrap();
+    let res_uc016 = CustomerOrdersResponse::from(list_customer_orders(
+        &[domain_delivered.clone(), order_o1002],
+        &q_uc016,
+        ts("2026-03-04T12:00:00Z"),
+    ));
+    assert_eq!(
+        serde_json::to_value(res_uc016).unwrap(),
+        read_sample(f_cust_orders).1
+    );
+
+    let f_carrier_shipments = "http/shipping-carrier-shipments.json";
+    let mut shp_o1001 = domain_shipment.clone();
+    shp_o1001.stage = ShipmentStage::Dispatched {
+        picked_at: ts("2026-03-04T06:00:00Z"),
+        carrier_id: "CARR-1".to_owned(),
+        tracking_number: "TRK-1001".to_owned(),
+        handed_over_at: ts("2026-03-04T07:30:00Z"),
+        dispatch_recorded_at: ts("2026-03-04T07:30:00Z"),
+    };
+    let mut shp_o1002 = domain_shipment.clone();
+    shp_o1002.order_number = "O-1002".to_owned();
+    shp_o1002.delivery_date = NaiveDate::parse_from_str("2026-03-05", "%Y-%m-%d").unwrap();
+    shp_o1002.order_cut_off = ts("2026-03-04T20:00:00Z");
+    shp_o1002.delivery_note = None;
+    shp_o1002.lines.truncate(2);
+    shp_o1002.stage = ShipmentStage::Picked {
+        picked_at: ts("2026-03-04T21:00:00Z"),
+    };
+    let q_uc017 =
+        CarrierShipmentsQuery::validate("CARR-1", None, None, None, None, None, None).unwrap();
+    let res_uc017 =
+        CarrierShipmentsResponse::from(list_carrier_shipments(&[shp_o1002, shp_o1001], &q_uc017));
+    assert_eq!(
+        serde_json::to_value(res_uc017).unwrap(),
+        read_sample(f_carrier_shipments).1
+    );
+
     vec![
         f_place,
         f_place_note,
@@ -1076,10 +1233,15 @@ fn verify_internal_http_samples() -> Vec<String> {
         f_placed_note,
         f_view,
         f_view_note,
+        f_cat_offered,
+        f_cat_products,
+        f_cat_products_p1,
+        f_cust_orders,
         f_attempt,
         f_pick_list,
         f_pick_list_note,
         f_pick_req,
+        f_carrier_shipments,
     ]
     .into_iter()
     .map(ToOwned::to_owned)
@@ -1117,6 +1279,30 @@ impl OrderingStore for StubOrdStore {
     }
     async fn read_order(&self, _: &str) -> Result<Option<Order>, CommitError> {
         Ok(None)
+    }
+    async fn query_offered_catalogue(
+        &self,
+        query: &OfferedCatalogueQuery,
+    ) -> Result<OrdPageResult<OfferedProductView>, CommitError> {
+        let products: Vec<Product> = self.0.lock().unwrap().values().cloned().collect();
+        Ok(browse_offered_catalogue(&products, query))
+    }
+    async fn query_catalogue_products(
+        &self,
+        query: &CatalogueProductsQuery,
+    ) -> Result<OrdPageResult<CatalogueProductView>, CommitError> {
+        let products: Vec<Product> = self.0.lock().unwrap().values().cloned().collect();
+        Ok(list_catalogue_products(&products, query))
+    }
+    async fn query_customer_orders(
+        &self,
+        _: &CustomerOrdersQuery,
+        _: DateTime<Utc>,
+    ) -> Result<OrdPageResult<OrderSummary>, CommitError> {
+        Ok(OrdPageResult {
+            items: Vec::new(),
+            next_cursor: None,
+        })
     }
 }
 
@@ -1294,6 +1480,15 @@ impl ShippingStore for StubShpStore {
         _: DateTime<Utc>,
     ) -> Result<Vec<shipment::Shipment>, CommitError> {
         Ok(Vec::new())
+    }
+    async fn query_carrier_shipments(
+        &self,
+        _: &CarrierShipmentsQuery,
+    ) -> Result<ShpPageResult<CarrierShipmentSummary>, CommitError> {
+        Ok(ShpPageResult {
+            items: Vec::new(),
+            next_cursor: None,
+        })
     }
 }
 
@@ -1528,6 +1723,104 @@ async fn verify_refusal_samples() -> Vec<String> {
     )
     .await;
 
+    let resp_limit_oob = send_raw(
+        &app,
+        Method::GET,
+        "/ordering/catalogue?limit=0",
+        &[("x-customer-id", "CUST-1")],
+        "",
+    )
+    .await;
+    let resp_cursor_invalid = send_raw(
+        &app,
+        Method::GET,
+        "/ordering/catalogue?cursor=not-a-valid-cursor",
+        &[("x-customer-id", "CUST-1")],
+        "",
+    )
+    .await;
+    let resp_sort_unknown = send_raw(
+        &app,
+        Method::GET,
+        "/ordering/catalogue?sort=newest",
+        &[("x-customer-id", "CUST-1")],
+        "",
+    )
+    .await;
+    let resp_order_stage_unknown = send_raw(
+        &app,
+        Method::GET,
+        "/ordering/orders?stage=shipped",
+        &[("x-customer-id", "CUST-1")],
+        "",
+    )
+    .await;
+    let resp_shipment_stage_unknown = send_raw(
+        &app,
+        Method::GET,
+        "/shipping/shipments?stage=awaiting-picking",
+        &[("x-carrier-id", "CARR-1")],
+        "",
+    )
+    .await;
+    let resp_delivery_date_invalid = send_raw(
+        &app,
+        Method::GET,
+        "/shipping/shipments?delivery_date=2026-02-30",
+        &[("x-carrier-id", "CARR-1")],
+        "",
+    )
+    .await;
+
+    // Trigger 403 csrf-rejected through the real declarative BFF router parsed from contracts/bff.yaml
+    let edge_yaml = fs::read_to_string(repo_root().join("contracts/edge.yaml")).unwrap();
+    let bff_yaml = fs::read_to_string(repo_root().join("contracts/bff.yaml")).unwrap();
+    let edge_policy = edgekit::EdgePolicy::from_yaml(&edge_yaml).unwrap();
+    let bff_policy = edgekit::bff::BffPolicy::from_yaml(&bff_yaml).unwrap();
+    let storefront_portal = bff_policy
+        .resolve_portal("storefront-bff", &edge_policy)
+        .unwrap();
+    let mut bff_upstreams = BTreeMap::new();
+    bff_upstreams.insert("ordering".to_owned(), "http://127.0.0.1:9".to_owned());
+    bff_upstreams.insert("billing".to_owned(), "http://127.0.0.1:9".to_owned());
+    let bff_app = edgekit::bff::bff_router(
+        edgekit::bff::BffState::new(
+            storefront_portal,
+            bff_upstreams,
+            Duration::from_secs(2),
+            &edge_policy,
+            edgekit::JwtVerifierConfig {
+                algorithm: jsonwebtoken::Algorithm::HS256,
+                key_source: edgekit::JwtKeySource::Static(jsonwebtoken::DecodingKey::from_secret(
+                    b"sample-secret",
+                )),
+                issuer: None,
+                audience: None,
+                role_claim: "role".to_owned(),
+            },
+            Arc::new(edgekit::bff::InMemorySessionBackend::new()),
+            None,
+            edgekit::bff::BffRuntimeOptions {
+                cookie_secure: false,
+                dev_auth_token_exchange: true,
+                ..edgekit::bff::BffRuntimeOptions::default()
+            },
+        )
+        .unwrap(),
+        httpkit::always_ready(),
+    );
+    let resp_csrf_rejected = send_raw(
+        &bff_app,
+        Method::POST,
+        "/auth/session",
+        &[
+            ("content-type", "application/json"),
+            ("sec-fetch-site", "cross-site"),
+        ],
+        r#"{"token":"dummy"}"#,
+    )
+    .await;
+
     let cases: Vec<(&str, StatusCode, Response)> = vec![
         (
             "http/refusal-request-unreadable.json",
@@ -1602,6 +1895,41 @@ async fn verify_refusal_samples() -> Vec<String> {
                     line_position: 2,
                 }]),
             ))),
+        ),
+        (
+            "http/refusal-page-limit-out-of-bounds.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            resp_limit_oob,
+        ),
+        (
+            "http/refusal-cursor-invalid.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            resp_cursor_invalid,
+        ),
+        (
+            "http/refusal-sort-order-unknown.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            resp_sort_unknown,
+        ),
+        (
+            "http/refusal-order-stage-unknown.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            resp_order_stage_unknown,
+        ),
+        (
+            "http/refusal-shipment-stage-unknown.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            resp_shipment_stage_unknown,
+        ),
+        (
+            "http/refusal-delivery-date-invalid.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            resp_delivery_date_invalid,
+        ),
+        (
+            "http/refusal-csrf-rejected.json",
+            StatusCode::FORBIDDEN,
+            resp_csrf_rejected,
         ),
     ];
 

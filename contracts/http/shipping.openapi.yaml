@@ -23,6 +23,39 @@ paths:
         "503":
           description: "Shipping unavailable."
 
+  /shipping/shipments:
+    get:
+      operationId: listCarrierShipments
+      x-spec-use-case: "UC-017"
+      x-spec-refusals:
+        - "requester-not-identified"
+        - "page-limit-out-of-bounds"
+        - "shipment-stage-unknown"
+        - "delivery-date-invalid"
+        - "sort-order-unknown"
+        - "cursor-invalid"
+        - "shipping-unavailable"
+      parameters:
+        - $ref: "#/components/parameters/SearchQuery"
+        - $ref: "#/components/parameters/CarrierShipmentStageFilter"
+        - $ref: "#/components/parameters/DeliveryDateFilter"
+        - $ref: "#/components/parameters/CarrierShipmentSort"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: "Paginated carrier-eligible shipments (picked shipments plus post-dispatch shipments owned by the authenticated carrier)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CarrierShipmentListResponse"
+        "401":
+          description: "Requester not identified."
+        "422":
+          description: "Invalid page limit, shipment stage filter, delivery date filter, sort order, or continuation cursor."
+        "503":
+          description: "Shipping unavailable."
+
   /shipping/shipments/{order_number}/picking-result:
     put:
       operationId: pickShipment
@@ -176,6 +209,39 @@ components:
       in: path
       required: true
       schema: { type: string }
+    SearchQuery:
+      name: "q"
+      in: query
+      required: false
+      schema: { type: string }
+    CarrierShipmentStageFilter:
+      name: "stage"
+      in: query
+      required: false
+      schema: { type: string }
+    DeliveryDateFilter:
+      name: "delivery_date"
+      in: query
+      required: false
+      schema: { type: string }
+    CarrierShipmentSort:
+      name: "sort"
+      in: query
+      required: false
+      schema: { type: string }
+    PageLimit:
+      name: "limit"
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+    PageCursor:
+      name: "cursor"
+      in: query
+      required: false
+      schema: { type: string }
   schemas:
     # Structural request schemas (types only; invalid values return 422)
     RequestQuantity:
@@ -297,3 +363,61 @@ components:
       properties:
         order_number: { type: string, minLength: 1 }
         shipment_stage: { type: string, enum: ["delivered", "delivery-failed"] }
+    ShipmentAddress:
+      type: object
+      required: ["recipient_name", "street_and_number", "city", "postcode"]
+      additionalProperties: false
+      properties:
+        recipient_name: { type: string, minLength: 1 }
+        street_and_number: { type: string, minLength: 1 }
+        city: { type: string, minLength: 1 }
+        postcode: { type: string, minLength: 1 }
+    CarrierShipmentSummaryItem:
+      type: object
+      required:
+        - "order_number"
+        - "shipment_stage"
+        - "delivery_date"
+        - "order_cut_off"
+        - "delivery_address"
+        - "line_count"
+      additionalProperties: false
+      properties:
+        order_number: { type: string, minLength: 1 }
+        shipment_stage:
+          type: string
+          enum: ["picked", "dispatched", "delivered", "delivery-failed"]
+        delivery_date:
+          type: string
+          format: date
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        order_cut_off:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        delivery_address: { $ref: "#/components/schemas/ShipmentAddress" }
+        delivery_note: { type: string, minLength: 1, maxLength: 200 }
+        line_count: { type: integer, minimum: 1 }
+        carrier_id: { type: string, minLength: 1 }
+        tracking_number: { type: string, minLength: 1, maxLength: 64 }
+        handed_over_at:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        delivered_at:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        failure_reason:
+          type: string
+          enum: ["recipient-absent", "parcel-damaged", "parcel-lost"]
+    CarrierShipmentListResponse:
+      type: object
+      required: ["shipments", "next_cursor"]
+      additionalProperties: false
+      properties:
+        shipments:
+          type: array
+          items: { $ref: "#/components/schemas/CarrierShipmentSummaryItem" }
+        next_cursor:
+          type: ["string", "null"]

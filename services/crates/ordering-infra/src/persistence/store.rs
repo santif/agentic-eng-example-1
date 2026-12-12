@@ -1,5 +1,5 @@
 //! Normalized PostgreSQL store implementing `OrderingStore` and `OrderingTx` over `ordering.*`.
-//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009, ADR-0005
+//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009, BR-GEN-002, BR-GEN-003, BR-GEN-004, BR-ORD-028, BR-ORD-029, BR-ORD-030, ADR-0005
 
 use std::collections::HashMap;
 
@@ -7,6 +7,11 @@ use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use ordering_application::ports::{OrderingStore, OrderingTx, RequestRecord};
 use ordering_domain::order::{Order, OrderLine, OrderStage, OrderingEvent};
+use ordering_domain::queries::{
+    CatalogueCursorBoundary, CatalogueProductView, CatalogueProductsQuery, CatalogueSort,
+    CustomerOrderCursorBoundary, CustomerOrderSort, CustomerOrdersQuery, OfferedCatalogueQuery,
+    OfferedProductView, OrderStageFilter, OrderSummary, PageResult,
+};
 use ordering_domain::types::{
     CancellationReason, DeliveryAddress, FailureReason, HistoryEntry, OfferStatus,
     PaymentDisplayStatus, PaymentFacts, PickedQuantity, Product, RefundCause, RefundReason,
@@ -14,7 +19,7 @@ use ordering_domain::types::{
 };
 use pgkit::{StoreError, classify_sqlx_error};
 use sqlx::postgres::Postgres;
-use sqlx::{FromRow, PgPool, Transaction};
+use sqlx::{FromRow, PgPool, QueryBuilder, Transaction};
 use uuid::Uuid;
 use workflow::CommitError;
 
@@ -60,6 +65,349 @@ impl OrderingStore for PgOrderingStore {
         tx.commit().await?;
         Ok(order)
     }
+
+    async fn query_offered_catalogue(
+        &self,
+        query: &OfferedCatalogueQuery,
+    ) -> Result<PageResult<OfferedProductView>, CommitError> {
+        let products = fetch_catalogue_page(
+            &self.pool,
+            Some(OfferStatus::OnOffer),
+            query.selling_method,
+            query.search.as_deref(),
+            query.sort,
+            query.after.as_ref(),
+            query.limit.get(),
+        )
+        .await?;
+
+        let page_len = query.limit.get();
+        let has_more = products.len() > page_len;
+        let slice = &products[..products.len().min(page_len)];
+        let next_cursor = if has_more {
+            slice
+                .last()
+                .map(|last| query.encode_cursor(&last.code, &last.name, last.price_cents))
+        } else {
+            None
+        };
+        Ok(PageResult {
+            items: slice.iter().map(OfferedProductView::from_product).collect(),
+            next_cursor,
+        })
+    }
+
+    async fn query_catalogue_products(
+        &self,
+        query: &CatalogueProductsQuery,
+    ) -> Result<PageResult<CatalogueProductView>, CommitError> {
+        let products = fetch_catalogue_page(
+            &self.pool,
+            query.offer_status,
+            query.selling_method,
+            query.search.as_deref(),
+            query.sort,
+            query.after.as_ref(),
+            query.limit.get(),
+        )
+        .await?;
+
+        let page_len = query.limit.get();
+        let has_more = products.len() > page_len;
+        let slice = &products[..products.len().min(page_len)];
+        let next_cursor = if has_more {
+            slice
+                .last()
+                .map(|last| query.encode_cursor(&last.code, &last.name, last.price_cents))
+        } else {
+            None
+        };
+        Ok(PageResult {
+            items: slice
+                .iter()
+                .map(CatalogueProductView::from_product)
+                .collect(),
+            next_cursor,
+        })
+    }
+
+    async fn query_customer_orders(
+        &self,
+        query: &CustomerOrdersQuery,
+        now: DateTime<Utc>,
+    ) -> Result<PageResult<OrderSummary>, CommitError> {
+        let mut qb = QueryBuilder::<Postgres>::new(
+            "SELECT o.order_number, o.stage, o.placed_at, o.delivery_date, o.order_cut_off, \
+                    (SELECT COUNT(*) FROM ordering.order_lines l WHERE l.order_number = o.order_number) AS line_count, \
+                    o.delivery_fee_cents, o.estimated_total_cents, o.maximum_total_cents, \
+                    o.final_total_cents, o.authorized_cents, o.settlement \
+             FROM ordering.orders o \
+             WHERE o.customer_id = ",
+        );
+        qb.push_bind(&query.customer_id);
+
+        if let Some(st) = query.stage {
+            qb.push(" AND o.stage = ").push_bind(st.as_str());
+        }
+        if let Some(needle) = query.search.as_deref() {
+            let pat = escape_like_substring(needle);
+            qb.push(" AND LOWER(o.order_number) LIKE ")
+                .push_bind(pat)
+                .push(" ESCAPE '\\'");
+        }
+        if let Some(boundary) = &query.after {
+            match boundary {
+                CustomerOrderCursorBoundary::PlacedAtDesc {
+                    placed_at,
+                    order_number,
+                } => {
+                    qb.push(" AND (o.placed_at < ")
+                        .push_bind(*placed_at)
+                        .push(" OR (o.placed_at = ")
+                        .push_bind(*placed_at)
+                        .push(" AND o.order_number COLLATE \"C\" < ")
+                        .push_bind(order_number)
+                        .push("))");
+                }
+                CustomerOrderCursorBoundary::DeliveryDateAsc {
+                    delivery_date,
+                    order_number,
+                } => {
+                    qb.push(" AND (o.delivery_date > ")
+                        .push_bind(*delivery_date)
+                        .push(" OR (o.delivery_date = ")
+                        .push_bind(*delivery_date)
+                        .push(" AND o.order_number COLLATE \"C\" < ")
+                        .push_bind(order_number)
+                        .push("))");
+                }
+            }
+        }
+
+        match query.sort {
+            CustomerOrderSort::PlacedAtDesc => {
+                qb.push(" ORDER BY o.placed_at DESC, o.order_number COLLATE \"C\" DESC");
+            }
+            CustomerOrderSort::DeliveryDateAsc => {
+                qb.push(" ORDER BY o.delivery_date ASC, o.order_number COLLATE \"C\" DESC");
+            }
+        }
+
+        let page_len = query.limit.get();
+        qb.push(" LIMIT ").push_bind((page_len as i64) + 1);
+
+        let rows = qb
+            .build_query_as::<OrderSummaryRow>()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| classify_sqlx_error(&e))?;
+
+        let mut summaries = Vec::with_capacity(rows.len());
+        for row in rows {
+            summaries.push(hydrate_order_summary(row, now).map_err(map_store_err)?);
+        }
+
+        let has_more = summaries.len() > page_len;
+        if has_more {
+            summaries.truncate(page_len);
+        }
+        let next_cursor = if has_more {
+            summaries.last().map(|last| {
+                query.encode_cursor(&last.order_number, last.placed_at, last.delivery_date)
+            })
+        } else {
+            None
+        };
+
+        Ok(PageResult {
+            items: summaries,
+            next_cursor,
+        })
+    }
+}
+
+#[derive(FromRow)]
+struct OrderSummaryRow {
+    order_number: String,
+    stage: String,
+    placed_at: DateTime<Utc>,
+    delivery_date: NaiveDate,
+    order_cut_off: DateTime<Utc>,
+    line_count: i64,
+    delivery_fee_cents: i64,
+    estimated_total_cents: i64,
+    maximum_total_cents: i64,
+    final_total_cents: Option<i64>,
+    authorized_cents: Option<i64>,
+    settlement: Option<String>,
+}
+
+fn hydrate_order_summary(
+    r: OrderSummaryRow,
+    now: DateTime<Utc>,
+) -> Result<OrderSummary, StoreError> {
+    let Some(stage) = OrderStageFilter::parse(&r.stage) else {
+        return Err(StoreError::CorruptRow {
+            field: "orders.stage",
+            detail: r.stage,
+        });
+    };
+    let payment_status = match r.settlement.as_deref() {
+        Some("captured") => PaymentDisplayStatus::Captured,
+        Some("voided") => PaymentDisplayStatus::Voided,
+        Some(other) => {
+            return Err(StoreError::CorruptRow {
+                field: "orders.settlement",
+                detail: other.to_owned(),
+            });
+        }
+        None => {
+            if r.authorized_cents.is_some() {
+                PaymentDisplayStatus::Authorized
+            } else if stage == OrderStageFilter::Cancelled {
+                PaymentDisplayStatus::ClosedAtZero
+            } else {
+                PaymentDisplayStatus::Open
+            }
+        }
+    };
+    let final_total_cents = match stage {
+        OrderStageFilter::Finalized
+        | OrderStageFilter::Dispatched
+        | OrderStageFilter::Delivered
+        | OrderStageFilter::Undelivered => {
+            Some(req_field(r.final_total_cents, "orders.final_total_cents")?)
+        }
+        OrderStageFilter::AwaitingPayment
+        | OrderStageFilter::Confirmed
+        | OrderStageFilter::Cancelled => None,
+    };
+    let cancellable = now < r.order_cut_off
+        && matches!(
+            stage,
+            OrderStageFilter::AwaitingPayment | OrderStageFilter::Confirmed
+        );
+    let line_count = usize::try_from(r.line_count.max(0)).unwrap_or(0);
+
+    Ok(OrderSummary {
+        order_number: r.order_number,
+        stage,
+        placed_at: r.placed_at,
+        delivery_date: r.delivery_date,
+        order_cut_off: r.order_cut_off,
+        line_count,
+        delivery_fee_cents: r.delivery_fee_cents,
+        estimated_total_cents: r.estimated_total_cents,
+        maximum_total_cents: r.maximum_total_cents,
+        final_total_cents,
+        payment_status,
+        cancellable,
+    })
+}
+
+async fn fetch_catalogue_page(
+    pool: &PgPool,
+    offer_status: Option<OfferStatus>,
+    selling_method: Option<SellingMethod>,
+    search: Option<&str>,
+    sort: CatalogueSort,
+    after: Option<&CatalogueCursorBoundary>,
+    page_len: usize,
+) -> Result<Vec<Product>, CommitError> {
+    let mut qb = QueryBuilder::<Postgres>::new(
+        "SELECT code, version, name, selling_method, price_cents, offer_status \
+         FROM ordering.products WHERE 1 = 1",
+    );
+    if let Some(os) = offer_status {
+        qb.push(" AND offer_status = ").push_bind(os.as_str());
+    }
+    if let Some(sm) = selling_method {
+        qb.push(" AND selling_method = ").push_bind(sm.as_str());
+    }
+    if let Some(needle) = search {
+        let pat = escape_like_substring(needle);
+        qb.push(" AND (LOWER(code) LIKE ")
+            .push_bind(pat.clone())
+            .push(" ESCAPE '\\' OR LOWER(name) LIKE ")
+            .push_bind(pat)
+            .push(" ESCAPE '\\')");
+    }
+    if let Some(boundary) = after {
+        match boundary {
+            CatalogueCursorBoundary::NameAsc { name, code } => {
+                qb.push(" AND (name COLLATE \"C\" > ")
+                    .push_bind(name)
+                    .push(" OR (name COLLATE \"C\" = ")
+                    .push_bind(name)
+                    .push(" AND code COLLATE \"C\" > ")
+                    .push_bind(code)
+                    .push("))");
+            }
+            CatalogueCursorBoundary::CodeAsc { code } => {
+                qb.push(" AND code COLLATE \"C\" > ").push_bind(code);
+            }
+            CatalogueCursorBoundary::PriceAsc { price_cents, code } => {
+                qb.push(" AND (price_cents > ")
+                    .push_bind(*price_cents)
+                    .push(" OR (price_cents = ")
+                    .push_bind(*price_cents)
+                    .push(" AND code COLLATE \"C\" > ")
+                    .push_bind(code)
+                    .push("))");
+            }
+            CatalogueCursorBoundary::PriceDesc { price_cents, code } => {
+                qb.push(" AND (price_cents < ")
+                    .push_bind(*price_cents)
+                    .push(" OR (price_cents = ")
+                    .push_bind(*price_cents)
+                    .push(" AND code COLLATE \"C\" > ")
+                    .push_bind(code)
+                    .push("))");
+            }
+        }
+    }
+
+    match sort {
+        CatalogueSort::NameAsc => {
+            qb.push(" ORDER BY name COLLATE \"C\" ASC, code COLLATE \"C\" ASC");
+        }
+        CatalogueSort::CodeAsc => {
+            qb.push(" ORDER BY code COLLATE \"C\" ASC");
+        }
+        CatalogueSort::PriceAsc => {
+            qb.push(" ORDER BY price_cents ASC, code COLLATE \"C\" ASC");
+        }
+        CatalogueSort::PriceDesc => {
+            qb.push(" ORDER BY price_cents DESC, code COLLATE \"C\" ASC");
+        }
+    }
+
+    qb.push(" LIMIT ").push_bind((page_len as i64) + 1);
+
+    let rows = qb
+        .build_query_as::<ProductRow>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| classify_sqlx_error(&e))?;
+
+    let mut products = Vec::with_capacity(rows.len());
+    for row in rows {
+        products.push(Product::try_from(row).map_err(map_store_err)?);
+    }
+    Ok(products)
+}
+
+fn escape_like_substring(needle_lower: &str) -> String {
+    let mut out = String::with_capacity(needle_lower.len() + 2);
+    out.push('%');
+    for ch in needle_lower.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('%');
+    out
 }
 
 #[derive(FromRow)]

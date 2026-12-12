@@ -38,6 +38,8 @@ billing-domain = { path = "../billing-domain" }
 billing-infra = { path = "../billing-infra" }
 billing-presentation = { path = "../billing-presentation" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+edgekit = { path = "../../../kit/rust/edgekit" }
+jsonwebtoken = "9"
 mailkit = { path = "../../../kit/rust/mailkit" }
 notifications-application = { path = "../notifications-application" }
 notifications-domain = { path = "../notifications-domain" }

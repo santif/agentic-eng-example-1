@@ -4,7 +4,7 @@ title: "Ordering requirements"
 description: "This requirement set specifies the functional requirements for product range management, order placement, pricing, cancellation, refunds, and order tracking."
 tags: [ordering, requirement]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 ---
 
 # Requirements
@@ -23,3 +23,6 @@ generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
 | FR-ORD-010 | determine failed-delivery refund entitlement from failure reason and final total and announce [Order Undelivered](../events/ordering.md#order-undelivered) | [ORD-R007](../reactions/ordering.md#ord-r007-record-delivery-failure) | [BR-ORD-020](../rules/br-ord-020-refund-on-failed-delivery.md) |
 | FR-ORD-011 | grant an automated line refund for an eligible delivered line requested within 48 hours of delivery | [UC-009](../use-cases/uc-009-request-a-line-refund.md) | [BR-ORD-021](../rules/br-ord-021-line-refund.md) |
 | FR-ORD-012 | provide each customer a consolidated view of their order (including any supplied delivery note), lines, totals, payment status, shipment status, refunds, and event history | [UC-010](../use-cases/uc-010-track-an-order.md), [ORD-R008](../reactions/ordering.md#ord-r008-record-billing-fact), [ORD-R009](../reactions/ordering.md#ord-r009-record-refund-payout) | [BR-GEN-002](../rules/br-gen-002-own-orders-only.md) |
+| FR-ORD-013 | enable each customer to browse `on offer` catalogue products with optional case-insensitive search, selling-method filtering, deterministic sorting, and cursor pagination while excluding `withdrawn` products | [UC-014](../use-cases/uc-014-browse-the-offered-catalogue.md) | [BR-ORD-028](../rules/br-ord-028-customer-catalogue-offer-visibility.md), [BR-ORD-029](../rules/br-ord-029-catalogue-query-filtering-and-sort-order.md), [BR-GEN-003](../rules/br-gen-003-list-page-size-bounds.md), [BR-GEN-004](../rules/br-gen-004-list-cursor-continuation.md) |
+| FR-ORD-014 | enable each merchandiser to list full-catalogue products across `on offer` and `withdrawn` with optional case-insensitive search, offer-status and selling-method filters, deterministic sorting, and cursor pagination | [UC-015](../use-cases/uc-015-list-catalogue-products.md) | [BR-ORD-029](../rules/br-ord-029-catalogue-query-filtering-and-sort-order.md), [BR-GEN-003](../rules/br-gen-003-list-page-size-bounds.md), [BR-GEN-004](../rules/br-gen-004-list-cursor-continuation.md) |
+| FR-ORD-015 | provide each customer a filtered, deterministically sorted, cursor-paginated summary list of orders placed exclusively by that customer, including totals, displayed payment status, and cancellation eligibility | [UC-016](../use-cases/uc-016-list-customer-orders.md) | [BR-GEN-002](../rules/br-gen-002-own-orders-only.md), [BR-ORD-030](../rules/br-ord-030-customer-order-list-filtering-and-sort-order.md), [BR-GEN-003](../rules/br-gen-003-list-page-size-bounds.md), [BR-GEN-004](../rules/br-gen-004-list-cursor-continuation.md) |

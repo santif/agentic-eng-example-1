@@ -1,0 +1,32 @@
+{
+  "orders": [
+    {
+      "order_number": "O-1002",
+      "stage": "confirmed",
+      "placed_at": "2026-03-02T11:30:00Z",
+      "delivery_date": "2026-03-05",
+      "order_cut_off": "2026-03-04T20:00:00Z",
+      "line_count": 2,
+      "delivery_fee_cents": 490,
+      "estimated_total_cents": 2270,
+      "maximum_total_cents": 2290,
+      "payment_status": "authorized",
+      "cancellable": true
+    },
+    {
+      "order_number": "O-1001",
+      "stage": "delivered",
+      "placed_at": "2026-03-02T10:15:00Z",
+      "delivery_date": "2026-03-04",
+      "order_cut_off": "2026-03-03T20:00:00Z",
+      "line_count": 3,
+      "delivery_fee_cents": 490,
+      "estimated_total_cents": 2471,
+      "maximum_total_cents": 2491,
+      "final_total_cents": 2379,
+      "payment_status": "captured",
+      "cancellable": false
+    }
+  ],
+  "next_cursor": null
+}

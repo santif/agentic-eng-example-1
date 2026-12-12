@@ -1,8 +1,9 @@
 //! Shipping HTTP request and response DTOs matching `contracts/http/shipping.openapi.yaml`.
-//! @implements UC-005, UC-006, UC-007, UC-008
+//! @implements UC-005, UC-006, UC-007, UC-008, UC-017
 
 use serde::{Deserialize, Serialize};
 use shipping_application::use_cases::DispatchConfirmation;
+use shipping_domain::queries::{CarrierShipmentSummary, PageResult};
 use shipping_domain::shipment::{PickLineInput, Quantity, Shipment};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +168,76 @@ impl From<DispatchConfirmation> for DispatchConfirmationResponse {
 pub struct DeliveryConfirmationResponse {
     pub order_number: String,
     pub shipment_stage: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShipmentAddressDto {
+    pub recipient_name: String,
+    pub street_and_number: String,
+    pub city: String,
+    pub postcode: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CarrierShipmentSummaryDto {
+    pub order_number: String,
+    pub shipment_stage: String,
+    pub delivery_date: String,
+    pub order_cut_off: String,
+    pub delivery_address: ShipmentAddressDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_note: Option<String>,
+    pub line_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrier_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracking_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handed_over_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CarrierShipmentsResponse {
+    pub shipments: Vec<CarrierShipmentSummaryDto>,
+    pub next_cursor: Option<String>,
+}
+
+impl From<PageResult<CarrierShipmentSummary>> for CarrierShipmentsResponse {
+    fn from(page: PageResult<CarrierShipmentSummary>) -> Self {
+        Self {
+            shipments: page
+                .items
+                .into_iter()
+                .map(|s| CarrierShipmentSummaryDto {
+                    order_number: s.order_number,
+                    shipment_stage: s.shipment_stage.as_str().to_owned(),
+                    delivery_date: s.delivery_date.format("%Y-%m-%d").to_string(),
+                    order_cut_off: clock::format_rfc3339_utc(s.order_cut_off),
+                    delivery_address: ShipmentAddressDto {
+                        recipient_name: s.delivery_address.recipient_name,
+                        street_and_number: s.delivery_address.street_and_number,
+                        city: s.delivery_address.city,
+                        postcode: s.delivery_address.postcode,
+                    },
+                    delivery_note: s.delivery_note,
+                    line_count: s.line_count,
+                    carrier_id: s.carrier_id,
+                    tracking_number: s.tracking_number,
+                    handed_over_at: s.handed_over_at.map(clock::format_rfc3339_utc),
+                    delivered_at: s.delivered_at.map(clock::format_rfc3339_utc),
+                    failure_reason: s.failure_reason.map(|fr| fr.as_str().to_owned()),
+                })
+                .collect(),
+            next_cursor: page.next_cursor,
+        }
+    }
 }
 
 #[cfg(test)]

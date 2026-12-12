@@ -4,7 +4,7 @@ title: "Shipping requirements"
 description: "This requirement set specifies the functional requirements for shipment creation, picking list, picking validation, dispatch, delivery outcomes, and cancellation."
 tags: [shipping, requirement]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 ---
 
 # Requirements
@@ -19,3 +19,4 @@ generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
 | FR-SHP-006 | verify dispatching carrier identity, validate delivery timestamp bounds against physical handover and current Shop time, and record at most one final delivery outcome per dispatched shipment | [UC-008](../use-cases/uc-008-report-a-delivery-outcome.md) | [BR-SHP-011](../rules/br-shp-011-one-delivery-outcome.md), [BR-SHP-013](../rules/br-shp-013-delivery-outcome-timestamp.md), [BR-SHP-014](../rules/br-shp-014-dispatching-carrier-authority.md) |
 | FR-SHP-007 | cancel awaiting-picking and picked shipments upon order cancellation while preserving and escalating post-handover shipments | [SHP-R002](../reactions/shipping.md#shp-r002-cancel-shipment-before-handover) | [BR-SHP-012](../rules/br-shp-012-shipment-of-a-cancelled-order.md) |
 | FR-SHP-008 | execute all Shipping operations strictly from physical fulfillment data (product codes, product names, selling methods, quantities, addresses, delivery notes, dates, carriers, tracking numbers, timestamps, outcomes) | All Shipping operations | |
+| FR-SHP-009 | provide each authenticated carrier a filtered, deterministically sorted, cursor-paginated summary list of `picked` shipments eligible for collection together with `dispatched`, `delivered`, and `delivery failed` shipments dispatched by that same carrier | [UC-017](../use-cases/uc-017-list-carrier-shipments.md) | [BR-SHP-016](../rules/br-shp-016-carrier-shipment-list-visibility.md), [BR-SHP-017](../rules/br-shp-017-carrier-shipment-list-filtering-and-sort-order.md), [BR-GEN-003](../rules/br-gen-003-list-page-size-bounds.md), [BR-GEN-004](../rules/br-gen-004-list-cursor-continuation.md) |

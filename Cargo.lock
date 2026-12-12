@@ -253,6 +253,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bffs"
+version = "0.1.0"
+dependencies = [
+ "edgekit",
+ "envcfg",
+ "httpkit",
+ "rediskit",
+ "shop-runtime",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "billing-api"
 version = "0.1.0"
 dependencies = [
@@ -769,7 +782,11 @@ dependencies = [
 name = "edgekit"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.3.4",
  "httpkit",
  "jsonwebtoken",
  "rediskit",
@@ -777,6 +794,8 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "sha2",
+ "subtle",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -3006,8 +3025,10 @@ dependencies = [
  "billing-presentation",
  "chrono",
  "clock",
+ "edgekit",
  "envcfg",
  "httpkit",
+ "jsonwebtoken",
  "mailkit",
  "natskit",
  "notifications-application",

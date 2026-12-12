@@ -4,7 +4,7 @@ title: "order"
 description: "An order is a customer agreement specifying products, requested quantities, delivery date, delivery address, agreed prices, and totals."
 tags: [ordering, billing, shipping, subject, lifecycle]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 x-spec-concept-kind: subject
 x-spec-owner-context: ordering
 ---
@@ -73,4 +73,4 @@ Every row lists the full set of properties present in that stage. Line-level sta
 
 # Governing rules
 
-[BR-ORD-002](../rules/br-ord-002-at-least-one-order-line.md) · [BR-ORD-003](../rules/br-ord-003-one-line-per-product.md) · [BR-ORD-008](../rules/br-ord-008-placement-before-cut-off.md) · [BR-ORD-013](../rules/br-ord-013-minimum-order-value.md) · [BR-ORD-016](../rules/br-ord-016-final-total.md) · [BR-ORD-017](../rules/br-ord-017-confirmation.md) · [BR-ORD-018](../rules/br-ord-018-customer-cancellation.md) · [BR-ORD-019](../rules/br-ord-019-automatic-cancellation.md) · [BR-ORD-020](../rules/br-ord-020-refund-on-failed-delivery.md) · [BR-ORD-021](../rules/br-ord-021-line-refund.md) · [BR-ORD-027](../rules/br-ord-027-delivery-note-form.md) · [BR-GEN-002](../rules/br-gen-002-own-orders-only.md)
+[BR-ORD-002](../rules/br-ord-002-at-least-one-order-line.md) · [BR-ORD-003](../rules/br-ord-003-one-line-per-product.md) · [BR-ORD-008](../rules/br-ord-008-placement-before-cut-off.md) · [BR-ORD-013](../rules/br-ord-013-minimum-order-value.md) · [BR-ORD-016](../rules/br-ord-016-final-total.md) · [BR-ORD-017](../rules/br-ord-017-confirmation.md) · [BR-ORD-018](../rules/br-ord-018-customer-cancellation.md) · [BR-ORD-019](../rules/br-ord-019-automatic-cancellation.md) · [BR-ORD-020](../rules/br-ord-020-refund-on-failed-delivery.md) · [BR-ORD-021](../rules/br-ord-021-line-refund.md) · [BR-ORD-027](../rules/br-ord-027-delivery-note-form.md) · [BR-ORD-030](../rules/br-ord-030-customer-order-list-filtering-and-sort-order.md) · [BR-GEN-002](../rules/br-gen-002-own-orders-only.md)

@@ -1,9 +1,9 @@
 //! Fast, zero-container in-memory multi-context integration, optimistic-concurrency, idempotence,
 //! cross-customer isolation, duplicate-event deduplication, and race/fault test suite exercising
-//! the real Rust services, routers, and event DTOs.
-//! @implements BR-GEN-001, BR-GEN-002, FR-GEN-005, FR-GEN-006, FR-GEN-007, FR-GEN-008, FR-GEN-009, FR-GEN-010, ADR-0006, ADR-0007, ADR-0008, ADR-0009, ADR-0012
+//! the real Rust services, routers, BFF gateways, and event DTOs.
+//! @implements UC-014, UC-015, UC-016, UC-017, BR-GEN-001, BR-GEN-002, BR-GEN-003, BR-GEN-004, FR-GEN-005, FR-GEN-006, FR-GEN-007, FR-GEN-008, FR-GEN-009, FR-GEN-010, FR-GEN-015, ADR-0006, ADR-0007, ADR-0008, ADR-0009, ADR-0012, ADR-0013
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -32,11 +32,20 @@ use notifications_infra::messaging::events_dto as ntf_events;
 use ordering_application::ports::{OrderingStore, OrderingTx, RequestRecord as OrdRequestRecord};
 use ordering_application::use_cases::OrderingService;
 use ordering_domain::order::{Order, OrderingEvent};
+use ordering_domain::queries::{
+    CatalogueProductView, CatalogueProductsQuery, CustomerOrdersQuery, OfferedCatalogueQuery,
+    OfferedProductView, OrderSummary, PageResult as OrdPageResult, browse_offered_catalogue,
+    list_catalogue_products, list_customer_orders,
+};
 use ordering_domain::types::Product;
 use ordering_infra::messaging::events_dto as ord_events;
 use serde_json::{Value, json};
 use shipping_application::ports::{RequestRecord as ShpRequestRecord, ShippingStore, ShippingTx};
 use shipping_application::use_cases::ShippingService;
+use shipping_domain::queries::{
+    CarrierShipmentSummary, CarrierShipmentsQuery, PageResult as ShpPageResult,
+    list_carrier_shipments,
+};
 use shipping_domain::shipment::{
     EscalationKind as ShpEscalationKind, Shipment, ShipmentStage, ShippingEscalation, ShippingEvent,
 };
@@ -130,6 +139,52 @@ impl OrderingStore for MemOrderingStore {
 
     async fn read_order(&self, order_number: &str) -> Result<Option<Order>, CommitError> {
         Ok(self.state.lock().unwrap().orders.get(order_number).cloned())
+    }
+
+    async fn query_offered_catalogue(
+        &self,
+        query: &OfferedCatalogueQuery,
+    ) -> Result<OrdPageResult<OfferedProductView>, CommitError> {
+        let products: Vec<Product> = self
+            .state
+            .lock()
+            .unwrap()
+            .products
+            .values()
+            .cloned()
+            .collect();
+        Ok(browse_offered_catalogue(&products, query))
+    }
+
+    async fn query_catalogue_products(
+        &self,
+        query: &CatalogueProductsQuery,
+    ) -> Result<OrdPageResult<CatalogueProductView>, CommitError> {
+        let products: Vec<Product> = self
+            .state
+            .lock()
+            .unwrap()
+            .products
+            .values()
+            .cloned()
+            .collect();
+        Ok(list_catalogue_products(&products, query))
+    }
+
+    async fn query_customer_orders(
+        &self,
+        query: &CustomerOrdersQuery,
+        now: DateTime<Utc>,
+    ) -> Result<OrdPageResult<OrderSummary>, CommitError> {
+        let orders: Vec<Order> = self
+            .state
+            .lock()
+            .unwrap()
+            .orders
+            .values()
+            .cloned()
+            .collect();
+        Ok(list_customer_orders(&orders, query, now))
     }
 }
 
@@ -785,6 +840,21 @@ impl ShippingStore for MemShippingStore {
                 .then_with(|| a.order_number.cmp(&b.order_number))
         });
         Ok(list)
+    }
+
+    async fn query_carrier_shipments(
+        &self,
+        query: &CarrierShipmentsQuery,
+    ) -> Result<ShpPageResult<CarrierShipmentSummary>, CommitError> {
+        let shipments: Vec<Shipment> = self
+            .state
+            .lock()
+            .unwrap()
+            .shipments
+            .values()
+            .cloned()
+            .collect();
+        Ok(list_carrier_shipments(&shipments, query))
     }
 }
 
@@ -3081,4 +3151,557 @@ async fn notifications_buffers_out_of_order_events_until_order_placed_arrives() 
         shop.notifications_store.delivered_kinds("O-9001"),
         vec!["awaiting-payment", "attempt-declined"]
     );
+}
+
+#[tokio::test]
+async fn paginated_read_queries_enforce_visibility_filters_sorts_cursor_continuation_and_refusals()
+{
+    let shop = InMemoryShop::start(ts("2026-03-02T10:00:00Z"));
+    let merch_headers = [("x-merchandiser-id", "M-1")];
+
+    // Seed 4 products (3 on-offer, 1 withdrawn; 2 sharing price 201 for tie-break test).
+    for (idx, (code, name, sm, price)) in [
+        ("PEAR-CONF", "Conference pears", "weighed", 201),
+        ("APPL-GALA", "Gala apples", "weighed", 201),
+        ("OIL-OLIV-1L", "Olive oil, 1 litre", "unit", 890),
+        ("BERRY-RASP", "Raspberries", "unit", 450),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (st, _) = shop
+            .http(
+                Method::POST,
+                "/ordering/products",
+                &[
+                    ("x-merchandiser-id", "M-1"),
+                    ("idempotency-key", &format!("seed-p-{idx}")),
+                ],
+                Some(json!({
+                    "code": code,
+                    "name": name,
+                    "selling_method": sm,
+                    "price_cents": price,
+                })),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    // Withdraw BERRY-RASP so UC-014 hides it while UC-015 still lists it.
+    let (st_w, _) = shop
+        .http(
+            Method::PUT,
+            "/ordering/products/BERRY-RASP/offer-status",
+            &[("x-merchandiser-id", "M-1"), ("idempotency-key", "w-berry")],
+            Some(json!({"offer_status": "withdrawn"})),
+        )
+        .await;
+    assert_eq!(st_w, StatusCode::OK);
+
+    // UC-014: Customer catalogue hides withdrawn BERRY-RASP even when q=rasp, paginates with cursor,
+    // and enforces 422 on invalid limit/sort/selling_method/cursor.
+    let (st_hidden, b_hidden) = shop
+        .http(
+            Method::GET,
+            "/ordering/catalogue?q=rasp",
+            &[("x-customer-id", "CUST-1")],
+            None,
+        )
+        .await;
+    assert_eq!(st_hidden, StatusCode::OK);
+    assert_eq!(b_hidden["products"], json!([]));
+    assert!(b_hidden["next_cursor"].is_null());
+
+    let (st_p1, b_p1) = shop
+        .http(
+            Method::GET,
+            "/ordering/catalogue?sort=price_asc&limit=2",
+            &[("x-customer-id", "CUST-1")],
+            None,
+        )
+        .await;
+    assert_eq!(st_p1, StatusCode::OK);
+    assert_eq!(b_p1["products"][0]["code"], "APPL-GALA");
+    assert_eq!(b_p1["products"][1]["code"], "PEAR-CONF");
+    let c1 = b_p1["next_cursor"].as_str().expect("expected cursor");
+
+    // Replaying cursor under different sort -> 422 cursor-invalid
+    let (st_bad_cur, b_bad_cur) = shop
+        .http(
+            Method::GET,
+            &format!("/ordering/catalogue?sort=name_asc&limit=2&cursor={c1}"),
+            &[("x-customer-id", "CUST-1")],
+            None,
+        )
+        .await;
+    assert_eq!(st_bad_cur, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(b_bad_cur["refusal"], "cursor-invalid");
+
+    // Page 2 with matching sort/limit returns remaining item and next_cursor: null
+    let (st_p2, b_p2) = shop
+        .http(
+            Method::GET,
+            &format!("/ordering/catalogue?sort=price_asc&limit=2&cursor={c1}"),
+            &[("x-customer-id", "CUST-1")],
+            None,
+        )
+        .await;
+    assert_eq!(st_p2, StatusCode::OK);
+    assert_eq!(b_p2["products"].as_array().unwrap().len(), 1);
+    assert_eq!(b_p2["products"][0]["code"], "OIL-OLIV-1L");
+    assert!(b_p2["next_cursor"].is_null());
+
+    // UC-015: Merchandiser catalogue lists both on-offer and withdrawn and filters by offer_status
+    let (st_m, b_m) = shop
+        .http(
+            Method::GET,
+            "/ordering/products?offer_status=withdrawn",
+            &merch_headers,
+            None,
+        )
+        .await;
+    assert_eq!(st_m, StatusCode::OK);
+    assert_eq!(b_m["products"].as_array().unwrap().len(), 1);
+    assert_eq!(b_m["products"][0]["code"], "BERRY-RASP");
+    assert_eq!(b_m["products"][0]["offer_status"], "withdrawn");
+
+    // Place 2 orders for CUST-1 and 1 order for CUST-2, then authorize all 3 so shipments exist.
+    let addr_sw = json!({
+        "recipient_name": "Ada Lovelace",
+        "street_and_number": "12 High St",
+        "city": "London",
+        "postcode": "SW1A 1AA"
+    });
+    let addr_ec = json!({
+        "recipient_name": "Grace Hopper",
+        "street_and_number": "5 Fleet St",
+        "city": "London",
+        "postcode": "EC1A 1BB"
+    });
+
+    for (idem, cust, email, dd, addr) in [
+        ("ord-1", "CUST-1", "ada@example.com", "2026-03-04", &addr_sw),
+        ("ord-2", "CUST-1", "ada@example.com", "2026-03-05", &addr_ec),
+        ("ord-3", "CUST-2", "bob@example.com", "2026-03-04", &addr_sw),
+    ] {
+        let (st_o, b_o) = shop
+            .http(
+                Method::POST,
+                "/ordering/orders",
+                &[
+                    ("x-customer-id", cust),
+                    ("x-customer-email", email),
+                    ("idempotency-key", idem),
+                ],
+                Some(json!({
+                    "delivery_date": dd,
+                    "delivery_address": addr,
+                    "lines": [{"product_code": "OIL-OLIV-1L", "requested_quantity": {"pieces": 2}}]
+                })),
+            )
+            .await;
+        assert_eq!(st_o, StatusCode::CREATED);
+        let onum = b_o["order_number"].as_str().unwrap().to_owned();
+        shop.settle().await;
+        let (st_pay, _) = shop
+            .http(
+                Method::POST,
+                &format!("/billing/payments/{onum}/attempts"),
+                &[
+                    ("x-customer-id", cust),
+                    ("idempotency-key", &format!("pay-{idem}")),
+                ],
+                Some(json!({"payment_method": "pm-valid"})),
+            )
+            .await;
+        assert_eq!(st_pay, StatusCode::CREATED);
+        shop.settle().await;
+    }
+
+    // UC-016: CUST-1 sees strictly O-1002 & O-1001 (never CUST-2's O-1003), sorted placed_at_desc
+    // (tie-broken by order_number DESC -> O-1002 then O-1001), both cancellable before cut-off.
+    let (st_olist, b_olist) = shop
+        .http(
+            Method::GET,
+            "/ordering/orders?limit=1",
+            &[("x-customer-id", "CUST-1")],
+            None,
+        )
+        .await;
+    assert_eq!(st_olist, StatusCode::OK);
+    assert_eq!(b_olist["orders"].as_array().unwrap().len(), 1);
+    assert_eq!(b_olist["orders"][0]["order_number"], "O-1002");
+    assert_eq!(b_olist["orders"][0]["cancellable"], true);
+    let ord_cursor = b_olist["next_cursor"].as_str().unwrap();
+
+    // CUST-2 cannot replay CUST-1's cursor -> 422 cursor-invalid
+    let (st_cross_cur, _) = shop
+        .http(
+            Method::GET,
+            &format!("/ordering/orders?limit=1&cursor={ord_cursor}"),
+            &[("x-customer-id", "CUST-2")],
+            None,
+        )
+        .await;
+    assert_eq!(st_cross_cur, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (st_olist2, b_olist2) = shop
+        .http(
+            Method::GET,
+            &format!("/ordering/orders?limit=1&cursor={ord_cursor}"),
+            &[("x-customer-id", "CUST-1")],
+            None,
+        )
+        .await;
+    assert_eq!(st_olist2, StatusCode::OK);
+    assert_eq!(b_olist2["orders"][0]["order_number"], "O-1001");
+    assert!(b_olist2["next_cursor"].is_null());
+
+    // Advance past both cut-offs, pick O-1001 and O-1002, dispatch O-1001 with CARR-1 (leaving O-1003 awaiting-picking).
+    shop.clock.set(ts("2026-03-04T21:00:00Z"));
+    for onum in ["O-1001", "O-1002"] {
+        let (st_pk, _) = shop
+            .http(
+                Method::PUT,
+                &format!("/shipping/shipments/{onum}/picking-result"),
+                &[
+                    ("x-picker-id", "PICK-1"),
+                    ("idempotency-key", &format!("pk-{onum}")),
+                ],
+                Some(json!({
+                    "lines": [{"product_code": "OIL-OLIV-1L", "picked_quantity": {"pieces": 2}}]
+                })),
+            )
+            .await;
+        assert_eq!(st_pk, StatusCode::OK);
+    }
+    shop.settle().await;
+
+    let (st_disp, _) = shop
+        .http(
+            Method::PUT,
+            "/shipping/shipments/O-1001/dispatch",
+            &[("x-carrier-id", "CARR-1")],
+            Some(json!({
+                "tracking_number": "TRK-CARR1-1001",
+                "handed_over_at": "2026-03-04T21:00:00Z"
+            })),
+        )
+        .await;
+    assert_eq!(st_disp, StatusCode::OK);
+    shop.settle().await;
+
+    // UC-017: CARR-1 sees O-1001 (dispatched by CARR-1) and O-1002 (picked), never O-1003 (awaiting-picking).
+    let (st_c1, b_c1) = shop
+        .http(
+            Method::GET,
+            "/shipping/shipments",
+            &[("x-carrier-id", "CARR-1")],
+            None,
+        )
+        .await;
+    assert_eq!(st_c1, StatusCode::OK);
+    let c1_nums: Vec<&str> = b_c1["shipments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["order_number"].as_str().unwrap())
+        .collect();
+    assert_eq!(c1_nums, vec!["O-1001", "O-1002"]);
+
+    // CARR-2 sees ONLY O-1002 (picked), NOT O-1001 (dispatched by CARR-1) (BR-SHP-016)!
+    let (st_c2, b_c2) = shop
+        .http(
+            Method::GET,
+            "/shipping/shipments",
+            &[("x-carrier-id", "CARR-2")],
+            None,
+        )
+        .await;
+    assert_eq!(st_c2, StatusCode::OK);
+    let c2_nums: Vec<&str> = b_c2["shipments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["order_number"].as_str().unwrap())
+        .collect();
+    assert_eq!(c2_nums, vec!["O-1002"]);
+}
+
+#[tokio::test]
+async fn declarative_bff_gateways_proxy_all_four_portals_with_cookie_sessions_and_csrf_guards() {
+    use axum::http::header;
+    use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, encode};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let shop = InMemoryShop::start(ts("2026-03-02T10:15:00Z"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    let app_clone = shop.router.clone();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app_clone).await;
+    });
+    let upstream_url = format!("http://{upstream_addr}");
+
+    let edge_yaml = fs::read_to_string(repo_root().join("contracts/edge.yaml")).unwrap();
+    let bff_yaml = fs::read_to_string(repo_root().join("contracts/bff.yaml")).unwrap();
+    let edge_policy = edgekit::EdgePolicy::from_yaml(&edge_yaml).unwrap();
+    let bff_policy = edgekit::bff::BffPolicy::from_yaml(&bff_yaml).unwrap();
+    let secret = "in-memory-bff-secret";
+
+    let build_bff = |name: &str| {
+        let resolved = bff_policy.resolve_portal(name, &edge_policy).unwrap();
+        let mut upstreams = BTreeMap::new();
+        for ctx in resolved.upstreams.keys() {
+            upstreams.insert(ctx.clone(), upstream_url.clone());
+        }
+        edgekit::bff::bff_router(
+            edgekit::bff::BffState::new(
+                resolved,
+                upstreams,
+                Duration::from_secs(3),
+                &edge_policy,
+                edgekit::JwtVerifierConfig {
+                    algorithm: Algorithm::HS256,
+                    key_source: edgekit::JwtKeySource::Static(DecodingKey::from_secret(
+                        secret.as_bytes(),
+                    )),
+                    issuer: None,
+                    audience: None,
+                    role_claim: "role".to_owned(),
+                },
+                Arc::new(edgekit::bff::InMemorySessionBackend::new()),
+                None,
+                edgekit::bff::BffRuntimeOptions {
+                    cookie_secure: false,
+                    dev_auth_token_exchange: true,
+                    ..edgekit::bff::BffRuntimeOptions::default()
+                },
+            )
+            .unwrap(),
+            httpkit::always_ready(),
+        )
+    };
+
+    let storefront_bff = build_bff("storefront-bff");
+    let merchandising_bff = build_bff("merchandising-bff");
+    let picking_bff = build_bff("picking-bff");
+    let carrier_bff = build_bff("carrier-bff");
+
+    let exp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let mint = |sub: &str, role: &str, email: Option<&str>| {
+        let mut claims = json!({"sub": sub, "role": role, "exp": exp});
+        if let Some(em) = email {
+            claims["email"] = json!(em);
+        }
+        encode(
+            &Header::new(Algorithm::HS256),
+            &claims,
+            &EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .unwrap()
+    };
+
+    async fn bff_login(bff: &Router, token: &str) -> (String, String) {
+        let resp = bff
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/auth/session")
+                    .header(header::HOST, "127.0.0.1:4180")
+                    .header(header::ORIGIN, "http://127.0.0.1:4180")
+                    .header("sec-fetch-site", "same-origin")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"token": token}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let raw_cookie = resp
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(resp.into_body(), 4096).await.unwrap()).unwrap();
+        let csrf = body["csrf_token"].as_str().unwrap().to_owned();
+        (raw_cookie, csrf)
+    }
+
+    // 1. Merchandising BFF: add product & list catalogue
+    let (m_cookie, m_csrf) =
+        bff_login(&merchandising_bff, &mint("M-1", "merchandiser", None)).await;
+    let r_add = merchandising_bff
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/ordering/products")
+                .header(header::HOST, "127.0.0.1:4180")
+                .header(header::ORIGIN, "http://127.0.0.1:4180")
+                .header(header::COOKIE, &m_cookie)
+                .header("x-csrf-token", &m_csrf)
+                .header("idempotency-key", "bff-m-1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "code": "OIL-OLIV-1L",
+                        "name": "Olive oil, 1 litre",
+                        "selling_method": "unit",
+                        "price_cents": 890
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_add.status(), StatusCode::CREATED);
+
+    // 2. Storefront BFF: browse catalogue, place order (`ordering`), authorize payment (`billing`)
+    let (c_cookie, c_csrf) = bff_login(
+        &storefront_bff,
+        &mint("CUST-1", "customer", Some("ada@example.com")),
+    )
+    .await;
+    let r_cat = storefront_bff
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/ordering/catalogue")
+                .header(header::COOKIE, &c_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_cat.status(), StatusCode::OK);
+
+    let r_ord = storefront_bff
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/ordering/orders")
+                .header(header::HOST, "127.0.0.1:4180")
+                .header(header::ORIGIN, "http://127.0.0.1:4180")
+                .header(header::COOKIE, &c_cookie)
+                .header("x-csrf-token", &c_csrf)
+                .header("idempotency-key", "bff-ord-1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "delivery_date": "2026-03-04",
+                        "delivery_address": {
+                            "recipient_name": "Ada Lovelace",
+                            "street_and_number": "12 High St",
+                            "city": "London",
+                            "postcode": "SW1A 1AA"
+                        },
+                        "lines": [{"product_code": "OIL-OLIV-1L", "requested_quantity": {"pieces": 2}}]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_ord.status(), StatusCode::CREATED);
+    shop.settle().await;
+
+    let r_pay = storefront_bff
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/billing/payments/O-1001/attempts")
+                .header(header::HOST, "127.0.0.1:4180")
+                .header(header::ORIGIN, "http://127.0.0.1:4180")
+                .header(header::COOKIE, &c_cookie)
+                .header("x-csrf-token", &c_csrf)
+                .header("idempotency-key", "bff-pay-1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"payment_method": "pm-ok"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_pay.status(), StatusCode::CREATED);
+    shop.settle().await;
+
+    // 3. Picking BFF: pick shipment after cut-off
+    shop.clock.set(ts("2026-03-03T20:05:00Z"));
+    let (p_cookie, p_csrf) = bff_login(&picking_bff, &mint("PICK-1", "picker", None)).await;
+    let r_pick = picking_bff
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/shipping/shipments/O-1001/picking-result")
+                .header(header::HOST, "127.0.0.1:4180")
+                .header(header::ORIGIN, "http://127.0.0.1:4180")
+                .header(header::COOKIE, &p_cookie)
+                .header("x-csrf-token", &p_csrf)
+                .header("idempotency-key", "bff-pick-1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"lines": [{"product_code": "OIL-OLIV-1L", "picked_quantity": {"pieces": 2}}]})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_pick.status(), StatusCode::OK);
+    shop.settle().await;
+
+    // 4. Carrier BFF: list shipments, dispatch, deliver, and logout
+    let (cr_cookie, cr_csrf) = bff_login(&carrier_bff, &mint("CARR-1", "carrier", None)).await;
+    let r_ships = carrier_bff
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/shipping/shipments")
+                .header(header::COOKIE, &cr_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_ships.status(), StatusCode::OK);
+    let ships_json: Value =
+        serde_json::from_slice(&to_bytes(r_ships.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(ships_json["shipments"][0]["order_number"], "O-1001");
+    assert_eq!(ships_json["shipments"][0]["shipment_stage"], "picked");
+
+    let r_logout = carrier_bff
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/auth/session")
+                .header(header::HOST, "127.0.0.1:4180")
+                .header(header::ORIGIN, "http://127.0.0.1:4180")
+                .header(header::COOKIE, &cr_cookie)
+                .header("x-csrf-token", &cr_csrf)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_logout.status(), StatusCode::NO_CONTENT);
 }

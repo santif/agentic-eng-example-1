@@ -1,6 +1,9 @@
-//! Deterministic Shipping business rule example verification (BR-SHP-001..015, 60 rows).
-//! @implements ADR-0010, BR-SHP-001, BR-SHP-002, BR-SHP-003, BR-SHP-004, BR-SHP-005, BR-SHP-006, BR-SHP-007, BR-SHP-008, BR-SHP-009, BR-SHP-010, BR-SHP-011, BR-SHP-012, BR-SHP-013, BR-SHP-014, BR-SHP-015
+//! Deterministic Shipping business rule example verification (BR-SHP-001..017, 78 rows).
+//! @implements ADR-0010, BR-SHP-001, BR-SHP-002, BR-SHP-003, BR-SHP-004, BR-SHP-005, BR-SHP-006, BR-SHP-007, BR-SHP-008, BR-SHP-009, BR-SHP-010, BR-SHP-011, BR-SHP-012, BR-SHP-013, BR-SHP-014, BR-SHP-015, BR-SHP-016, BR-SHP-017
 
+use shipping_domain::queries::{
+    CarrierShipmentsQuery, CarrierShipmentsRefusal, is_carrier_visible, list_carrier_shipments,
+};
 use shipping_domain::shipment::{
     self, DeliveryAddress, DeliveryOutcomeInput, DeliveryOutcomeRefusal, DispatchError,
     DispatchRefusal, EscalationKind, FailureReason, PickLineInput, PickRefusal, PickingViolation,
@@ -1327,6 +1330,403 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 );
                 Ok(())
             });
+        }),
+        // BR-SHP-016: 10 rows
+        rule("BR-SHP-016", |r| {
+            let mk_s = |stage: ShipmentStage| {
+                let mut s = three_line_shipment();
+                s.stage = stage;
+                s
+            };
+            let t = ts("2026-04-11T19:00:00Z");
+            r.row(
+                1,
+                "| `awaiting picking` | `none` | `CARR-1` | excluded |",
+                || {
+                    ensure!(
+                        !is_carrier_visible(&mk_s(ShipmentStage::AwaitingPicking), "CARR-1"),
+                        "awaiting picking excluded"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(2, "| `picked` | `none` | `CARR-1` | included |", || {
+                ensure!(
+                    is_carrier_visible(&mk_s(ShipmentStage::Picked { picked_at: t }), "CARR-1"),
+                    "picked included"
+                );
+                Ok(())
+            });
+            r.row(
+                3,
+                "| `unfulfillable` | `none` | `CARR-1` | excluded |",
+                || {
+                    ensure!(
+                        !is_carrier_visible(
+                            &mk_s(ShipmentStage::Unfulfillable { picked_at: t }),
+                            "CARR-1"
+                        ),
+                        "unfulfillable excluded"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(4, "| `cancelled` | `none` | `CARR-1` | excluded |", || {
+                ensure!(
+                    !is_carrier_visible(
+                        &mk_s(ShipmentStage::Cancelled {
+                            cancelled_at: t,
+                            prior_picked_at: None,
+                        }),
+                        "CARR-1"
+                    ),
+                    "cancelled excluded"
+                );
+                Ok(())
+            });
+            r.row(
+                5,
+                "| `dispatched` | `CARR-1` | `CARR-1` | included |",
+                || {
+                    ensure!(
+                        is_carrier_visible(
+                            &mk_s(ShipmentStage::Dispatched {
+                                picked_at: t,
+                                carrier_id: "CARR-1".to_owned(),
+                                tracking_number: "TRK-1".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                            }),
+                            "CARR-1"
+                        ),
+                        "dispatched by CARR-1 included"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                6,
+                "| `dispatched` | `CARR-2` | `CARR-1` | excluded |",
+                || {
+                    ensure!(
+                        !is_carrier_visible(
+                            &mk_s(ShipmentStage::Dispatched {
+                                picked_at: t,
+                                carrier_id: "CARR-2".to_owned(),
+                                tracking_number: "TRK-2".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                            }),
+                            "CARR-1"
+                        ),
+                        "dispatched by CARR-2 excluded"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                7,
+                "| `delivered` | `CARR-1` | `CARR-1` | included |",
+                || {
+                    ensure!(
+                        is_carrier_visible(
+                            &mk_s(ShipmentStage::Delivered {
+                                picked_at: t,
+                                carrier_id: "CARR-1".to_owned(),
+                                tracking_number: "TRK-1".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                                delivered_at: t,
+                            }),
+                            "CARR-1"
+                        ),
+                        "delivered by CARR-1 included"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                8,
+                "| `delivered` | `CARR-2` | `CARR-1` | excluded |",
+                || {
+                    ensure!(
+                        !is_carrier_visible(
+                            &mk_s(ShipmentStage::Delivered {
+                                picked_at: t,
+                                carrier_id: "CARR-2".to_owned(),
+                                tracking_number: "TRK-2".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                                delivered_at: t,
+                            }),
+                            "CARR-1"
+                        ),
+                        "delivered by CARR-2 excluded"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                9,
+                "| `delivery failed` | `CARR-1` | `CARR-1` | included |",
+                || {
+                    ensure!(
+                        is_carrier_visible(
+                            &mk_s(ShipmentStage::DeliveryFailed {
+                                picked_at: t,
+                                carrier_id: "CARR-1".to_owned(),
+                                tracking_number: "TRK-1".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                                failure_reason: FailureReason::RecipientAbsent,
+                            }),
+                            "CARR-1"
+                        ),
+                        "delivery failed by CARR-1 included"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                10,
+                "| `delivery failed` | `CARR-2` | `CARR-1` | excluded |",
+                || {
+                    ensure!(
+                        !is_carrier_visible(
+                            &mk_s(ShipmentStage::DeliveryFailed {
+                                picked_at: t,
+                                carrier_id: "CARR-2".to_owned(),
+                                tracking_number: "TRK-2".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                                failure_reason: FailureReason::RecipientAbsent,
+                            }),
+                            "CARR-1"
+                        ),
+                        "delivery failed by CARR-2 excluded"
+                    );
+                    Ok(())
+                },
+            );
+        }),
+        // BR-SHP-017: 8 rows
+        rule("BR-SHP-017", |r| {
+            let mk_ship =
+                |num: &str, dd: chrono::NaiveDate, postcode: &str, stage: ShipmentStage| {
+                    let mut s = three_line_shipment();
+                    s.order_number = num.to_owned();
+                    s.delivery_date = dd;
+                    s.order_cut_off = ts("2026-04-11T19:00:00Z");
+                    s.delivery_address.postcode = postcode.to_owned();
+                    s.stage = stage;
+                    s
+                };
+            let t = ts("2026-04-11T19:00:00Z");
+            r.row(
+                1,
+                "| `O-1009` (`2026-04-12`), `O-1003` (`2026-04-12`), `O-1001` (`2026-04-13`) | sort omitted (default ascending delivery date) | `[O-1003, O-1009, O-1001]` (same-day tie broken by ascending cut-off and ascending lexicographical order number) | allowed |",
+                || {
+                    let ships = vec![
+                        mk_ship("O-1009", d("2026-04-12"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t }),
+                        mk_ship("O-1003", d("2026-04-12"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t }),
+                        mk_ship("O-1001", d("2026-04-13"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t }),
+                    ];
+                    let q = CarrierShipmentsQuery::validate("CARR-1", None, None, None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = list_carrier_shipments(&ships, &q);
+                    let nums: Vec<&str> = res.items.iter().map(|s| s.order_number.as_str()).collect();
+                    ensure!(nums == ["O-1003", "O-1009", "O-1001"], "default delivery_date_asc");
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `O-1009` (`2026-04-12`), `O-1003` (`2026-04-12`), `O-1001` (`2026-04-13`) | sort ascending lexicographical order number | `[O-1001, O-1003, O-1009]` | allowed |",
+                || {
+                    let ships = vec![
+                        mk_ship("O-1009", d("2026-04-12"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t }),
+                        mk_ship("O-1003", d("2026-04-12"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t }),
+                        mk_ship("O-1001", d("2026-04-13"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t }),
+                    ];
+                    let q = CarrierShipmentsQuery::validate(
+                        "CARR-1",
+                        None,
+                        None,
+                        None,
+                        Some("order_number_asc"),
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_carrier_shipments(&ships, &q);
+                    let nums: Vec<&str> = res.items.iter().map(|s| s.order_number.as_str()).collect();
+                    ensure!(nums == ["O-1001", "O-1003", "O-1009"], "order_number_asc");
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| `O-1003` (`dispatched`, postcode `\"SW1A 1AA\"`, tracking `\"TRK-100\"`), `O-1009` (`picked`, postcode `\"EC1A 1BB\"`, tracking `none`) | search `\"trk-100\"` | `[O-1003]` (case-insensitive tracking number match) | allowed |",
+                || {
+                    let ships = vec![
+                        mk_ship(
+                            "O-1003",
+                            d("2026-04-12"),
+                            "SW1A 1AA",
+                            ShipmentStage::Dispatched {
+                                picked_at: t,
+                                carrier_id: "CARR-1".to_owned(),
+                                tracking_number: "TRK-100".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                            },
+                        ),
+                        mk_ship("O-1009", d("2026-04-12"), "EC1A 1BB", ShipmentStage::Picked { picked_at: t }),
+                    ];
+                    let q = CarrierShipmentsQuery::validate(
+                        "CARR-1",
+                        Some("trk-100"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_carrier_shipments(&ships, &q);
+                    let nums: Vec<&str> = res.items.iter().map(|s| s.order_number.as_str()).collect();
+                    ensure!(nums == ["O-1003"], "tracking number search");
+                    Ok(())
+                },
+            );
+            r.row(
+                4,
+                "| `O-1003` (`dispatched`, postcode `\"SW1A 1AA\"`, tracking `\"TRK-100\"`), `O-1009` (`picked`, postcode `\"EC1A 1BB\"`, tracking `none`) | search `\"ec1a\"` | `[O-1009]` (case-insensitive postcode match) | allowed |",
+                || {
+                    let ships = vec![
+                        mk_ship(
+                            "O-1003",
+                            d("2026-04-12"),
+                            "SW1A 1AA",
+                            ShipmentStage::Dispatched {
+                                picked_at: t,
+                                carrier_id: "CARR-1".to_owned(),
+                                tracking_number: "TRK-100".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                            },
+                        ),
+                        mk_ship("O-1009", d("2026-04-12"), "EC1A 1BB", ShipmentStage::Picked { picked_at: t }),
+                    ];
+                    let q = CarrierShipmentsQuery::validate(
+                        "CARR-1",
+                        Some("ec1a"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_carrier_shipments(&ships, &q);
+                    let nums: Vec<&str> = res.items.iter().map(|s| s.order_number.as_str()).collect();
+                    ensure!(nums == ["O-1009"], "postcode search");
+                    Ok(())
+                },
+            );
+            r.row(
+                5,
+                "| `O-1003` (`dispatched`, `2026-04-12`), `O-1009` (`picked`, `2026-04-12`), `O-1010` (`picked`, `2026-04-13`) | stage `picked`, delivery date `2026-04-12` | `[O-1009]` | allowed |",
+                || {
+                    let ships = vec![
+                        mk_ship(
+                            "O-1003",
+                            d("2026-04-12"),
+                            "SW1A 1AA",
+                            ShipmentStage::Dispatched {
+                                picked_at: t,
+                                carrier_id: "CARR-1".to_owned(),
+                                tracking_number: "TRK-100".to_owned(),
+                                handed_over_at: t,
+                                dispatch_recorded_at: t,
+                            },
+                        ),
+                        mk_ship("O-1009", d("2026-04-12"), "EC1A 1BB", ShipmentStage::Picked { picked_at: t }),
+                        mk_ship("O-1010", d("2026-04-13"), "EC1A 1BB", ShipmentStage::Picked { picked_at: t }),
+                    ];
+                    let q = CarrierShipmentsQuery::validate(
+                        "CARR-1",
+                        None,
+                        Some("picked"),
+                        Some("2026-04-12"),
+                        None,
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_carrier_shipments(&ships, &q);
+                    let nums: Vec<&str> = res.items.iter().map(|s| s.order_number.as_str()).collect();
+                    ensure!(nums == ["O-1009"], "stage + delivery_date filter");
+                    Ok(())
+                },
+            );
+            r.row(
+                6,
+                "| `O-1009` (`picked`, `2026-04-12`) | stage `\"awaiting picking\"` | `none` | refused (stage outside carrier-visible filter set) |",
+                || {
+                    ensure!(
+                        CarrierShipmentsQuery::validate(
+                            "CARR-1",
+                            None,
+                            Some("awaiting picking"),
+                            None,
+                            None,
+                            None,
+                            None,
+                        ) == Err(CarrierShipmentsRefusal::ShipmentStageUnknown),
+                        "non-carrier-visible stage refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                7,
+                "| `O-1009` (`picked`, `2026-04-12`) | delivery date `\"2026-02-30\"` | `none` | refused (invalid calendar date filter) |",
+                || {
+                    ensure!(
+                        CarrierShipmentsQuery::validate(
+                            "CARR-1",
+                            None,
+                            None,
+                            Some("2026-02-30"),
+                            None,
+                            None,
+                            None,
+                        ) == Err(CarrierShipmentsRefusal::DeliveryDateInvalid),
+                        "invalid calendar date refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                8,
+                "| `O-1009` (`picked`, `2026-04-12`) | sort `\"latest\"` | `none` | refused (unknown carrier shipment sort order) |",
+                || {
+                    ensure!(
+                        CarrierShipmentsQuery::validate(
+                            "CARR-1",
+                            None,
+                            None,
+                            None,
+                            Some("latest"),
+                            None,
+                            None,
+                        ) == Err(CarrierShipmentsRefusal::SortOrderUnknown),
+                        "unknown sort order refused"
+                    );
+                    Ok(())
+                },
+            );
         }),
     ]
 }

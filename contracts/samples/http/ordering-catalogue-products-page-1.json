@@ -1,0 +1,19 @@
+{
+  "products": [
+    {
+      "code": "PEAR-CONF",
+      "name": "Conference pears",
+      "selling_method": "weighed",
+      "price_cents": 201,
+      "offer_status": "on-offer"
+    },
+    {
+      "code": "APPL-GALA",
+      "name": "Gala apples",
+      "selling_method": "weighed",
+      "price_cents": 201,
+      "offer_status": "withdrawn"
+    }
+  ],
+  "next_cursor": "YzE7NTp1YzAxNTswOjswOjswOjs4Om5hbWVfYXNjOzExOkdhbGEgYXBwbGVzOzk6QVBQTC1HQUxBOw"
+}

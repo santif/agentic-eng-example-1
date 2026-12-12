@@ -4,7 +4,7 @@ title: "product"
 description: "A product is a sellable kind of good with a permanent product code, permanent selling method, current price, and offer status."
 tags: [ordering, shipping, subject, catalogue]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 x-spec-concept-kind: subject
 x-spec-owner-context: ordering
 ---
@@ -54,4 +54,4 @@ Every row lists the complete set of properties present in that status.
 
 # Governing rules
 
-[BR-ORD-001](../rules/br-ord-001-positive-product-price.md) · [BR-ORD-003](../rules/br-ord-003-one-line-per-product.md) · [BR-ORD-004](../rules/br-ord-004-products-on-offer.md) · [BR-ORD-023](../rules/br-ord-023-product-code-and-name.md) · [BR-ORD-024](../rules/br-ord-024-selling-method-permanence.md) · [BR-ORD-025](../rules/br-ord-025-product-code-catalogue-registry.md)
+[BR-ORD-001](../rules/br-ord-001-positive-product-price.md) · [BR-ORD-003](../rules/br-ord-003-one-line-per-product.md) · [BR-ORD-004](../rules/br-ord-004-products-on-offer.md) · [BR-ORD-023](../rules/br-ord-023-product-code-and-name.md) · [BR-ORD-024](../rules/br-ord-024-selling-method-permanence.md) · [BR-ORD-025](../rules/br-ord-025-product-code-catalogue-registry.md) · [BR-ORD-028](../rules/br-ord-028-customer-catalogue-offer-visibility.md) · [BR-ORD-029](../rules/br-ord-029-catalogue-query-filtering-and-sort-order.md)

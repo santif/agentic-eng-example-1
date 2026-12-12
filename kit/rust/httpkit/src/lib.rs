@@ -112,6 +112,60 @@ pub fn parse_json_body<T: DeserializeOwned>(
         .map_err(|_| refusal(StatusCode::BAD_REQUEST, "request-unreadable"))
 }
 
+/// Decodes an optional URL query string (`a=1&b=hello%20world`) into a map of raw string values,
+/// returning uniform `400 {"refusal": "request-unreadable"}` JSON on invalid percent-encoding.
+#[allow(clippy::result_large_err)]
+pub fn parse_query_params(
+    raw_query: Option<&str>,
+) -> Result<std::collections::HashMap<String, String>, Response> {
+    let mut map = std::collections::HashMap::new();
+    let Some(q) = raw_query else {
+        return Ok(map);
+    };
+    for pair in q.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
+        let Some(k) = percent_decode_query_component(raw_k) else {
+            return Err(refusal(StatusCode::BAD_REQUEST, "request-unreadable"));
+        };
+        let Some(v) = percent_decode_query_component(raw_v) else {
+            return Err(refusal(StatusCode::BAD_REQUEST, "request-unreadable"));
+        };
+        map.insert(k, v);
+    }
+    Ok(map)
+}
+
+fn percent_decode_query_component(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        match bytes[idx] {
+            b'+' => {
+                out.push(b' ');
+                idx += 1;
+            }
+            b'%' => {
+                if idx + 2 >= bytes.len() {
+                    return None;
+                }
+                let hi = (bytes[idx + 1] as char).to_digit(16)?;
+                let lo = (bytes[idx + 2] as char).to_digit(16)?;
+                out.push(((hi << 4) | lo) as u8);
+                idx += 3;
+            }
+            other => {
+                out.push(other);
+                idx += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// Readiness probe closure type.
 pub type ReadinessCheck =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;

@@ -2,6 +2,7 @@ SHELL := /usr/bin/env bash
 SPECCTL := cargo run --quiet --package specctl --
 PNPM := pnpm
 PROD_IMAGES := migrator outbox-relay ordering-gateway billing-gateway shipping-gateway \
+	storefront-bff merchandising-bff picking-bff carrier-bff \
 	ordering-api ordering-worker billing-api billing-worker billing-scheduler \
 	shipping-api shipping-worker notifications-worker notifications-mailer
 

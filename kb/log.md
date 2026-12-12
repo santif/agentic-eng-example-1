@@ -1,5 +1,10 @@
 # Update Log
 
+## 2026-12-12
+
+- Synchronized OpenAPI (`ordering.openapi.yaml`, `shipping.openapi.yaml`), `refusals.yaml`, `edge.yaml`, `bff.yaml`, and 12 golden samples for `UC-014..017` and `ADR-0013`; implemented domain-neutral BFF session/CSRF/OIDC-PKCE/proxy/static-SPA runtime in `kit/rust/{rediskit,edgekit}`, pure domain query/cursor models and Postgres + in-memory repositories across Ordering and Shipping, four declarative BFF binaries (`storefront-bff`, `merchandising-bff`, `picking-bff`, `carrier-bff`), `rule-executor` bindings (`AC-RULE-ORDERING`: 34 rules, 143 rows; `AC-RULE-SHIPPING`: 17 rules, 78 rows), and `AC-SCENARIO-PAGINATED-QUERIES-AND-BFFS` (`tests/e2e/07-paginated-queries-and-bffs.hurl`).
+- Authored paginated read-query specifications `UC-014` (`Browse the offered catalogue`), `UC-015` (`List catalogue products`), `UC-016` (`List customer orders`), and `UC-017` (`List carrier shipments`), together with atomic business rules `BR-GEN-003` (page size `1..=100`, default `20`), `BR-GEN-004` (filter- and sort-bound continuation cursors), `BR-ORD-028` (customer `on offer` catalogue visibility), `BR-ORD-029` (catalogue search, filter, and deterministic sort order), `BR-ORD-030` (customer order list search, stage filter, deterministic sort, and stage-coherent summaries), `BR-SHP-016` (carrier shipment list visibility across `picked` and own post-dispatch stages), and `BR-SHP-017` (carrier shipment search, stage/date filters, and deterministic sort); extended `BR-GEN-002` to `UC-016` and updated requirement sets (`FR-GEN-001..003`, `FR-GEN-015`, `FR-ORD-013..015`, `FR-SHP-009`), bounded contexts, concepts, and overview documents.
+
 ## 2026-12-11
 
 - Added `ADR-0013` (declarative Rust BFF gateways coexisting with per-context edge gateways) and `ADR-0014` (extractable multi-design-system `kit/typescript` UI library and Gherkin-driven per-BFF web frontends); updated `modeling-guide.md` and `translation-guide.md`, extended `specctl` (`extract-check`, `trace`, `invariants`) for TypeScript toolkit purity and `web_root` Gherkin/portal invariants, and added `build-ui-kit` and `implement-ui-feature` skills.

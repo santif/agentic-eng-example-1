@@ -166,6 +166,81 @@ impl RateLimiter {
     }
 }
 
+#[derive(Debug, Error)]
+pub enum KvStoreError {
+    #[error("redis key-value store unavailable: {0}")]
+    Unavailable(String),
+}
+
+/// Project-agnostic async Redis key-value store with bounded TTL expiration, used for
+/// server-side session records and short-lived authentication handshakes.
+#[derive(Clone)]
+pub struct RedisKvStore {
+    conn: ConnectionManager,
+}
+
+impl RedisKvStore {
+    pub async fn connect(redis_url: &str) -> Result<Self, KvStoreError> {
+        let client =
+            redis::Client::open(redis_url).map_err(|e| KvStoreError::Unavailable(e.to_string()))?;
+        let conn = ConnectionManager::new(client)
+            .await
+            .map_err(|e| KvStoreError::Unavailable(e.to_string()))?;
+        Ok(Self { conn })
+    }
+
+    pub async fn ping(&self) -> Result<(), KvStoreError> {
+        let mut c = self.conn.clone();
+        let _: String = redis::cmd("PING")
+            .query_async(&mut c)
+            .await
+            .map_err(|e| KvStoreError::Unavailable(e.to_string()))?;
+        Ok(())
+    }
+
+    pub async fn set_ex(&self, key: &str, value: &str, ttl_secs: u64) -> Result<(), KvStoreError> {
+        let effective_ttl = ttl_secs.max(1);
+        let mut c = self.conn.clone();
+        let _: () = c
+            .set_ex(key, value, effective_ttl)
+            .await
+            .map_err(|e| KvStoreError::Unavailable(e.to_string()))?;
+        Ok(())
+    }
+
+    pub async fn get(&self, key: &str) -> Result<Option<String>, KvStoreError> {
+        let mut c = self.conn.clone();
+        c.get(key)
+            .await
+            .map_err(|e| KvStoreError::Unavailable(e.to_string()))
+    }
+
+    pub async fn del(&self, key: &str) -> Result<bool, KvStoreError> {
+        let mut c = self.conn.clone();
+        let removed: usize = c
+            .del(key)
+            .await
+            .map_err(|e| KvStoreError::Unavailable(e.to_string()))?;
+        Ok(removed > 0)
+    }
+
+    pub async fn clear_prefix(&self, prefix: &str) -> Result<(), KvStoreError> {
+        let mut c = self.conn.clone();
+        let pattern = format!("{prefix}:*");
+        let keys: Vec<String> = c
+            .keys(&pattern)
+            .await
+            .map_err(|e| KvStoreError::Unavailable(e.to_string()))?;
+        if !keys.is_empty() {
+            let _: usize = c
+                .del(keys)
+                .await
+                .map_err(|e| KvStoreError::Unavailable(e.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

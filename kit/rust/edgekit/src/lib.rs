@@ -17,6 +17,8 @@ use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::{Mutex, RwLock};
 
+pub mod bff;
+
 /// Declarative edge security policy parsed from YAML.
 #[derive(Debug, Clone, Deserialize)]
 pub struct EdgePolicy {
@@ -52,6 +54,8 @@ pub struct RouteRule {
     pub role: String,
     #[serde(default)]
     pub required_claims: Vec<String>,
+    #[serde(default)]
+    pub use_case: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -529,7 +533,7 @@ async fn handle_gateway_request(State(state): State<Arc<GatewayState>>, req: Req
 }
 
 #[allow(clippy::result_large_err)]
-async fn verify_bearer_jwt(
+pub(crate) async fn verify_bearer_jwt(
     headers: &HeaderMap,
     cfg: &JwtVerifierConfig,
 ) -> Result<serde_json::Map<String, Value>, Response> {
@@ -542,6 +546,14 @@ async fn verify_bearer_jwt(
     let Some(token) = auth.strip_prefix("Bearer ").map(str::trim) else {
         return Err(unauthenticated());
     };
+    verify_jwt_token_str(token, cfg).await
+}
+
+#[allow(clippy::result_large_err)]
+pub(crate) async fn verify_jwt_token_str(
+    token: &str,
+    cfg: &JwtVerifierConfig,
+) -> Result<serde_json::Map<String, Value>, Response> {
     if token.is_empty() {
         return Err(unauthenticated());
     }
@@ -598,7 +610,7 @@ async fn verify_bearer_jwt(
     Ok(data.claims)
 }
 
-fn unauthenticated() -> Response {
+pub(crate) fn unauthenticated() -> Response {
     httpkit::refusal_with_headers(
         StatusCode::UNAUTHORIZED,
         "not-authenticated",

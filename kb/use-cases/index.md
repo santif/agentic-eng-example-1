@@ -13,3 +13,7 @@
 - [UC-011 Add a product](uc-011-add-a-product.md) - Merchandiser adds a product with unique product code, product name, permanent selling method, and positive initial price.
 - [UC-012 Set a product price](uc-012-set-a-product-price.md) - Merchandiser updates the current positive product price of an existing product for future orders.
 - [UC-013 Change product offer status](uc-013-change-product-offer-status.md) - Merchandiser sets an existing product to on offer or withdrawn for future orders.
+- [UC-014 Browse the offered catalogue](uc-014-browse-the-offered-catalogue.md) - Customer browses on-offer catalogue products with optional text search, selling-method filter, deterministic sorting, and cursor pagination.
+- [UC-015 List catalogue products](uc-015-list-catalogue-products.md) - Merchandiser lists full-catalogue products across on-offer and withdrawn statuses with optional search, filters, deterministic sorting, and cursor pagination.
+- [UC-016 List customer orders](uc-016-list-customer-orders.md) - Customer lists summaries of their own orders with optional order-number search, stage filter, deterministic sorting, and cursor pagination.
+- [UC-017 List carrier shipments](uc-017-list-carrier-shipments.md) - Carrier lists picked shipments available for collection and post-dispatch shipments assigned to that carrier with optional search, filters, deterministic sorting, and cursor pagination.
