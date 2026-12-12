@@ -10,6 +10,8 @@ members = [
     "kit/rust/rediskit",
     "kit/rust/httpkit",
     "kit/rust/edgekit",
+    "kit/rust/oidckit",
+    "kit/rust/tuikit",
     "kit/rust/mailkit",
     "services/crates/shop-envelope",
     "services/crates/shop-runtime",
