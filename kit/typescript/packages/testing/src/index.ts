@@ -1,19 +1,28 @@
 import { installJsdomPolyfills } from './polyfills.js';
 
-// Automatically install deterministic jsdom polyfills on @kit/testing import
+// Automatically install deterministic jsdom polyfills on @kit/testing import.
+// Note: Real-browser Playwright/Chromium helpers live exclusively under `@kit/testing/browser`
+// so jsdom unit/contract suites never load `playwright-core`.
 installJsdomPolyfills();
 
 export {
+  advanceGherkinStepPhase,
   defineFeature,
   describeFeature,
   isVerifiedGherkinFeature,
+  isVerifiedGherkinFeatureSpec,
   isVerifiedGherkinScenario,
   loadFeature,
+  loadFeatureSpec,
+  parseFeatureSource,
+  sha256Hex,
   type DefineFeatureTestFn,
   type DescribeFeatureContext,
   type DescribeRuleContext,
   type FeatureRunnerOptions,
   type GherkinStepKeyword,
+  type GherkinStepPhase,
+  type LoadedGherkinFeatureSpec,
   type ParsedGherkinFeature,
   type ParsedGherkinRule,
   type ParsedGherkinScenario,
@@ -31,6 +40,7 @@ export {
   isVerifiedContractSampleCatalog,
   isVerifiedContractTestServer,
   loadContractSampleCatalog,
+  withContractTest,
   type ConsumedContractHandlerRecord,
   type ContractRefusalCatalog,
   type ContractSampleCatalog,
@@ -44,8 +54,10 @@ export {
   type ResolvedRefusalFixture,
   type SampleManifestEntry,
   type ScenarioGuardContext,
+  type UseNoContentHandlerOptions,
   type UseRefusalHandlerOptions,
   type UseSampleHandlerOptions,
+  type WithContractTestOptions,
 } from './msw.js';
 export {
   getLastSimulatedScroll,

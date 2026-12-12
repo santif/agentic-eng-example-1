@@ -35,8 +35,10 @@ use ordering_application::ports::{
     IncomingEvent as OrdIncomingEvent, OrderingStore, OrderingTx, RequestRecord as OrdRequestRecord,
 };
 use ordering_application::use_cases::{
-    CancelFailureRefusal, LineRefundFailureRefusal, OrderingService, PlaceFailureRefusal,
+    CancelFailureRefusal, CatalogueFailureRefusal, LineRefundFailureRefusal, OrderingService,
+    PlaceFailureRefusal,
 };
+use ordering_domain::catalogue::{self, CatalogueRefusal};
 use ordering_domain::order::{
     CancelRefusal, LineRefundRefusal, Order, OrderLine, OrderStage, OrderingEvent,
     PlacementRefusal, PlacementViolation,
@@ -53,12 +55,13 @@ use ordering_domain::types::{
 };
 use ordering_infra::messaging::events_dto as ord_events;
 use ordering_presentation::dto::{
-    CatalogueProductsResponse, CustomerOrdersResponse, OfferedCatalogueResponse, OrderViewResponse,
-    PlaceOrderRequest, PlacedOrderResponse,
+    AddProductRequest, CatalogueProductsResponse, CustomerOrdersResponse, OfferStatusRequest,
+    OfferedCatalogueResponse, OrderViewResponse, PlaceOrderRequest, PlacedOrderResponse,
+    ProductConfirmationResponse, ProductPriceRequest,
 };
 use ordering_presentation::refusals as ord_refusals;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use shipping_application::ports::{
     IncomingEvent as ShpIncomingEvent, RequestRecord as ShpRequestRecord, ShippingStore, ShippingTx,
@@ -138,6 +141,9 @@ async fn all_manifest_samples_decode_project_from_domain_and_reencode_without_di
         verified.insert(f);
     }
     for f in verify_provider_http_samples() {
+        verified.insert(f);
+    }
+    for f in verify_bff_session_http_samples().await {
         verified.insert(f);
     }
     for f in verify_refusal_samples().await {
@@ -1170,8 +1176,162 @@ fn verify_internal_http_samples() -> Vec<String> {
     let res_uc015_p1 =
         CatalogueProductsResponse::from(list_catalogue_products(&merch_products, &q_uc015_p1));
     assert_eq!(
-        serde_json::to_value(res_uc015_p1).unwrap(),
+        serde_json::to_value(&res_uc015_p1).unwrap(),
         read_sample(f_cat_products_p1).1
+    );
+
+    let f_cat_products_p2 = "http/ordering-catalogue-products-page-2.json";
+    let q_uc015_p2 = CatalogueProductsQuery::validate(
+        None,
+        None,
+        None,
+        None,
+        Some("2"),
+        res_uc015_p1.next_cursor.as_deref(),
+    )
+    .unwrap();
+    let res_uc015_p2 =
+        CatalogueProductsResponse::from(list_catalogue_products(&merch_products, &q_uc015_p2));
+    assert_eq!(
+        serde_json::to_value(res_uc015_p2).unwrap(),
+        read_sample(f_cat_products_p2).1
+    );
+
+    let f_cat_products_empty = "http/ordering-catalogue-products-empty.json";
+    let q_uc015_empty =
+        CatalogueProductsQuery::validate(Some("nomatch"), None, None, None, None, None).unwrap();
+    let res_uc015_empty =
+        CatalogueProductsResponse::from(list_catalogue_products(&merch_products, &q_uc015_empty));
+    assert_eq!(
+        serde_json::to_value(res_uc015_empty).unwrap(),
+        read_sample(f_cat_products_empty).1
+    );
+
+    let f_cat_products_withdrawn = "http/ordering-catalogue-products-withdrawn.json";
+    let q_uc015_withdrawn =
+        CatalogueProductsQuery::validate(None, Some("withdrawn"), None, None, None, None).unwrap();
+    let res_uc015_withdrawn = CatalogueProductsResponse::from(list_catalogue_products(
+        &merch_products,
+        &q_uc015_withdrawn,
+    ));
+    assert_eq!(
+        serde_json::to_value(res_uc015_withdrawn).unwrap(),
+        read_sample(f_cat_products_withdrawn).1
+    );
+
+    let f_cat_products_unit = "http/ordering-catalogue-products-unit.json";
+    let q_uc015_unit =
+        CatalogueProductsQuery::validate(None, None, Some("unit"), None, None, None).unwrap();
+    let res_uc015_unit =
+        CatalogueProductsResponse::from(list_catalogue_products(&merch_products, &q_uc015_unit));
+    assert_eq!(
+        serde_json::to_value(res_uc015_unit).unwrap(),
+        read_sample(f_cat_products_unit).1
+    );
+
+    let f_cat_products_price_desc = "http/ordering-catalogue-products-price-desc.json";
+    let q_uc015_price_desc =
+        CatalogueProductsQuery::validate(None, None, None, Some("price_desc"), None, None).unwrap();
+    let res_uc015_price_desc = CatalogueProductsResponse::from(list_catalogue_products(
+        &merch_products,
+        &q_uc015_price_desc,
+    ));
+    assert_eq!(
+        serde_json::to_value(res_uc015_price_desc).unwrap(),
+        read_sample(f_cat_products_price_desc).1
+    );
+
+    // UC-011, UC-012, UC-013 request/confirmation DTOs + pure domain projections on catalogue list
+    let f_add_req = "http/ordering-add-product-request.json";
+    let f_add_conf = "http/ordering-add-product-confirmation.json";
+    assert_dto_roundtrip::<AddProductRequest>(f_add_req);
+    let add_req: AddProductRequest = serde_json::from_str(&read_sample(f_add_req).0).unwrap();
+    let added_product = catalogue::add_product(
+        None,
+        &add_req.code,
+        &add_req.name,
+        &add_req.selling_method,
+        add_req.price_cents,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(ProductConfirmationResponse {
+            product_code: added_product.code.clone(),
+        })
+        .unwrap(),
+        read_sample(f_add_conf).1
+    );
+    let f_cat_after_add = "http/ordering-catalogue-products-after-add.json";
+    let mut after_add_products = merch_products.clone();
+    after_add_products.push(added_product);
+    assert_eq!(
+        serde_json::to_value(CatalogueProductsResponse::from(list_catalogue_products(
+            &after_add_products,
+            &q_uc015_all,
+        )))
+        .unwrap(),
+        read_sample(f_cat_after_add).1
+    );
+
+    let f_price_req = "http/ordering-set-product-price-request.json";
+    let f_pear_conf = "http/ordering-product-pear-confirmation.json";
+    assert_dto_roundtrip::<ProductPriceRequest>(f_price_req);
+    let price_req: ProductPriceRequest = serde_json::from_str(&read_sample(f_price_req).0).unwrap();
+    let repriced_pear =
+        catalogue::set_price(Some(&merch_products[0]), price_req.price_cents).unwrap();
+    assert_eq!(
+        serde_json::to_value(ProductConfirmationResponse {
+            product_code: repriced_pear.code.clone(),
+        })
+        .unwrap(),
+        read_sample(f_pear_conf).1
+    );
+    let f_cat_after_price = "http/ordering-catalogue-products-after-price-update.json";
+    let mut after_price_products = merch_products.clone();
+    after_price_products[0] = repriced_pear;
+    assert_eq!(
+        serde_json::to_value(CatalogueProductsResponse::from(list_catalogue_products(
+            &after_price_products,
+            &q_uc015_all,
+        )))
+        .unwrap(),
+        read_sample(f_cat_after_price).1
+    );
+
+    let f_offer_on_req = "http/ordering-change-offer-status-request.json";
+    let f_offer_wdrn_req = "http/ordering-withdraw-offer-status-request.json";
+    let f_appl_conf = "http/ordering-product-appl-confirmation.json";
+    assert_dto_roundtrip::<OfferStatusRequest>(f_offer_on_req);
+    assert_dto_roundtrip::<OfferStatusRequest>(f_offer_wdrn_req);
+    let offer_on_req: OfferStatusRequest =
+        serde_json::from_str(&read_sample(f_offer_on_req).0).unwrap();
+    let toggled_appl =
+        catalogue::change_offer_status(Some(&merch_products[1]), &offer_on_req.offer_status)
+            .unwrap();
+    let _ = catalogue::change_offer_status(
+        Some(&toggled_appl),
+        &serde_json::from_str::<OfferStatusRequest>(&read_sample(f_offer_wdrn_req).0)
+            .unwrap()
+            .offer_status,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(ProductConfirmationResponse {
+            product_code: toggled_appl.code.clone(),
+        })
+        .unwrap(),
+        read_sample(f_appl_conf).1
+    );
+    let f_cat_after_toggle = "http/ordering-catalogue-products-after-offer-toggle.json";
+    let mut after_toggle_products = merch_products.clone();
+    after_toggle_products[1] = toggled_appl;
+    assert_eq!(
+        serde_json::to_value(CatalogueProductsResponse::from(list_catalogue_products(
+            &after_toggle_products,
+            &q_uc015_all,
+        )))
+        .unwrap(),
+        read_sample(f_cat_after_toggle).1
     );
 
     let f_cust_orders = "http/ordering-customer-orders.json";
@@ -1236,6 +1396,21 @@ fn verify_internal_http_samples() -> Vec<String> {
         f_cat_offered,
         f_cat_products,
         f_cat_products_p1,
+        f_cat_products_p2,
+        f_cat_products_empty,
+        f_cat_products_withdrawn,
+        f_cat_products_unit,
+        f_cat_products_price_desc,
+        f_cat_after_add,
+        f_cat_after_price,
+        f_cat_after_toggle,
+        f_add_req,
+        f_add_conf,
+        f_price_req,
+        f_pear_conf,
+        f_offer_on_req,
+        f_offer_wdrn_req,
+        f_appl_conf,
         f_cust_orders,
         f_attempt,
         f_pick_list,
@@ -1263,6 +1438,162 @@ fn verify_provider_http_samples() -> Vec<String> {
 
     let mut out: Vec<String> = req_files.into_iter().map(ToOwned::to_owned).collect();
     out.push(f_reply.to_owned());
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireBffDevTokenExchangeRequest {
+    token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireBffSessionResponse {
+    authenticated: bool,
+    sub: String,
+    role: String,
+    email: Option<String>,
+    csrf_token: String,
+    expires_at: String,
+}
+
+async fn verify_bff_session_http_samples() -> Vec<String> {
+    use edgekit::bff::SessionBackend as _;
+
+    let f_req = "http/bff-session-dev-token-request.json";
+    assert_dto_roundtrip::<WireBffDevTokenExchangeRequest>(f_req);
+
+    let edge_yaml = fs::read_to_string(repo_root().join("contracts/edge.yaml")).unwrap();
+    let bff_yaml = fs::read_to_string(repo_root().join("contracts/bff.yaml")).unwrap();
+    let edge_policy = edgekit::EdgePolicy::from_yaml(&edge_yaml).unwrap();
+    let bff_policy = edgekit::bff::BffPolicy::from_yaml(&bff_yaml).unwrap();
+    let exp_epoch = clock::parse_rfc3339_utc("2099-01-01T00:00:00Z")
+        .unwrap()
+        .timestamp() as u64;
+
+    let cases = [
+        (
+            "merchandising-bff",
+            "http/bff-session-merchandiser.json",
+            edgekit::bff::SessionRecord {
+                sub: "M-1".to_owned(),
+                role: "merchandiser".to_owned(),
+                email: None,
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "M-1".to_owned()),
+                    ("role".to_owned(), "merchandiser".to_owned()),
+                ]),
+                csrf_token: "csrf-merchandiser-01".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+        (
+            "storefront-bff",
+            "http/bff-session-customer.json",
+            edgekit::bff::SessionRecord {
+                sub: "CUST-1".to_owned(),
+                role: "customer".to_owned(),
+                email: Some("ada@example.com".to_owned()),
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "CUST-1".to_owned()),
+                    ("role".to_owned(), "customer".to_owned()),
+                    ("email".to_owned(), "ada@example.com".to_owned()),
+                ]),
+                csrf_token: "csrf-customer-01".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+        (
+            "picking-bff",
+            "http/bff-session-picker.json",
+            edgekit::bff::SessionRecord {
+                sub: "P-1".to_owned(),
+                role: "picker".to_owned(),
+                email: None,
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "P-1".to_owned()),
+                    ("role".to_owned(), "picker".to_owned()),
+                ]),
+                csrf_token: "csrf-picker-01".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+        (
+            "carrier-bff",
+            "http/bff-session-carrier.json",
+            edgekit::bff::SessionRecord {
+                sub: "CARR-1".to_owned(),
+                role: "carrier".to_owned(),
+                email: None,
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "CARR-1".to_owned()),
+                    ("role".to_owned(), "carrier".to_owned()),
+                ]),
+                csrf_token: "csrf-carrier-01".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+    ];
+
+    let mut out = vec![f_req.to_owned()];
+    for (bff_name, sample_file, record) in cases {
+        assert_dto_roundtrip::<WireBffSessionResponse>(sample_file);
+        let resolved = bff_policy.resolve_portal(bff_name, &edge_policy).unwrap();
+        let mut upstreams = BTreeMap::new();
+        for ctx in resolved.upstreams.keys() {
+            upstreams.insert(ctx.clone(), "http://127.0.0.1:9".to_owned());
+        }
+        let sessions = Arc::new(edgekit::bff::InMemorySessionBackend::new());
+        let redis_key = format!(
+            "{}:{}:sess-1",
+            resolved.session.redis_key_prefix, resolved.portal
+        );
+        sessions
+            .store_session(&redis_key, &record, 3600)
+            .await
+            .unwrap();
+        let app = edgekit::bff::bff_router(
+            edgekit::bff::BffState::new(
+                resolved,
+                upstreams,
+                Duration::from_secs(2),
+                &edge_policy,
+                edgekit::JwtVerifierConfig {
+                    algorithm: jsonwebtoken::Algorithm::HS256,
+                    key_source: edgekit::JwtKeySource::Static(
+                        jsonwebtoken::DecodingKey::from_secret(b"sample-secret"),
+                    ),
+                    issuer: None,
+                    audience: None,
+                    role_claim: "role".to_owned(),
+                },
+                sessions,
+                None,
+                edgekit::bff::BffRuntimeOptions {
+                    cookie_secure: false,
+                    dev_auth_token_exchange: true,
+                    ..edgekit::bff::BffRuntimeOptions::default()
+                },
+            )
+            .unwrap(),
+            httpkit::always_ready(),
+        );
+        let (status, actual_json) = response_json(
+            send_raw(
+                &app,
+                Method::GET,
+                "/auth/session",
+                &[("cookie", "bff_session=sess-1")],
+                "",
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "expected 200 on {sample_file}");
+        assert_eq!(actual_json, read_sample(sample_file).1);
+        out.push(sample_file.to_owned());
+    }
     out
 }
 
@@ -1820,6 +2151,24 @@ async fn verify_refusal_samples() -> Vec<String> {
         r#"{"token":"dummy"}"#,
     )
     .await;
+    let resp_not_authenticated = send_raw(&bff_app, Method::GET, "/auth/session", &[], "").await;
+    let wrong_role_jwt = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &serde_json::json!({"sub": "M-1", "role": "merchandiser", "exp": 4_070_908_800u64}),
+        &jsonwebtoken::EncodingKey::from_secret(b"sample-secret"),
+    )
+    .unwrap();
+    let resp_not_authorised = send_raw(
+        &bff_app,
+        Method::POST,
+        "/auth/session",
+        &[
+            ("content-type", "application/json"),
+            ("sec-fetch-site", "same-origin"),
+        ],
+        &serde_json::json!({"token": wrong_role_jwt}).to_string(),
+    )
+    .await;
 
     let cases: Vec<(&str, StatusCode, Response)> = vec![
         (
@@ -1930,6 +2279,42 @@ async fn verify_refusal_samples() -> Vec<String> {
             "http/refusal-csrf-rejected.json",
             StatusCode::FORBIDDEN,
             resp_csrf_rejected,
+        ),
+        (
+            "http/refusal-not-authenticated.json",
+            StatusCode::UNAUTHORIZED,
+            resp_not_authenticated,
+        ),
+        (
+            "http/refusal-not-authorised.json",
+            StatusCode::FORBIDDEN,
+            resp_not_authorised,
+        ),
+        (
+            "http/refusal-product-code-taken.json",
+            StatusCode::CONFLICT,
+            ord_refusals::map_catalogue_failure(Failure::Refusal(CatalogueFailureRefusal::Failed(
+                CatalogueRefusal::ProductCodeTaken,
+            ))),
+        ),
+        (
+            "http/refusal-product-not-found.json",
+            StatusCode::NOT_FOUND,
+            ord_refusals::map_catalogue_failure(Failure::Refusal(CatalogueFailureRefusal::Failed(
+                CatalogueRefusal::ProductNotFound,
+            ))),
+        ),
+        (
+            "http/refusal-product-price-below-one-cent.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ord_refusals::map_catalogue_failure(Failure::Refusal(CatalogueFailureRefusal::Failed(
+                CatalogueRefusal::ProductPriceBelowOneCent,
+            ))),
+        ),
+        (
+            "http/refusal-ordering-unavailable.json",
+            StatusCode::SERVICE_UNAVAILABLE,
+            ord_refusals::map_catalogue_failure(Failure::Unavailable("db down".to_owned())),
         ),
     ];
 

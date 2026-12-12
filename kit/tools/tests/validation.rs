@@ -5,7 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use specctl::attest::{AttestFilter, VerifyOptions};
 use specctl::config::WorkspacePaths;
-use specctl::{attest, contracts, extract, invariants, okf, profile, trace};
+use specctl::evidence::VerifyEvidenceOptions;
+use specctl::{attest, contracts, evidence, extract, invariants, okf, profile, trace};
 
 struct TempWorkspace(PathBuf);
 
@@ -3569,10 +3570,6 @@ topic_tags = ["intake", "audit"]
             "misplaced.feature",
             "scenario 'Empty scenario without steps' defines no Gherkin steps",
         ],
-        &[
-            "misplaced.feature",
-            "requires a co-located 'misplaced.steps.ts(x)' or 'misplaced.test.ts(x)'",
-        ],
         &["Misplaced.tsx", "unknown spec ID 'UC-999'"],
         &[
             "src/mocks/handlers.ts:1:",
@@ -3684,23 +3681,27 @@ topic_tags = ["intake", "audit"]
         ],
         &[
             "wrong-callee.feature:3:",
-            "'@no-http' tag requires an adjacent '# no-http: <reason>' justification comment",
+            "forbidden tag '@no-http' in Gherkin specification",
         ],
         &[
-            "wrong-callee.steps.tsx",
-            "must call `loadFeature` (or `defineFeature`/`describeFeature`) on 'wrong-callee.feature' in executable code",
+            "wrong-callee.feature:4:",
+            "scenario 'Unjustified no-http tag' must declare at least one observable 'Then' outcome step",
         ],
         &[
-            "type-binding.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "wrong-callee.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
         ],
         &[
-            "trav-loader.steps.tsx",
-            "must import `loadFeature` from '@kit/testing' rather than defining or importing a local stub",
+            "type-binding.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
         ],
         &[
-            "trav-loader.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "trav-loader.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
+        ],
+        &[
+            "trav-loader.steps.tsx:",
+            "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`, or legacy `loadFeature`/`defineFeature`/`describeFeature`) must be imported from '@kit/testing'",
         ],
         &[
             "fetch-spy.test.ts:",
@@ -3720,6 +3721,10 @@ topic_tags = ["intake", "audit"]
         ],
         &[
             "spoof.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
+        ],
+        &[
+            "spoof.steps.tsx:",
             "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
         ],
         &[
@@ -3731,32 +3736,26 @@ topic_tags = ["intake", "audit"]
             "skipped/todo/only test modifiers are forbidden",
         ],
         &[
-            "spoof.steps.tsx",
-            "must call `loadFeature` (or `defineFeature`/`describeFeature`) on 'spoof.feature' in executable code",
+            "bad-step.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
         ],
         &[
-            "spoof.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "bad-step.steps.tsx:",
+            "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`, or legacy `loadFeature`/`defineFeature`/`describeFeature`) must be imported from '@kit/testing'",
         ],
         &[
-            "bad-step.steps.tsx",
-            "must import `loadFeature` from '@kit/testing' rather than defining or importing a local stub",
+            "local-loader.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
         ],
         &[
-            "bad-step.steps.tsx",
-            "must call `loadFeature` (or `defineFeature`/`describeFeature`) on 'bad-step.feature' in executable code",
+            "local-loader.steps.tsx:",
+            "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`, or legacy `loadFeature`/`defineFeature`/`describeFeature`) must be imported from '@kit/testing'",
         ],
         &[
-            "bad-step.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' executing accessibility verification",
         ],
         &[
-            "local-loader.steps.tsx",
-            "must import `loadFeature` from '@kit/testing' rather than defining or importing a local stub",
-        ],
-        &[
-            "local-loader.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' binding and invoking `createContractTestServer` from '@kit/testing'",
         ],
         &[
             "web UI component 'web/apps/intake-portal/src/shared/sneaky-create-el.ts' must reside inside a .feature-governed 'src/features/<slice>/' directory",
@@ -3794,15 +3793,15 @@ topic_tags = ["intake", "audit"]
     fs::remove_dir_all(tmp.path().join("web")).expect("reset web");
     tmp.write(
         "web/apps/intake-portal/src/features/rev/rev.feature",
-        "# Design: FR-ALP-001\nFeature: Missing UC or BR\n  Scenario: S\n    Given a step\n",
+        "# Design: FR-ALP-001\nFeature: Missing UC or BR\n  Scenario: S\n    Given a step\n    Then an outcome is visible\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/rev/RevScreen.tsx",
         "// @implements FR-ALP-001, BR-ALP-001\nexport function RevScreen() { return null; }\n",
     );
     tmp.write(
-        "web/apps/intake-portal/src/features/rev/rev.steps.tsx",
-        "import { createContractSampleHandler, loadFeature } from '@kit/testing';\nconst f = loadFeature('./rev.feature');\nvoid createContractSampleHandler;\nvoid f;\n",
+        "web/apps/intake-portal/src/features/rev/rev.test.tsx",
+        "import { createContractTestServer, expectNoAxeViolations } from '@kit/testing';\nconst srv = createContractTestServer();\nit('verifies contract and a11y', async () => { await expectNoAxeViolations(document.body); void srv; });\n",
     );
     let rev_report = trace::check_traceability(&ws).expect("trace reverse check");
     assert!(
@@ -3866,37 +3865,29 @@ topic_tags = ["intake", "audit"]
         "web/apps/intake-portal/src/features/ticket-form/components/FieldRow.tsx",
         "export function FieldRow({ label }: { label: string }) { return <div>{label}</div>; }\n",
     );
-    // `Round-5 M2`: allowlisted UI spies with `.mockImplementation(...)` and `.mockReturnValue({ matches: true, ... })` + empty & noop `vi.fn()`
+    // `Round-5 M2`: allowlisted UI spies with `.mockImplementation(...)` and `.mockReturnValue({ matches: true, ... })` + empty & noop `vi.fn()`,
+    // plus deterministic portal floor (`createContractTestServer` + `expectNoAxeViolations`) in `*.test.tsx` (zero `*.steps.*` files!)
     tmp.write(
-        "web/apps/intake-portal/src/features/ticket-form/ticket-form.steps.tsx",
-        "// @implements UC-001\n// Note: migrated away from import { http } from 'msw' to @kit/testing\nimport { createContractSampleHandler, loadFeature } from '@kit/testing';\nconst feature = loadFeature('./ticket-form.feature');\nconst onDismiss = vi.fn();\nconst noopCallback = vi.fn(() => {});\nconst primSpy = vi.fn();\nprimSpy.mockReturnValue('ok');\nvi.spyOn(console, 'error').mockImplementation(() => {});\nvi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);\nvi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList);\nconst warnSpy = vi.spyOn(console, 'warn');\nwarnSpy.mockImplementation(() => {});\nvoid createContractSampleHandler;\nvoid feature;\nvoid onDismiss;\nvoid noopCallback;\n",
+        "web/apps/intake-portal/src/features/ticket-form/ticket-form.test.tsx",
+        "// @implements UC-001\n// Note: migrated away from import { http } from 'msw' to @kit/testing\nimport { createContractTestServer, expectNoAxeViolations, withContractTest } from '@kit/testing';\nconst server = createContractTestServer();\nit('renders accessible form against golden contract sample', async () => {\n  await withContractTest(server, 'ticket draft', async () => {\n    const onDismiss = vi.fn();\n    const noopCallback = vi.fn(() => {});\n    const primSpy = vi.fn();\n    primSpy.mockReturnValue('ok');\n    vi.spyOn(console, 'error').mockImplementation(() => {});\n    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);\n    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList);\n    const warnSpy = vi.spyOn(console, 'warn');\n    warnSpy.mockImplementation(() => {});\n    await expectNoAxeViolations(document.body);\n    void onDismiss;\n    void noopCallback;\n  });\n});\n",
     );
-    // `R5-T12` + `R5-W8`: namespace `import * as T from '@kit/testing'; T.loadFeature('./ns-loader.feature')`
+    // Pure Gherkin slice WITHOUT any co-located `.test.tsx` or `.steps.tsx` (valid once portal deterministic floor is met!)
     tmp.write(
         "web/apps/intake-portal/src/features/ns-loader/ns-loader.feature",
-        "# Design: UC-001\nFeature: Namespace loader\n  Scenario: Loads via namespace\n    Given namespace step\n",
+        "# Design: UC-001\nFeature: Namespace slice\n  Scenario: Displays summary\n    Given the intake summary is open\n    Then the ticket count is displayed\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/ns-loader/NsLoaderScreen.tsx",
         "// @implements UC-001\nexport default function NsLoaderScreen() { return <div />; }\n",
     );
-    tmp.write(
-        "web/apps/intake-portal/src/features/ns-loader/ns-loader.steps.tsx",
-        "import * as T from '@kit/testing';\nexport const f = T.loadFeature('./ns-loader.feature');\n",
-    );
-    // `R5-T14`, `R5-W6`, `R5-T15`, and justified `@no-http` (`Round-5 L2`):
-    // `import { loadFeature as lf } from '@kit/testing/gherkin'; lf('./subpath-loader.feature')`
+    // Pure Gherkin slice with natural business prose including numeric units (`returns 200 grams`) — zero false positives!
     tmp.write(
         "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.feature",
-        "# Design: BR-ALP-001\nFeature: Subpath aliased loader\n  # no-http: pure client-side required-field validation\n  @no-http\n  Scenario: Client validation\n    Given empty required input\n    Then inline validation message appears\n",
+        "# Design: BR-ALP-001\nFeature: Client validation\n  Scenario: Scale weight validation\n    Given empty required input\n    When the calibrated scale returns 200 grams\n    Then inline validation message appears\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/subpath-loader/SubpathScreen.tsx",
         "// @implements BR-ALP-001\nexport default function SubpathScreen() { return <div />; }\n",
-    );
-    tmp.write(
-        "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.steps.tsx",
-        "import { loadFeature as lf } from '@kit/testing/gherkin';\nexport const f = lf('./subpath-loader.feature');\n",
     );
 
     let clean_report = trace::check_traceability(&ws).expect("trace clean web");
@@ -3906,13 +3897,7 @@ topic_tags = ["intake", "audit"]
         clean_report.errors
     );
     assert_eq!(clean_report.web_feature_files_scanned, 3);
-    assert_eq!(clean_report.web_modules_scanned, 12);
-    assert_eq!(
-        clean_report.web_no_http_scenarios,
-        vec![
-            "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.feature::Client validation (pure client-side required-field validation)"
-        ]
-    );
+    assert_eq!(clean_report.web_modules_scanned, 10);
     assert_eq!(
         clean_report.coverage["UC-001"].web_features,
         vec![
@@ -4716,5 +4701,1266 @@ export function Screen() {
     assert!(
         clean_errs.is_empty(),
         "expected clean web invariants with zero false positives, got: {clean_errs:?}"
+    );
+}
+
+#[test]
+fn trace_validates_gherkin_ux_purity_portal_floors_bff_use_cases_and_duplication() {
+    let tmp = TempWorkspace::new("trace-hybrid-web");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic workspace testing hybrid Gherkin purity and portal floors."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+tests_root = "tests"
+web_root = "web"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+"#,
+    );
+
+    // Seed OpenAPI + refusals + bff.yaml with synthetic snake_case wire properties (`record_code`, `audit_stage`, `filter_cursor`)
+    // and portal BFF route use_case `UC-001`.
+    tmp.write(
+        "contracts/http/alpha.openapi.yaml",
+        r#"openapi: "3.1.0"
+info:
+  title: "Alpha API"
+  version: "1.0.0"
+paths:
+  /alpha/tickets/{record_code}:
+    get:
+      operationId: getTicket
+      x-spec-use-case: "UC-001"
+      parameters:
+        - name: "record_code"
+          in: "path"
+          required: true
+          schema: { type: string }
+        - name: "filter_cursor"
+          in: "query"
+          schema: { type: string }
+      responses:
+        "200":
+          description: "Ticket response"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket_title: { type: string }
+"#,
+    );
+    tmp.write(
+        "contracts/refusals.yaml",
+        r#"version: "1.0"
+refusals:
+  stage-blocked:
+    status: 409
+    scope: "alpha"
+    extra_fields: ["audit_stage"]
+    description: "Blocked by stage."
+"#,
+    );
+    tmp.write(
+        "contracts/bff.yaml",
+        r#"version: "1.0"
+portals:
+  intake-bff:
+    portal: "intake-portal"
+    role: "operator"
+    routes:
+      - context: "alpha"
+        method: "GET"
+        path: "/alpha/tickets/{record_code}"
+        use_case: "UC-001"
+"#,
+    );
+
+    // Stakeholder acceptance feature sharing `# Design: UC-001` to verify cross-layer duplicate detection + acceptance UX purity lint
+    tmp.write(
+        "tests/acceptance/features/01-stakeholder-intake.feature",
+        "# Design: UC-001\nFeature: Stakeholder intake journey\n  Scenario: Operator reviews submitted intake ticket\n    Given a submitted intake ticket exists\n    When the operator opens the intake workspace\n    Then the submitted intake ticket details are shown\n",
+    );
+
+    // Negative portal setup exercising:
+    // 1. Forbidden `.steps.ts` and `.steps.mts` files
+    // 2. Browser network interception (`page.route`, `route.fulfill`, `context.routeFromHAR`)
+    // 3. Non-`@kit/testing` local stub of `createContractTestServer` and `loadFeatureSpec`
+    // 4.Unused `createContractTestServer` import spoof (not called in executable Vitest test)
+    // 5. Missing `UC-001` BFF route coverage (portal only covers `BR-ALP-001`)
+    // 6. Every Gherkin UX purity leak: `# no-http:`, `@no-http`, missing `Then`, empty step body,
+    //    `data-testid`, `getByRole`, `//button`, `"#submit-btn"`, `POST /alpha/tickets`, `/api/tickets`,
+    //    `/auth/session`, `HTTP 200`, `status 422`, `returns 409`, `X-CSRF-Token`, `application/json`,
+    //    `Playwright`, `useSample`, and OpenAPI/refusal snake_case `record_code`, `ticket_title`, `audit_stage`!
+    // 7. Duplicate scenario title overlapping `# Design: UC-001` against `tests/acceptance/`!
+    tmp.write(
+        "web/apps/intake-portal/src/main.tsx",
+        "import { LeakyScreen } from './features/leaky/LeakyScreen';\ncreateRoot(document.body).render(<LeakyScreen />);\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/LeakyScreen.tsx",
+        "// @implements BR-ALP-001\nexport function LeakyScreen() { return <div />; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/leaky.steps.mts",
+        "export const legacySteps = 1;\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/route-intercept.test.ts",
+        "import { createContractTestServer } from '@kit/testing';\nvoid createContractTestServer;\nconst strOnly = 'expectNoAxeViolations(body) createContractTestServer()';\nexport async function badBrowserMock(page: { route: (u: string, h: (r: { fulfill: (x: unknown) => void }) => void) => Promise<void> }) {\n  void strOnly;\n  await page.route('**/api/**', (route) => route.fulfill({ status: 200 }));\n}\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/local-harness-stub.test.ts",
+        "const createContractTestServer = () => ({});\nconst axe = () => {};\nfunction loadFeatureSpec() { return {}; }\nit('spoof', () => { createContractTestServer(); axe(); loadFeatureSpec(); });\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/leaky.feature",
+        "# Design: BR-ALP-001\nFeature: Missing Then check\n  Scenario: Missing Then step\n    Given the intake form is open\n    When the operator types a title\n",
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let bad_rep = trace::check_traceability(&ws).expect("trace leaky web");
+
+    for needles in [
+        &[
+            "leaky.steps.mts:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
+        ][..],
+        &[
+            "route-intercept.test.ts:",
+            "browser network interception (`page.route`, `context.route`, `routeFromHAR`, `route.fulfill`) is forbidden",
+        ],
+        &[
+            "local-harness-stub.test.ts:",
+            "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`",
+        ],
+        &[
+            "leaky.feature:3:",
+            "scenario 'Missing Then step' must declare at least one observable 'Then' outcome step",
+        ],
+        &[
+            "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' executing accessibility verification",
+        ],
+        &[
+            "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' binding and invoking `createContractTestServer`",
+        ],
+        &[
+            "web portal 'web/apps/intake-portal' is missing coverage for BFF route use_case 'UC-001'",
+        ],
+    ] {
+        assert!(
+            has_all(&bad_rep.errors, needles),
+            "expected error matching {needles:?}, got: {:?}",
+            bad_rep.errors
+        );
+    }
+
+    // M4: Separate single-rule Gherkin lexical & structural negative probes (one violation per probe!)
+    fs::remove_dir_all(tmp.path().join("web")).expect("reset web for isolated lexical probes");
+    tmp.write(
+        "web/apps/intake-portal/src/main.tsx",
+        "import { IntakeScreen } from './features/intake/IntakeScreen';\ncreateRoot(document.body).render(<IntakeScreen />);\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/intake/IntakeScreen.tsx",
+        "// @implements UC-001\nexport function IntakeScreen() { return <div />; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/intake/intake.test.tsx",
+        "import axe from 'vitest-axe';\nimport * as T from '@kit/testing';\nconst server = T.createContractTestServer();\ntest('floor', async () => { await axe(document.body); void server; });\n",
+    );
+
+    for (probe_name, feature_body, expected_needle) in [
+        (
+            "no-http comment directive",
+            "# Design: UC-001\nFeature: F\n  # no-http: legacy\n  Scenario: S\n    Given a\n    Then b\n",
+            "'# no-http:' directive is forbidden",
+        ),
+        (
+            "@no-http tag",
+            "# Design: UC-001\nFeature: F\n  @no-http\n  Scenario: S\n    Given a\n    Then b\n",
+            "forbidden tag '@no-http'",
+        ),
+        (
+            "empty step body",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given   \n    Then b\n",
+            "Gherkin step 'Given' must have a non-empty body",
+        ),
+        (
+            "data-testid selector",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given user clicks [data-testid=\"save\"]\n    Then saved\n",
+            "DOM/CSS/XPath/test selector '[data-testid'",
+        ),
+        (
+            "Testing Library getByRole",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given user queries getByRole\n    Then saved\n",
+            "DOM/CSS/XPath/test selector 'getByRole'",
+        ),
+        (
+            "XPath //button",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given user clicks //button\n    Then saved\n",
+            "DOM/CSS/XPath/test selector '//button'",
+        ),
+        (
+            "lowercase CSS #id selector",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given user clicks \"#submit-btn\"\n    Then saved\n",
+            "DOM/CSS/XPath/test selector '\"#submit-btn\"'",
+        ),
+        (
+            "HTTP verb + path",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When client calls POST /alpha/tickets\n    Then saved\n",
+            "HTTP route/endpoint 'POST /alpha/tickets'",
+        ),
+        (
+            "/api endpoint path",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When client requests /api/tickets\n    Then saved\n",
+            "HTTP route/endpoint '/api/tickets'",
+        ),
+        (
+            "/auth endpoint path",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given session from /auth/session\n    Then active\n",
+            "HTTP route/endpoint '/auth/session'",
+        ),
+        (
+            "HTTP 200 status phrase",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then response is HTTP 200\n",
+            "HTTP status phrase 'HTTP 200'",
+        ),
+        (
+            "status 422 phrase",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then server reports status 422\n",
+            "HTTP status phrase 'status 422'",
+        ),
+        (
+            "returns 409 end-of-clause",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then the gateway returns 409\n",
+            "HTTP status phrase 'returns 409'",
+        ),
+        (
+            "returns 422 Unprocessable Entity",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then the endpoint returns 422 Unprocessable Entity\n",
+            "HTTP status phrase 'returns 422'",
+        ),
+        (
+            "X-CSRF-Token header",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When sent with X-CSRF-Token\n    Then accepted\n",
+            "wire header or media-type 'X-CSRF-Token'",
+        ),
+        (
+            "application/json media-type",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When encoded as application/json\n    Then accepted\n",
+            "wire header or media-type 'application/json'",
+        ),
+        (
+            "Playwright framework identifier",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When driven by Playwright\n    Then accepted\n",
+            "framework or mock identifier 'Playwright'",
+        ),
+        (
+            "useSample mock helper identifier",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given fixture bound via useSample\n    Then accepted\n",
+            "framework or mock identifier 'useSample'",
+        ),
+        (
+            "OpenAPI path parameter snake_case record_code",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When filtering by record_code\n    Then listed\n",
+            "wire schema snake_case property 'record_code'",
+        ),
+        (
+            "OpenAPI response property snake_case ticket_title",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then column ticket_title is shown\n",
+            "wire schema snake_case property 'ticket_title'",
+        ),
+        (
+            "refusals.yaml extra_fields snake_case audit_stage",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then refusal includes audit_stage\n",
+            "wire schema snake_case property 'audit_stage'",
+        ),
+        (
+            "M2.a cross-Rule duplicate scenario title",
+            "# Design: UC-001\nFeature: F\n  Rule: First rule\n    Scenario: Shared scenario title\n      Given a\n      Then b\n  Rule: Second rule\n    Scenario: Shared scenario title\n      Given c\n      Then d\n",
+            "duplicate Scenario title 'Shared scenario title'",
+        ),
+        (
+            "L4 returns 422 with explicit HTTP refusal lexicon",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the server returns 422 with a refusal\n",
+            "HTTP status phrase 'returns 422'",
+        ),
+    ] {
+        tmp.write(
+            "web/apps/intake-portal/src/features/intake/intake.feature",
+            feature_body,
+        );
+        let rep = trace::check_traceability(&ws).expect("isolated lexical probe");
+        assert!(
+            has_all(&rep.errors, &[expected_needle]),
+            "probe '{probe_name}' expected '{expected_needle}', got: {:?}",
+            rep.errors
+        );
+    }
+
+    // Check cross-layer web-vs-acceptance duplicate scenario detection (overlapping `UC-001` + normalized title match)
+    tmp.write(
+        "web/apps/intake-portal/src/features/intake/intake.feature",
+        "# Design: UC-001\nFeature: Portal intake\n  Scenario: Operator reviews submitted intake ticket!\n    Given the intake portal is open\n    Then the ticket summary appears\n",
+    );
+    let dup_rep = trace::check_traceability(&ws).expect("trace duplicate scenario");
+    assert!(
+        has_all(
+            &dup_rep.errors,
+            &[
+                "duplicate Gherkin scenario 'Operator reviews submitted intake ticket!'",
+                "01-stakeholder-intake.feature"
+            ]
+        ),
+        "expected duplicate scenario error, got: {:?}",
+        dup_rep.errors
+    );
+
+    // M3 + L4 `should-pass` business prose suite:
+    // - Multi-line Feature: and Rule: descriptions starting with lowercase `and ...`
+    // - `"Then the directory search returns 200 records"` and `"When the requester returns 300 units"`
+    // - `"When the requester returns 300 with a receipt"` and `"And the coordinator returns 200 because of a recall"`
+    // - Uppercase business identifiers in quotes `"#O-1001"` and `"#ALP-2026-01"`
+    // - Natural words `"branch locator"` and `"operators react promptly"`
+    tmp.write(
+        "web/apps/intake-portal/src/features/intake/intake.feature",
+        r##"# Design: UC-001
+Feature: Portal intake search and returns
+  As an intake coordinator reviewing daily submissions
+  and auditing high-volume catalog batches across regions
+
+  Rule: Search results and item returns
+     Coordinators can inspect batch references
+    and filter records without exposing wire details.
+
+    Scenario: Operator searches batches and inspects reference "#O-1001"
+      Given the intake portal branch locator view is open for ticket "#O-1001"
+      When the requester returns 300 units from batch "#ALP-2026-01"
+      And the requester returns 300 with a receipt
+      And the coordinator returns 200 because of a recall
+      Then the directory search returns 200 records
+      And operators react promptly to the updated count
+"##,
+    );
+    let ok_rep = trace::check_traceability(&ws).expect("trace clean hybrid portal");
+    assert!(
+        ok_rep.errors.is_empty(),
+        "expected zero errors on realistic M3 business prose suite, got: {:?}",
+        ok_rep.errors
+    );
+}
+
+#[test]
+fn evidence_verify_enforces_hashes_step_coverage_mechanical_then_assertions_and_secret_redaction() {
+    let tmp = TempWorkspace::new("evidence-verify");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic workspace testing specctl evidence verify."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+tests_root = "tests"
+web_root = "web"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+"#,
+    );
+
+    let feature_rel = "web/apps/intake-portal/src/features/tickets/tickets.feature";
+    let feature_src = r#"# Design: UC-001
+Feature: Intake ticket verification
+  Background:
+    Given the operator is signed in to the intake portal
+
+  Rule: Filtering tickets
+    Background:
+      Given the intake queue contains two tickets
+
+    Scenario Outline: Filter queue by <filter_label>
+      When the operator selects filter "<filter_label>"
+      Then the queue header displays "<expected_heading>"
+      And the visible ticket count is 1
+
+      Examples:
+        | filter_label | expected_heading |
+        | Pending      | Pending tickets  |
+        | Closed       | Closed tickets   |
+"#;
+    tmp.write(feature_rel, feature_src);
+    tmp.write(
+        "contracts/http/alpha.openapi.yaml",
+        "openapi: \"3.1.0\"\ninfo:\n  title: \"Alpha\"\n  version: \"1.0.0\"\npaths: {}\n",
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let feature_sha = evidence::sha256_hex(feature_src.as_bytes());
+    let tree_sha = evidence::compute_workspace_tree_sha256(&ws).expect("compute tree sha256");
+
+    let ev_dir = tmp.path().join("target/evidence/intake");
+    fs::create_dir_all(ev_dir.join("screenshots")).expect("mkdir screenshots");
+    let valid_png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    for name in ["step-3.png", "step-4.png", "s2-step-3.png", "s2-step-4.png"] {
+        fs::write(ev_dir.join("screenshots").join(name), valid_png).expect("write png");
+    }
+
+    let make_scenario_json = |label: &str, heading: &str, line: usize, p1: &str, p2: &str| {
+        serde_json::json!({
+            "title": format!("Filter queue by <filter_label> [filter_label={label}, expected_heading={heading}]"),
+            "line": line,
+            "rule": "Filtering tickets",
+            "status": "PASS",
+            "steps": [
+                {
+                    "scope": "feature-background",
+                    "keyword": "Given",
+                    "phase": "Given",
+                    "text": "the operator is signed in to the intake portal",
+                    "line": 4,
+                    "status": "PASS",
+                    "actions": ["capability:authenticateAs(operator)"],
+                    "assertions": [],
+                    "screenshots": [],
+                    "aria_snapshot": null
+                },
+                {
+                    "scope": "rule-background",
+                    "keyword": "Given",
+                    "phase": "Given",
+                    "text": "the intake queue contains two tickets",
+                    "line": 8,
+                    "status": "PASS",
+                    "actions": ["capability:seedIntakeTickets(2)"],
+                    "assertions": [],
+                    "screenshots": [],
+                    "aria_snapshot": null
+                },
+                {
+                    "scope": "scenario",
+                    "keyword": "When",
+                    "phase": "When",
+                    "text": format!("the operator selects filter \"{label}\""),
+                    "line": 11,
+                    "status": "PASS",
+                    "actions": [format!("clickByRole(tab, '{label}')")],
+                    "assertions": [],
+                    "screenshots": [],
+                    "aria_snapshot": null
+                },
+                {
+                    "scope": "scenario",
+                    "keyword": "Then",
+                    "phase": "Then",
+                    "text": format!("the queue header displays \"{heading}\""),
+                    "line": 12,
+                    "status": "PASS",
+                    "actions": [],
+                    "assertions": [
+                        {
+                            "kind": "expectVisibleByRole",
+                            "expected": { "role": "heading", "name": heading },
+                            "observed": { "visible": true, "text": heading },
+                            "passed": true
+                        }
+                    ],
+                    "screenshots": [p1],
+                    "aria_snapshot": format!("- main:\n  - heading \"{heading}\" [level=1]")
+                },
+                {
+                    "scope": "scenario",
+                    "keyword": "And",
+                    "phase": "Then",
+                    "text": "the visible ticket count is 1",
+                    "line": 13,
+                    "status": "PASS",
+                    "actions": [],
+                    "assertions": [
+                        {
+                            "kind": "expectElementCount",
+                            "expected": 1,
+                            "observed": 1,
+                            "passed": true
+                        }
+                    ],
+                    "screenshots": [p2],
+                    "aria_snapshot": "- main:\n  - list:\n    - listitem \"T-101\""
+                }
+            ],
+            "axe": {
+                "ran": true,
+                "serious_or_critical_violations": 0,
+                "total_violations": 0,
+                "violations": []
+            },
+            "console_errors": [],
+            "page_errors": [],
+            "unexpected_http_statuses": [],
+            "failed_requests": [],
+            "dangling_requests": [],
+            "network_trace": [
+                {
+                    "method": "GET",
+                    "url": "http://127.0.0.1:4173/api/alpha/tickets?token=[REDACTED]",
+                    "status": 200,
+                    "request_headers": {
+                        "cookie": "[REDACTED]",
+                        "x-csrf-token": "[REDACTED]"
+                    },
+                    "response_headers": {
+                        "content-type": "application/json"
+                    }
+                }
+            ],
+            "diagnostic": null
+        })
+    };
+
+    let build_valid_evidence = |f_sha: &str, t_sha: &str| -> serde_json::Value {
+        serde_json::json!({
+            "schema_version": "1.0",
+            "mode": "portal-browser",
+            "portal": "intake-portal",
+            "base_url": "http://127.0.0.1:4173",
+            "feature_file": feature_rel,
+            "feature_sha256": f_sha,
+            "tree_sha256": t_sha,
+            "started_at": "2026-12-12T10:00:00Z",
+            "finished_at": "2026-12-12T10:00:05Z",
+            "status": "PASS",
+            "scenarios": [
+                make_scenario_json("Pending", "Pending tickets", 17, "screenshots/step-3.png", "screenshots/step-4.png"),
+                make_scenario_json("Closed", "Closed tickets", 18, "screenshots/s2-step-3.png", "screenshots/s2-step-4.png")
+            ]
+        })
+    };
+
+    let ev_json_path = ev_dir.join("evidence.json");
+    let restore_clean_files = || {
+        fs::write(
+            &ev_json_path,
+            serde_json::to_string_pretty(&build_valid_evidence(&feature_sha, &tree_sha)).unwrap(),
+        )
+        .expect("write valid evidence.json");
+        fs::write(
+            ev_dir.join("report.md"),
+            "# Verification Report\n\n- Cookie: [REDACTED]\n- Authorization: Bearer [REDACTED]\n",
+        )
+        .expect("write clean report.md");
+        let _ = fs::remove_file(ev_dir.join("trace.har"));
+    };
+    restore_clean_files();
+
+    // 1. Happy path passes both directory & file target with `--check-tree`
+    let clean_errs = evidence::verify_evidence(
+        &ws,
+        &ev_dir,
+        VerifyEvidenceOptions {
+            check_tree: true,
+            allow_non_pass: false,
+        },
+    )
+    .expect("verify clean evidence");
+    assert!(
+        clean_errs.is_empty(),
+        "expected clean evidence verify, got: {clean_errs:?}"
+    );
+
+    // 2. Mutating `.feature` on disk breaks `feature_sha256` AND `tree_sha256` (`--check-tree`)
+    tmp.write(feature_rel, &format!("{feature_src}\n# trailing edit\n"));
+    let mutated_errs = evidence::verify_evidence(
+        &ws,
+        &ev_json_path,
+        VerifyEvidenceOptions {
+            check_tree: true,
+            allow_non_pass: false,
+        },
+    )
+    .expect("verify mutated feature");
+    tmp.write(feature_rel, feature_src);
+    assert!(
+        has_all(&mutated_errs, &["feature_sha256 mismatch"])
+            && has_all(&mutated_errs, &["tree_sha256 mismatch"]),
+        "expected feature & tree sha256 mismatch, got: {mutated_errs:?}"
+    );
+
+    // 3. M4 + L8: Isolated single-mutation negative probes (killing boolean/field mutants one by one!)
+    type DocMutator = Box<dyn Fn(&mut serde_json::Value)>;
+    let isolated_cases: Vec<(&str, DocMutator, &[&str])> = vec![
+        (
+            "missing scenario",
+            Box::new(|d| {
+                d["scenarios"].as_array_mut().unwrap().pop();
+            }),
+            &["scenario count mismatch"],
+        ),
+        (
+            "reordered scenarios",
+            Box::new(|d| {
+                d["scenarios"].as_array_mut().unwrap().swap(0, 1);
+            }),
+            &["scenario #1 header mismatch"],
+        ),
+        (
+            "scenario title mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["title"] = serde_json::json!("Tampered scenario title");
+            }),
+            &["scenario #1 header mismatch"],
+        ),
+        (
+            "scenario line mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["line"] = serde_json::json!(999);
+            }),
+            &["scenario #1 header mismatch"],
+        ),
+        (
+            "scenario rule mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["rule"] = serde_json::json!("Wrong rule");
+            }),
+            &["scenario #1 header mismatch"],
+        ),
+        (
+            "step text mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][2]["text"] = serde_json::json!("tampered step text");
+            }),
+            &["step #3 mismatch"],
+        ),
+        (
+            "step keyword mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][4]["keyword"] = serde_json::json!("Then");
+            }),
+            &["step #5 mismatch"],
+        ),
+        (
+            "step phase mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][2]["phase"] = serde_json::json!("Given");
+            }),
+            &["step #3 mismatch"],
+        ),
+        (
+            "step scope mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][1]["scope"] = serde_json::json!("scenario");
+            }),
+            &["step #2 mismatch"],
+        ),
+        (
+            "Then PASS without any mechanical assertion",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["assertions"] = serde_json::json!([]);
+            }),
+            &["marked PASS without any mechanical assertion"],
+        ),
+        (
+            "Then PASS with failed assertion",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][4]["assertions"][0]["passed"] = serde_json::json!(false);
+            }),
+            &["marked PASS despite failed assertion"],
+        ),
+        (
+            "unsupported assertion kind (L8)",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["assertions"][0]["kind"] =
+                    serde_json::json!("inventedAssertion");
+            }),
+            &["has unsupported kind 'inventedAssertion'"],
+        ),
+        (
+            "When PASS without browser action in portal-browser mode (L8)",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][2]["actions"] = serde_json::json!([]);
+            }),
+            &[
+                "When-phase step #3",
+                "marked PASS without recording any browser UI action",
+            ],
+        ),
+        (
+            "When PASS with only allowHttpStatus in actions (M5/L8)",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][2]["actions"] =
+                    serde_json::json!(["allowHttpStatus(403)"]);
+            }),
+            &[
+                "When-phase step #3",
+                "marked PASS without recording any browser UI action",
+            ],
+        ),
+        (
+            "Then PASS without PNG screenshot",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["screenshots"] = serde_json::json!([]);
+            }),
+            &["marked PASS without a PNG screenshot"],
+        ),
+        (
+            "screenshot path traversal",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["screenshots"] =
+                    serde_json::json!(["../outside.png"]);
+            }),
+            &["must be a relative '.png' path inside the evidence directory"],
+        ),
+        (
+            "feature_file path traversal",
+            Box::new(|d| {
+                d["feature_file"] = serde_json::json!("../escape.feature");
+            }),
+            &["must be a safe relative '.feature' path inside workspace root"],
+        ),
+        (
+            "feature_file outside declared portal (L8)",
+            Box::new(|d| {
+                d["portal"] = serde_json::json!("other-portal");
+            }),
+            &[
+                "mode 'portal-browser' feature_file",
+                "must reside under 'web/apps/other-portal/src/features/'",
+            ],
+        ),
+        (
+            "blank aria_snapshot on Then PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["aria_snapshot"] = serde_json::json!("   ");
+            }),
+            &["marked PASS without a non-empty 'aria_snapshot'"],
+        ),
+        (
+            "axe not ran on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["axe"]["ran"] = serde_json::json!(false);
+            }),
+            &["marked PASS without running real-browser axe"],
+        ),
+        (
+            "axe serious_or_critical_violations forged to 0 while violations[] has serious entry (L8)",
+            Box::new(|d| {
+                d["scenarios"][0]["axe"]["total_violations"] = serde_json::json!(1);
+                d["scenarios"][0]["axe"]["serious_or_critical_violations"] = serde_json::json!(0);
+                d["scenarios"][0]["axe"]["violations"] =
+                    serde_json::json!([{ "id": "color-contrast", "impact": "serious" }]);
+            }),
+            &[
+                "axe.serious_or_critical_violations (0) does not match serious/critical entries in axe.violations (1)",
+            ],
+        ),
+        (
+            "axe serious violation on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["axe"]["total_violations"] = serde_json::json!(1);
+                d["scenarios"][0]["axe"]["serious_or_critical_violations"] = serde_json::json!(1);
+                d["scenarios"][0]["axe"]["violations"] =
+                    serde_json::json!([{ "id": "button-name", "impact": "critical" }]);
+            }),
+            &["marked PASS despite 1 serious/critical axe"],
+        ),
+        (
+            "console_errors non-empty on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["console_errors"] = serde_json::json!(["React error"]);
+            }),
+            &["marked PASS despite 1 console.error"],
+        ),
+        (
+            "page_errors non-empty on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["page_errors"] = serde_json::json!(["TypeError: boom"]);
+            }),
+            &["marked PASS despite 1 uncaught pageerror"],
+        ),
+        (
+            "unexpected_http_statuses non-empty on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["unexpected_http_statuses"] = serde_json::json!([{ "method": "GET", "url": "http://127.0.0.1:4173/api/x", "status": 403 }]);
+            }),
+            &["marked PASS despite 1 unexpected HTTP error"],
+        ),
+        (
+            "failed_requests non-empty on PASS (H1.3)",
+            Box::new(|d| {
+                d["scenarios"][0]["failed_requests"] =
+                    serde_json::json!(["POST http://127.0.0.1:4173/api/x (ERR_FAILED)"]);
+            }),
+            &["marked PASS despite 1 failed network request"],
+        ),
+        (
+            "dangling_requests non-empty on PASS (H1.3)",
+            Box::new(|d| {
+                d["scenarios"][0]["dangling_requests"] =
+                    serde_json::json!(["POST http://127.0.0.1:4173/api/slow"]);
+            }),
+            &["marked PASS despite 1 dangling in-flight network request"],
+        ),
+        (
+            "HTTP 503 in network_trace on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["network_trace"][0]["status"] = serde_json::json!(503);
+            }),
+            &["marked PASS despite HTTP 503"],
+        ),
+        (
+            "top-level status PASS while scenario #2 is FAIL",
+            Box::new(|d| {
+                d["scenarios"][1]["status"] = serde_json::json!("FAIL");
+                d["scenarios"][1]["steps"][3]["status"] = serde_json::json!("FAIL");
+                d["scenarios"][1]["steps"][3]["assertions"][0]["passed"] = serde_json::json!(false);
+                d["scenarios"][1]["steps"][4]["status"] = serde_json::json!("SKIPPED");
+                d["scenarios"][1]["steps"][4]["assertions"] = serde_json::json!([]);
+            }),
+            &["top-level status is PASS while one or more scenarios did not PASS"],
+        ),
+    ];
+
+    for (case_label, mutate_fn, expected_needles) in isolated_cases {
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        mutate_fn(&mut doc);
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap())
+            .expect("write mutated doc");
+        let errs = evidence::verify_evidence(&ws, &ev_json_path, VerifyEvidenceOptions::default())
+            .expect("verify mutated doc");
+        assert!(
+            has_all(&errs, expected_needles),
+            "case '{case_label}' expected {expected_needles:?}, got: {errs:?}"
+        );
+    }
+
+    // Corrupt PNG bytes probe
+    {
+        restore_clean_files();
+        fs::write(ev_dir.join("screenshots/step-3.png"), b"NOT_A_PNG").expect("corrupt png");
+        let errs = evidence::verify_evidence(&ws, &ev_json_path, VerifyEvidenceOptions::default())
+            .expect("verify corrupt png");
+        fs::write(ev_dir.join("screenshots/step-3.png"), valid_png).expect("restore png");
+        assert!(
+            has_all(&errs, &["is not a valid PNG file"]),
+            "got: {errs:?}"
+        );
+    }
+
+    // 4. Invalid `SKIPPED` ordering & missing step detection
+    {
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["steps"][0]["status"] = serde_json::json!("SKIPPED");
+        doc["scenarios"][0]["steps"].as_array_mut().unwrap().pop();
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs = evidence::verify_evidence(
+            &ws,
+            &ev_json_path,
+            VerifyEvidenceOptions {
+                check_tree: false,
+                allow_non_pass: true,
+            },
+        )
+        .expect("verify skipped & step count");
+        assert!(
+            has_all(&errs, &["step count mismatch"])
+                && has_all(
+                    &errs,
+                    &["is marked SKIPPED without a preceding FAIL/BLOCKED/INCONCLUSIVE step"]
+                ),
+            "got: {errs:?}"
+        );
+    }
+
+    // 5. Well-formed `INCONCLUSIVE` fails default gate (`PASS required`) but succeeds with `allow_non_pass: true`
+    {
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["steps"][3]["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["steps"][3]["assertions"] = serde_json::json!([]);
+        doc["scenarios"][0]["steps"][4]["status"] = serde_json::json!("SKIPPED");
+        doc["scenarios"][0]["steps"][4]["assertions"] = serde_json::json!([]);
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+
+        let default_errs =
+            evidence::verify_evidence(&ws, &ev_json_path, VerifyEvidenceOptions::default())
+                .expect("default gate on inconclusive");
+        assert!(
+            has_all(&default_errs, &["did not pass (status 'INCONCLUSIVE')"]),
+            "got: {default_errs:?}"
+        );
+
+        let allowed_errs = evidence::verify_evidence(
+            &ws,
+            &ev_json_path,
+            VerifyEvidenceOptions {
+                check_tree: true,
+                allow_non_pass: true,
+            },
+        )
+        .expect("allow_non_pass on inconclusive");
+        assert!(
+            allowed_errs.is_empty(),
+            "well-formed INCONCLUSIVE must pass with allow_non_pass=true, got: {allowed_errs:?}"
+        );
+    }
+
+    // 6. L1: Secret-leak detection across `evidence.json`, `report.md`, and `trace.har`
+    //    (including mid-line multi-cookie `Cookie: [REDACTED]; bff_session=leaked` and HAR queryString/URL tokens!)
+    {
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["network_trace"][0]["request_headers"]["x-csrf-token"] =
+            serde_json::json!("raw-csrf-secret-value");
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        fs::write(
+            ev_dir.join("report.md"),
+            "Leaked token eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvcGVyYXRvci0xIn0.c2lnbmF0dXJlX2J5dGVz\nMidline dump (Cookie: [REDACTED]; bff_session=second_cookie_leaked)\n",
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("trace.har"),
+            r#"{"log":{"entries":[{"request":{"url":"http://127.0.0.1:4173/cb?token=raw_url_tok","queryString":[{"name":"code","value":"raw_oauth_code"}],"headers":[{"name":"Authorization","value":"Bearer top_secret_token"}],"cookies":[{"name":"bff_session","value":"raw_har_cookie"}]}}]}}"#,
+        )
+        .unwrap();
+
+        let secret_errs = evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+            .expect("verify leaked secrets");
+        for needles in [
+            &["network_trace contains unredacted 'x-csrf-token'"][..],
+            &["report.md", "unredacted JWT token ('eyJ...')"],
+            &["report.md", "unredacted 'Cookie' header value"],
+            &["trace.har", "unredacted 'token' URL query parameter"],
+            &[
+                "trace.har",
+                "unredacted HAR request queryString parameter 'code'",
+            ],
+            &["trace.har", "unredacted HAR request header 'Authorization'"],
+            &["trace.har", "unredacted HAR request cookie 'bff_session'"],
+        ] {
+            assert!(
+                has_all(&secret_errs, needles),
+                "missing secret leak error {needles:?}, got: {secret_errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cross_language_ts_rust_tree_sha256_parity_with_and_without_sibling_manifests() {
+    let tmp = TempWorkspace::new("tree-sha-parity");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Cross-language tree_sha256 parity test."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+web_root = "web"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake"]
+"#,
+    );
+
+    // Populate regular files plus artifact directories BOTH with and without sibling package.json
+    tmp.write(
+        "contracts/refusals.yaml",
+        "version: \"1.0\"\nrefusals: {}\n",
+    );
+    tmp.write("contracts/http/alpha.openapi.yaml", "openapi: \"3.1.0\"\n");
+    tmp.write(
+        "web/apps/portal-a/src/App.tsx",
+        "export function App() { return null; }\n",
+    );
+    tmp.write("web/apps/portal-a/src/a-file.ts", "export const a = 1;\n");
+    tmp.write(
+        "web/apps/portal-a/src/_underscore.ts",
+        "export const u = 1;\n",
+    );
+    tmp.write(
+        "web/nested-no-pkg/dist/ignored.js",
+        "must be skipped without package.json",
+    );
+    tmp.write(
+        "web/nested-no-pkg/node_modules/pkg/index.js",
+        "must be skipped without package.json",
+    );
+    tmp.write(
+        "web/nested-no-pkg/coverage/lcov.info",
+        "must be skipped without package.json",
+    );
+    tmp.write("web/nested-no-pkg/.DS_Store", "ignored ds_store");
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let rust_sha = evidence::compute_workspace_tree_sha256(&ws).expect("rust tree sha256");
+
+    let runner_mjs = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../typescript/packages/testing/bin/run-verifier.mjs");
+    let probe_script = tmp.path().join("compute-sha-probe.ts");
+    fs::write(
+        &probe_script,
+        format!(
+            "import {{ computeTreeSha256 }} from '@kit/testing/gherkin-spec';\nprocess.stdout.write(computeTreeSha256({{ workspaceRoot: {} }}));\n",
+            serde_json::to_string(&tmp.path().to_string_lossy()).unwrap()
+        ),
+    )
+    .expect("write ts probe");
+
+    let output = Command::new("node")
+        .arg(&runner_mjs)
+        .arg(&probe_script)
+        .output()
+        .expect("execute node run-verifier.mjs");
+    assert!(
+        output.status.success(),
+        "node probe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let ts_sha = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    assert_eq!(
+        ts_sha, rust_sha,
+        "TS computeTreeSha256 and Rust compute_workspace_tree_sha256 diverged!"
+    );
+}
+
+#[test]
+fn live_chromium_expected_422_and_anonymous_401_pass_specctl_evidence_verify() {
+    let ts_testing_nm = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../typescript/packages/testing/node_modules/playwright-core");
+    let ts_root_nm = Path::new(env!("CARGO_MANIFEST_DIR")).join("../typescript/node_modules");
+    if !ts_testing_nm.exists() && !ts_root_nm.exists() {
+        // Inside standalone extract-check before pnpm install runs in kit/typescript
+        return;
+    }
+
+    let tmp = TempWorkspace::new("live-chromium-evidence-verify");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Live Chromium to specctl evidence verify test."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+web_root = "web"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake"]
+"#,
+    );
+    tmp.write(
+        "contracts/refusals.yaml",
+        "version: \"1.0\"\nrefusals: {}\n",
+    );
+    tmp.write(
+        "web/apps/ops-portal/src/features/live/refusal-and-auth.feature",
+        r#"# Design: UC-001
+Feature: Expected refusal and anonymous session gate
+  Scenario: Invalid submission displays accessible refusal alert
+    Given the live queue page is open
+    When the operator clicks submit invalid
+    Then the refusal notice is displayed accessibly
+
+  Scenario: Unauthenticated visitor sees workspace sign-in prompt
+    Given the visitor opens the protected workspace
+    When the sign-in screen finishes loading
+    Then the workspace sign-in prompt is visible
+"#,
+    );
+
+    let ws_root_json = serde_json::to_string(&tmp.path().to_string_lossy()).unwrap();
+    let runner_script = tmp.path().join("run-live-m5-probe.ts");
+    fs::write(
+        &runner_script,
+        format!(
+            r#"import {{ createServer }} from 'node:http';
+import {{ join }} from 'node:path';
+import {{
+  createBrowserVerificationSession,
+  loadFeatureSpec,
+  resolveChromiumExecutablePath,
+}} from '@kit/testing/browser';
+
+let chromiumPath = null;
+try {{
+  chromiumPath = resolveChromiumExecutablePath();
+}} catch {{
+  process.stdout.write('SKIP_NO_CHROMIUM');
+  process.exit(0);
+}}
+
+const wsRoot = {ws_root_json};
+const server = createServer((req, res) => {{
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  if (req.method === 'GET' && url.pathname === '/app') {{
+    res.writeHead(200, {{ 'Content-Type': 'text/html; charset=utf-8' }});
+    res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8" /><link rel="icon" href="data:," /><title>Queue</title><style>:root,[data-mode="light"]{{background:#fff;color:#111}}[data-mode="dark"]{{background:#121212;color:#f5f5f5}}button{{background:#1d4ed8;color:#fff;border:0;padding:8px 12px}}</style></head><body data-mode="light"><main><h1>Queue</h1><button type="button" id="b">Submit Invalid</button><div id="s"></div></main><script>document.getElementById('b').onclick=async()=>{{const r=await fetch('/api/submit',{{method:'POST'}});if(r.status===422){{const j=await r.json();const d=document.createElement('div');d.setAttribute('role','alert');d.textContent=j.message;document.getElementById('s').appendChild(d);}}}};</script></body></html>`);
+    return;
+  }}
+  if (req.method === 'POST' && url.pathname === '/api/submit') {{
+    setTimeout(() => {{
+      res.writeHead(422, {{ 'Content-Type': 'application/problem+json' }});
+      res.end(JSON.stringify({{ message: 'Submission refused: invalid amount' }}));
+    }}, 120);
+    return;
+  }}
+  if (req.method === 'GET' && url.pathname === '/login-gate') {{
+    res.writeHead(200, {{ 'Content-Type': 'text/html; charset=utf-8' }});
+    res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8" /><link rel="icon" href="data:," /><title>Sign In</title><style>:root,[data-mode="light"]{{background:#fff;color:#111}}[data-mode="dark"]{{background:#121212;color:#f5f5f5}}button{{background:#1d4ed8;color:#fff;border:0;padding:8px 12px}}</style></head><body data-mode="light"><main id="g"><p>Checking...</p></main><script>(async()=>{{const r=await fetch('/auth/session');if(r.status===401){{document.getElementById('g').innerHTML='<h1>Sign in to Workspace</h1><button type="button">Continue with SSO</button>';}}}})();</script></body></html>`);
+    return;
+  }}
+  if (req.method === 'GET' && url.pathname === '/auth/session') {{
+    setTimeout(() => {{
+      res.writeHead(401, {{ 'Content-Type': 'application/problem+json' }});
+      res.end(JSON.stringify({{ status: 401 }}));
+    }}, 80);
+    return;
+  }}
+  res.writeHead(404);
+  res.end('not found');
+}});
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const addr = server.address();
+const baseUrl = `http://127.0.0.1:${{addr.port}}`;
+try {{
+  const spec = loadFeatureSpec(join(wsRoot, 'web/apps/ops-portal/src/features/live/refusal-and-auth.feature'));
+  const session = createBrowserVerificationSession({{
+    spec,
+    mode: 'portal-browser',
+    portal: 'ops-portal',
+    baseUrl,
+    workspaceRoot: wsRoot,
+    outputDir: join(wsRoot, 'target/evidence/live-m5'),
+    playwright: {{ executablePath: chromiumPath, headless: true }},
+  }});
+  await session.run(async (ctx) => {{
+    if (ctx.step.text === 'the live queue page is open') {{
+      await ctx.navigate('/app');
+    }} else if (ctx.step.text === 'the operator clicks submit invalid') {{
+      await ctx.clickByRole('button', {{ name: 'Submit Invalid' }});
+    }} else if (ctx.step.text === 'the refusal notice is displayed accessibly') {{
+      await ctx.expectVisibleByRole('alert');
+      await ctx.expectTextVisible('Submission refused: invalid amount');
+      await ctx.expectAxeClean();
+    }} else if (ctx.step.text === 'the visitor opens the protected workspace') {{
+      await ctx.navigate('/login-gate');
+    }} else if (ctx.step.text === 'the sign-in screen finishes loading') {{
+      await ctx.pressKey('Tab');
+    }} else if (ctx.step.text === 'the workspace sign-in prompt is visible') {{
+      await ctx.expectVisibleByRole('heading', {{ name: 'Sign in to Workspace' }});
+      await ctx.expectVisibleByRole('button', {{ name: 'Continue with SSO' }});
+      await ctx.expectAxeClean();
+    }}
+  }});
+  process.stdout.write('RAN_LIVE_OK');
+}} finally {{
+  await new Promise((r) => server.close(r));
+}}
+"#
+        ),
+    )
+    .expect("write live m5 probe");
+
+    let runner_mjs = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../typescript/packages/testing/bin/run-verifier.mjs");
+    let output = Command::new("node")
+        .arg(&runner_mjs)
+        .arg(&runner_script)
+        .output()
+        .expect("run live m5 probe");
+    assert!(
+        output.status.success(),
+        "live m5 probe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.contains("SKIP_NO_CHROMIUM") {
+        return;
+    }
+    assert!(
+        stdout.contains("RAN_LIVE_OK"),
+        "unexpected stdout: {stdout}"
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let errs = evidence::verify_evidence(
+        &ws,
+        &tmp.path().join("target/evidence/live-m5"),
+        VerifyEvidenceOptions {
+            check_tree: true,
+            allow_non_pass: false,
+        },
+    )
+    .expect("verify live m5 evidence");
+    assert!(
+        errs.is_empty(),
+        "expected live Chromium 422 + 401 PASS receipt to pass specctl evidence verify --check-tree, got: {errs:?}"
     );
 }

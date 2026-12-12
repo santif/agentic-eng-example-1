@@ -1,6 +1,6 @@
 ---
 name: flow
-description: "Default front-door intent router for any non-trivial request in this repository. Classify user intent (new requirement, behavior change, feature deprecation, implementation bugfix, safe refactor, impact spike, CI failure triage, drift or DoD check, acceptance run, pull request creation, adversarial PR review, release, or human KB sign-off), run one read-only impact check when files will change, and delegate to the right track and phase skills without skipping layers or duplicating checkpoints."
+description: "Default front-door intent router for any non-trivial request in this repository. Classify user intent (new requirement, behavior change, feature deprecation, implementation bugfix, safe refactor, impact spike, CI failure triage, drift or DoD check, real-browser or stakeholder Gherkin acceptance run, pull request creation, adversarial PR review, release, or human KB sign-off), run one read-only impact check when files will change, and delegate to the right track and phase skills without skipping layers or duplicating checkpoints."
 ---
 
 # Flow — Repository Intent Router
@@ -39,7 +39,7 @@ request into **one** primary track:
 | Open or update a Pull Request after local verification | `open-pr` | None (hard precondition: `review-change` DoD passed; zero unverified edits) |
 | Review a PR or audit a `base...head` branch diff | `review-pr` | None (100% read-only; never merges even if conditionally pre-authorized) |
 | Cut or verify a release from clean trunk | `release` | **Mandatory Release Checkpoint** after pre-flight & attestation checks, before tagging or publishing |
-| Exploratory stakeholder Gherkin scenario run | `acceptance-test` | None (restores clean stack state; strictly outside OKF §10) |
+| Real-browser portal Gherkin verification (`portal-browser`) or stakeholder cross-actor Gherkin run (`cross-actor-journey`) | `acceptance-test` | None (independent read-only Verifier Agent + `specctl evidence verify`; restores clean stack state; strictly outside OKF §10) |
 | Human KB audit and `human:<id>` sign-off / `status: stable` promotion | `okf-verify` | **Mandatory Human Sign-Off Checkpoint** inside `okf-verify` |
 
 ## Step 2 — Execute Read-Only Triage & Load the Target Track
@@ -67,12 +67,13 @@ request into **one** primary track:
   human confirmation — never pause twice before the first edit.
 - **Escalate instead of patching specs silently:** If `fix-bug`,
   `safe-refactor`, `triage-ci`, `open-pr`, or `release` reveals that a business
-  rule, `# Examples` row, refusal priority, OpenAPI spec, or event schema is
-  wrong or missing, **stop** and re-route to `add-requirement`.
+  rule, `# Examples` row, refusal priority, OpenAPI spec, event schema, or pure
+  Gherkin `.feature` business expectation is wrong or missing, **stop** and
+  re-route to `add-requirement`.
 - **Preserve verification separation:**
   - `attest` = deterministic non-LLM computations & receipts (`target/receipts/`).
   - `okf-verify` = human review packet & `human:<id>` stamp only (never auto-chained).
-  - `acceptance-test` = exploratory stakeholder Gherkin outside OKF §10.
+  - `acceptance-test` = independent real-browser portal (`portal-browser`) & stakeholder (`cross-actor-journey`) Gherkin verification (`target/evidence/`, verified via `specctl evidence verify`), strictly outside OKF §10.
 - **Protect `<kit_root>/` extractability:** Any edit inside `<kit_root>/`
   (including `<kit_root>/skills/`) must keep zero project-specific domain
   vocabulary, single-line double-quoted skill frontmatter descriptions, and pass

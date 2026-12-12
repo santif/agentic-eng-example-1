@@ -1,55 +1,123 @@
 ---
 name: acceptance-test
-description: "Optional exploratory stakeholder Gherkin runner (invoked via flow or explicit /acceptance-test): execute or extend plain-language scenarios under <tests_root>/acceptance/ as an AI operator against the live local stack, restore clean stack state, and write an evidence report. Strictly outside OKF §10 deterministic attestation (attest) and deterministic Hurl/race gates (e2e)."
+description: "Unified real-browser and stakeholder Gherkin behavioral verifier (invoked via flow, add-requirement Phase 4, fix-bug, or explicit /acceptance-test): run independent read-only Verifier Agent real-browser portal checks (portal-browser mode) on <web_root>/apps/<portal>/src/features/<slice>/<slice>.feature or cross-actor journeys (cross-actor-journey mode) on <tests_root>/acceptance/features/*.feature against the live local stack under exclusive flock, validate receipts via specctl evidence verify, and restore clean stack state. Strictly outside OKF §10 deterministic attestation (attest) and deterministic Hurl/race gates (e2e)."
 ---
 
-# Plain-Language Acceptance Testing
+# Unified Real-Browser & Stakeholder Gherkin Verification
 
-Run or author plain-language Gherkin scenarios under `<tests_root>/acceptance/features/`
-against the running local stack and emit an evidence report under
-`<tests_root>/acceptance/reports/`.
+Execute pure business/UX Gherkin `.feature` specifications against the live containerized
+local stack in one of two modes — **`portal-browser`** (independent real-browser portal
+verification emitting `target/evidence/<run-id>/` receipts verified via
+`specctl evidence verify --check-tree`) or **`cross-actor-journey`** (multi-actor
+stakeholder journeys under `<tests_root>/acceptance/features/*.feature`) — and restore
+clean stack state.
 
-## Entry Contract
+## Modes & Entry Contract
 
-- Routed via `flow` (or optional step 3 in `add-requirement` Phase 4, or
-  explicit `/acceptance-test`) only when stakeholder-level exploratory Gherkin
-  validation is requested.
-- Never substitute `acceptance-test` for `e2e` Hurl scenarios or `attest`
-  deterministic receipts.
+1. **Mode A — `portal-browser` (mandatory when `<web_root>/apps/<portal>/` UI slices or `.feature` files change):**
+   - Executed by an **independent fresh-context read-only Verifier Agent** separate from the
+     Implementing Agent that authored `<web_root>/`.
+   - **Hard independence & read-only rule:** The Verifier Agent MUST NOT edit `<web_root>/`,
+     `<services_root>/`, `<contracts_root>/`, `<kb_root>/`, or any `.feature` file. It loads
+     each target `<web_root>/apps/<portal>/src/features/<slice>/<slice>.feature` via
+     `loadFeatureSpec` from **`@kit/testing/browser`** (never from the root `@kit/testing`
+     jsdom barrel), drives a real Chromium browser (`playwright-core` + `axe-core`) via
+     `createBrowserVerificationSession` against the live BFF + upstream stack (`make up`),
+     writes untracked evidence (including redacted `.har` traces by default) under
+     `target/evidence/<run-id>/<portal>/<slice>/`, and validates every receipt with
+     `specctl evidence verify target/evidence/<run-id> --check-tree`.
+2. **Mode B — `cross-actor-journey` (optional stakeholder validation on `<tests_root>/acceptance/features/*.feature`):**
+   - Executes end-to-end multi-actor business scenarios across public edge gateways, active
+     portals, and the development control plane (`POST /reset`, `PUT /clock`, `POST /tokens`,
+     `GET /settled`). Whenever a journey requires external-world events inside `When` steps
+     (such as advancing the clock, settling external callbacks, or switching actor gateways),
+     run as an exploratory gateway/API journey writing a timestamped report to
+     `<tests_root>/acceptance/reports/<YYYYMMDD-HHMMSS>-report.md`; emit
+     `target/evidence/<run-id>/` browser receipts only for browser-driven slices obeying
+     `Given`-only setup capabilities.
+3. **Never substitute `acceptance-test` for `e2e` deterministic Hurl/race gates or `attest` OKF §10 receipts.**
 
-## Governance Boundary
+## Governance & Anti-Complacency Boundaries
 
-- Acceptance runs executed by an AI operator are **strictly outside OKF §10
-  deterministic attestation**. Never stamp `verified:` in `<kb_root>/` or treat
-  an acceptance report as an attestation receipt.
-- Feature files must stay in pure stakeholder language (no HTTP status codes,
-  JSON wire keys, database schemas, or internal architecture jargon) while
-  declaring `# Design: UC-..., BR-...` at the top for `specctl trace`.
+- **Strictly outside OKF §10 deterministic attestation:** Never stamp `verified:` in
+  `<kb_root>/` (`okf-verify` is human-only) and never write into `target/receipts/`.
+- **Immutable `.feature` truth:** `createBrowserVerificationSession` and
+  `specctl evidence verify` check `feature_sha256` before and after execution (and
+  `tree_sha256` with `--check-tree`). Never weaken or rewrite a `.feature` expectation to
+  force a `PASS`.
+- **Closed verdict vocabulary (`PASS` | `FAIL` | `BLOCKED` | `INCONCLUSIVE`):**
+  - Every `PASS` `When`-phase step in `portal-browser` mode MUST record `>= 1` browser UI
+    action (`clickByRole`, `fillByRole`, `fillByLabel`, `selectByLabel`, `pressKey`,
+    `navigate`, `reload`), with automatic network-quiescence + render-frame settling.
+  - Every `PASS` `Then`-phase step MUST record `>= 1` passing mechanical assertion from the
+    closed primitive set (`expectVisibleByRole`, `expectTextVisible`, `expectHidden`,
+    `expectElementCount`, `expectOrderedTexts`, `expectPathname`,
+    `expectInputValueByLabel`, `expectAxeClean`), a valid on-disk PNG screenshot, and a
+    non-empty `aria_snapshot`. Any `Then` step with `0` mechanical assertions is
+    automatically downgraded to `INCONCLUSIVE`.
+  - Every `PASS` scenario MUST complete a real-browser `axe-core` audit across `light` and
+    `dark` color schemes (`emulateMedia({ colorScheme })`) with `0` `serious`/`critical`
+    violations and `0` `console.error`, uncaught `pageerror`, failed/dangling network
+    requests, or unexpected HTTP `>= 500` / unallowlisted `403` responses.
+- **Strict phase separation (`Given` vs `When` vs `Then`):**
+  - Privileged setup capabilities (`POST /reset`, frozen clock `PUT /clock`, token minting
+    `POST /tokens`, BFF dev session exchange `POST /auth/session`, upstream seeding) are
+    permitted **only in `Given`**.
+  - `When` drives the real UI exclusively through accessible ARIA roles, labels, and
+    keyboard interactions — never `page.route` network mocks or direct storage injection.
+  - `Then` blocks mutating UI inputs (`click*`, `fill*`, `select*`, `pressKey`, `navigate`)
+    while permitting read-only **`reload()`** to verify durable server-side persistence
+    across full page reloads alongside mechanical assertions.
+- **Secret redaction:** Never persist raw JWTs (`eyJ...`), full-line `Cookie`/`Set-Cookie`
+  headers, sensitive query parameters, `Authorization`, or `X-CSRF-Token` values in
+  `evidence.json`, `report.md`, or `.har` traces.
 
 ## Inputs to Read
 
-- `<tests_root>/acceptance/README.md`
-- Target feature file(s) under `<tests_root>/acceptance/features/*.feature`
-- `<kb_root>/design/edge-and-adapters.md` (gateway routes, dev tokens, and development control-plane endpoints)
+- `project.toml` and `<kb_root>/decisions/` (frontend governance and agentic browser evidence ADRs).
+- Target `.feature` file(s) under `<web_root>/apps/<portal>/src/features/<slice>/` (`portal-browser`) or `<tests_root>/acceptance/features/` (`cross-actor-journey`).
+- `<contracts_root>/bff.yaml`, `<contracts_root>/edge.yaml`, and `<kb_root>/design/edge-and-adapters.md` (gateway/BFF ports, session exchange, and dev control-plane endpoints).
+- `@kit/testing/browser` (`loadFeatureSpec`, `createBrowserVerificationSession`, `computeTreeSha256`) and `<kit_root>/typescript/packages/testing/bin/run-verifier.mjs`.
 
 ## Procedure
 
-1. **Ensure live stack is running (never run concurrently with `make test-e2e`, `make test-races`, or `make attest-all`, which share the live stack):**
+1. **Acquire exclusive live-stack access (never run concurrently with `make test-e2e`, `make test-races`, or `make attest-all`):**
+   - Ensure the containerized stack is healthy (`make up`) and serialize execution under the
+     exclusive `flock` lock file in `<tests_root>/` (shared with `<tests_root>/e2e/run.sh`
+     and `<tests_root>/races/run.sh`).
+2. **Reset deterministic baseline before each scenario (`Given` capabilities):**
+   - Reset development state (`POST /reset`), freeze or set the development clock
+     (`PUT /clock`), mint actor test tokens (`POST /tokens`), and establish authenticated
+     browser sessions via the BFF dev session endpoint (`POST /auth/session`) when testing
+     session-authenticated portals.
+3. **Execute scenario steps via `@kit/testing/browser` in an ephemeral runner:**
+   - Place the one-off TypeScript/ESM runner script in untracked
+     `target/evidence/<run-id>/runner.ts` (never commit `*.steps.*` files into `<web_root>/`),
+     importing `{ loadFeatureSpec, createBrowserVerificationSession } from '@kit/testing/browser'`.
+   - Execute it via the toolkit's built-in module-hook runner (which resolves
+     `@kit/testing/browser` from `<kit_root>/typescript/` regardless of the script's location):
 
 ```sh
-make up
+node <kit_root>/typescript/packages/testing/bin/run-verifier.mjs target/evidence/<run-id>/runner.ts
 ```
 
-2. **Acquire exclusive clean state:** Reset via the dev control plane (`POST /reset`) and freeze the dev clock (`PUT /clock` with `"stopped": true`) before each scenario.
-3. **Execute every `Given` / `When` / `Then` step through public gateways:**
-   - Mint role-appropriate test tokens via `POST /tokens` and send real HTTP requests through edge gateways (never bypass gateways or mutate database rows directly).
-   - Advance the frozen clock via `PUT /clock`, wait for convergence via `GET /settled`, and observe stakeholder-visible outcomes (API responses, read views, mail-catcher inbox).
-4. **Emit evidence report:**
-   - Write a timestamped Markdown report to `<tests_root>/acceptance/reports/<YYYYMMDD-HHMMSS>-report.md` (gitignored) listing each scenario, pass/fail status, concrete observed evidence, and any UX or business discrepancies found.
+4. **Verify emitted evidence mechanically (`portal-browser`):**
+
+```sh
+cargo run --quiet --package specctl -- trace
+cargo run --quiet --package specctl -- evidence verify target/evidence/<run-id> --check-tree
+```
+
+   - For diagnostic inspection of expected `FAIL` / `BLOCKED` / `INCONCLUSIVE` runs before
+     fixing implementation defects, `--allow-non-pass` validates schema, hashes, step
+     coverage, and secret redaction while reporting the non-pass verdict honestly.
 5. **Restore clean stack state:**
-   - Reset dev state (`POST /reset` and unfreeze clock `DELETE /clock`) and run `make down` if the stack was started solely for this run.
+   - Reset dev state (`POST /reset`), unfreeze clock (`DELETE /clock`), remove any temporary
+     scratch files outside `target/`, and run `make down` if the stack was started solely
+     for this verification session.
 
 ## Verification Gate
 
-- Every feature file passes `cargo run --quiet --package specctl -- trace`.
-- Stack is restored clean (or torn down) with zero lingering paused containers or dirty git changes.
+- `cargo run --quiet --package specctl -- trace` exits `0`.
+- For `portal-browser` runs, `cargo run --quiet --package specctl -- evidence verify target/evidence/<run-id> --check-tree` exits `0` (`PASS` required for feature completion).
+- Working tree has zero edits to `.feature` or source files from the verifier run, and the container stack is restored clean or torn down.
