@@ -580,7 +580,7 @@ mod dev_ops {
             let _ = state.http.delete(&url).send().await;
         }
 
-        // 4. Clear Redis rate-limit keys across all gateway prefixes
+        // 4. Clear Redis rate-limit and BFF session keys across all gateway & portal prefixes
         if let Some(redis_url) = &state.redis_url {
             for ctx in ["ordering", "billing", "shipping"] {
                 if let Ok(limiter) = rediskit::RateLimiter::connect(
@@ -596,6 +596,10 @@ mod dev_ops {
                 {
                     let _ = limiter.clear_prefix().await;
                 }
+            }
+            if let Ok(kv) = rediskit::RedisKvStore::connect(redis_url).await {
+                let _ = kv.clear_prefix("bff:sess").await;
+                let _ = kv.clear_prefix("rl:bff").await;
             }
         }
 

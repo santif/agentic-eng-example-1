@@ -4,7 +4,7 @@ title: "Ordering"
 description: "Ordering manages the product range, order agreements, pricing calculations, order lifecycle, refunds, and customer order tracking."
 tags: [ordering, context]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 ---
 
 # Purpose
@@ -71,6 +71,9 @@ Stage matrices reside in [Ordering reactions](../reactions/ordering.md).
 
 | View | Actor | Use case |
 | :---- | :---- | :---- |
+| Offered product catalogue (`on offer` products only, with search, selling-method filter, deterministic sort, and cursor pagination) | [customer](../concepts/customer.md) | [UC-014](../use-cases/uc-014-browse-the-offered-catalogue.md) |
+| Full product catalogue (`on offer` and `withdrawn`, with search, offer-status and selling-method filters, deterministic sort, and cursor pagination) | [merchandiser](../concepts/merchandiser.md) | [UC-015](../use-cases/uc-015-list-catalogue-products.md) |
+| Customer order summary list (own orders only, with search, stage filter, deterministic sort, and cursor pagination) | [customer](../concepts/customer.md) | [UC-016](../use-cases/uc-016-list-customer-orders.md) |
 | Consolidated order, payment, shipment, refund, and event history view | [customer](../concepts/customer.md) | [UC-010](../use-cases/uc-010-track-an-order.md) |
 
 # Announces
@@ -79,7 +82,7 @@ Stage matrices reside in [Ordering reactions](../reactions/ordering.md).
 
 # Functional requirements
 
-See [Ordering requirements](../requirements/ordering.md) (`FR-ORD-001` through `FR-ORD-012`).
+See [Ordering requirements](../requirements/ordering.md) (`FR-ORD-001` through `FR-ORD-015`).
 
 # External counterparties
 

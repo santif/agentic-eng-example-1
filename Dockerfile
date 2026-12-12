@@ -8,11 +8,12 @@ WORKDIR /workspace
 
 COPY Cargo.toml Cargo.lock ./
 COPY contracts/edge.yaml ./contracts/edge.yaml
+COPY contracts/bff.yaml ./contracts/bff.yaml
 COPY kit/tools ./kit/tools
 COPY kit/rust ./kit/rust
 COPY services ./services
 
-# Production builder: compiles ONLY the 14 production binaries in release mode
+# Production builder: compiles ONLY the 18 production binaries in release mode
 # WITHOUT dev-clock, ops, or payment-provider-sim.
 FROM base-src AS build-prod
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -25,6 +26,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       --bin ordering-gateway \
       --bin billing-gateway \
       --bin shipping-gateway \
+      --bin storefront-bff \
+      --bin merchandising-bff \
+      --bin picking-bff \
+      --bin carrier-bff \
       --bin ordering-api \
       --bin ordering-worker \
       --bin billing-api \
@@ -36,12 +41,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       --bin notifications-mailer \
     && mkdir -p /out/prod \
     && for b in migrator outbox-relay ordering-gateway billing-gateway shipping-gateway \
+                storefront-bff merchandising-bff picking-bff carrier-bff \
                 ordering-api ordering-worker billing-api billing-worker billing-scheduler \
                 shipping-api shipping-worker notifications-worker notifications-mailer; do \
          cp "/workspace/target-prod/release/$b" "/out/prod/$b"; \
        done
 
-# Development/verification builder: compiles all 16 binaries (including ops and
+# Development/verification builder: compiles all 20 binaries (including ops and
 # payment-provider-sim) with dev-clock enabled under the fast dev-image profile.
 FROM base-src AS build-dev
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -55,6 +61,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       --bin ordering-gateway \
       --bin billing-gateway \
       --bin shipping-gateway \
+      --bin storefront-bff \
+      --bin merchandising-bff \
+      --bin picking-bff \
+      --bin carrier-bff \
       --bin ordering-api \
       --bin ordering-worker \
       --bin billing-api \
@@ -68,13 +78,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       --bin ops \
     && mkdir -p /out/dev \
     && for b in migrator outbox-relay ordering-gateway billing-gateway shipping-gateway \
+                storefront-bff merchandising-bff picking-bff carrier-bff \
                 ordering-api ordering-worker billing-api billing-worker billing-scheduler \
                 shipping-api shipping-worker notifications-worker notifications-mailer \
                 payment-provider-sim ops; do \
          cp "/workspace/target-dev/dev-image/$b" "/out/dev/$b"; \
        done
 
-# Parameterized dev runtime target (used by compose.yaml so all 16 containers share one build-dev pass)
+# Parameterized dev runtime target (used by compose.yaml so all 20 containers share one build-dev pass)
 FROM ${DISTROLESS_IMAGE} AS dev-service
 ARG BIN
 COPY --from=build-dev /out/dev/${BIN} /usr/local/bin/service
@@ -82,7 +93,7 @@ USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/service"]
 
-# --- 14 explicit distroless production image targets ---
+# --- 18 explicit distroless production image targets ---
 FROM ${DISTROLESS_IMAGE} AS migrator
 COPY --from=build-prod /out/prod/migrator /usr/local/bin/service
 USER nonroot:nonroot
@@ -108,6 +119,30 @@ ENTRYPOINT ["/usr/local/bin/service"]
 
 FROM ${DISTROLESS_IMAGE} AS shipping-gateway
 COPY --from=build-prod /out/prod/shipping-gateway /usr/local/bin/service
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/service"]
+
+FROM ${DISTROLESS_IMAGE} AS storefront-bff
+COPY --from=build-prod /out/prod/storefront-bff /usr/local/bin/service
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/service"]
+
+FROM ${DISTROLESS_IMAGE} AS merchandising-bff
+COPY --from=build-prod /out/prod/merchandising-bff /usr/local/bin/service
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/service"]
+
+FROM ${DISTROLESS_IMAGE} AS picking-bff
+COPY --from=build-prod /out/prod/picking-bff /usr/local/bin/service
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/service"]
+
+FROM ${DISTROLESS_IMAGE} AS carrier-bff
+COPY --from=build-prod /out/prod/carrier-bff /usr/local/bin/service
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/service"]

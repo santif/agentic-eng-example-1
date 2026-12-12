@@ -439,3 +439,119 @@ services:
       mailpit:
         condition: service_healthy
     healthcheck: *service-healthcheck
+
+  # --- Actor-portal declarative BFF gateways (ADR-0013) ---
+  storefront-bff:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: storefront-bff
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STOREFRONT_BFF_PORT:-8084}:8080"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      ORDERING_UPSTREAM_URL: http://ordering-api:8080
+      BILLING_UPSTREAM_URL: http://billing-api:8080
+      JWT_ALG: ${JWT_ALG:-HS256}
+      JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
+      REDIS_URL: redis://redis:6379
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DEV_AUTH_TOKEN_EXCHANGE: ${DEV_AUTH_TOKEN_EXCHANGE:-true}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-500}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_FAIL_CLOSED: ${RATE_LIMIT_FAIL_CLOSED:-false}
+    networks: [edge, internal]
+    depends_on:
+      ordering-api:
+        condition: service_healthy
+      billing-api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  merchandising-bff:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: merchandising-bff
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MERCHANDISING_BFF_PORT:-8085}:8080"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      ORDERING_UPSTREAM_URL: http://ordering-api:8080
+      JWT_ALG: ${JWT_ALG:-HS256}
+      JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
+      REDIS_URL: redis://redis:6379
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DEV_AUTH_TOKEN_EXCHANGE: ${DEV_AUTH_TOKEN_EXCHANGE:-true}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-500}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_FAIL_CLOSED: ${RATE_LIMIT_FAIL_CLOSED:-false}
+    networks: [edge, internal]
+    depends_on:
+      ordering-api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  picking-bff:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: picking-bff
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PICKING_BFF_PORT:-8086}:8080"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      SHIPPING_UPSTREAM_URL: http://shipping-api:8080
+      JWT_ALG: ${JWT_ALG:-HS256}
+      JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
+      REDIS_URL: redis://redis:6379
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DEV_AUTH_TOKEN_EXCHANGE: ${DEV_AUTH_TOKEN_EXCHANGE:-true}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-500}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_FAIL_CLOSED: ${RATE_LIMIT_FAIL_CLOSED:-false}
+    networks: [edge, internal]
+    depends_on:
+      shipping-api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *service-healthcheck
+
+  carrier-bff:
+    build:
+      context: .
+      target: dev-service
+      args:
+        BIN: carrier-bff
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CARRIER_BFF_PORT:-8087}:8080"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      SHIPPING_UPSTREAM_URL: http://shipping-api:8080
+      JWT_ALG: ${JWT_ALG:-HS256}
+      JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
+      REDIS_URL: redis://redis:6379
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DEV_AUTH_TOKEN_EXCHANGE: ${DEV_AUTH_TOKEN_EXCHANGE:-true}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-500}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_FAIL_CLOSED: ${RATE_LIMIT_FAIL_CLOSED:-false}
+    networks: [edge, internal]
+    depends_on:
+      shipping-api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *service-healthcheck

@@ -1,0 +1,144 @@
+version: "1.0"
+edge_contract: "contracts/edge.yaml"
+api_prefix: "/api"
+
+session:
+  secure_cookie_name: "__Host-bff_session"
+  insecure_cookie_name: "bff_session"
+  pkce_cookie_name: "bff_oidc_pkce"
+  csrf_header: "x-csrf-token"
+  redis_key_prefix: "bff:sess"
+  rate_limit_key_prefix: "rl:bff"
+  endpoints:
+    login: "/auth/login"
+    callback: "/auth/callback"
+    session: "/auth/session"
+
+bff_refusals:
+  - code: "request-unreadable"
+    status: 400
+  - code: "not-authenticated"
+    status: 401
+  - code: "not-authorised"
+    status: 403
+  - code: "csrf-rejected"
+    status: 403
+  - code: "route-not-found"
+    status: 404
+  - code: "method-not-allowed"
+    status: 405
+    headers: ["allow"]
+  - code: "unsupported-media-type"
+    status: 415
+  - code: "rate-limited"
+    status: 429
+    headers: ["retry-after"]
+  - code: "upstream-unavailable"
+    status: 502
+  - code: "authentication-unavailable"
+    status: 503
+  - code: "session-unavailable"
+    status: 503
+  - code: "rate-limit-unavailable"
+    status: 503
+  - code: "upstream-timeout"
+    status: 504
+
+portals:
+  storefront-bff:
+    portal: "storefront"
+    role: "customer"
+    upstreams:
+      ordering:
+        url_env: "ORDERING_UPSTREAM_URL"
+      billing:
+        url_env: "BILLING_UPSTREAM_URL"
+    routes:
+      - context: "ordering"
+        method: "GET"
+        path: "/ordering/catalogue"
+        use_case: "UC-014"
+      - context: "ordering"
+        method: "POST"
+        path: "/ordering/orders"
+        use_case: "UC-001"
+      - context: "ordering"
+        method: "GET"
+        path: "/ordering/orders"
+        use_case: "UC-016"
+      - context: "ordering"
+        method: "GET"
+        path: "/ordering/orders/{order_number}"
+        use_case: "UC-010"
+      - context: "ordering"
+        method: "PUT"
+        path: "/ordering/orders/{order_number}/cancellation"
+        use_case: "UC-003"
+      - context: "ordering"
+        method: "POST"
+        path: "/ordering/orders/{order_number}/line-refunds"
+        use_case: "UC-009"
+      - context: "billing"
+        method: "POST"
+        path: "/billing/payments/{order_number}/attempts"
+        use_case: "UC-002"
+
+  merchandising-bff:
+    portal: "merchandising"
+    role: "merchandiser"
+    upstreams:
+      ordering:
+        url_env: "ORDERING_UPSTREAM_URL"
+    routes:
+      - context: "ordering"
+        method: "GET"
+        path: "/ordering/products"
+        use_case: "UC-015"
+      - context: "ordering"
+        method: "POST"
+        path: "/ordering/products"
+        use_case: "UC-011"
+      - context: "ordering"
+        method: "PUT"
+        path: "/ordering/products/{code}/price"
+        use_case: "UC-012"
+      - context: "ordering"
+        method: "PUT"
+        path: "/ordering/products/{code}/offer-status"
+        use_case: "UC-013"
+
+  picking-bff:
+    portal: "picking"
+    role: "picker"
+    upstreams:
+      shipping:
+        url_env: "SHIPPING_UPSTREAM_URL"
+    routes:
+      - context: "shipping"
+        method: "GET"
+        path: "/shipping/picking-list"
+        use_case: "UC-005"
+      - context: "shipping"
+        method: "PUT"
+        path: "/shipping/shipments/{order_number}/picking-result"
+        use_case: "UC-006"
+
+  carrier-bff:
+    portal: "carrier"
+    role: "carrier"
+    upstreams:
+      shipping:
+        url_env: "SHIPPING_UPSTREAM_URL"
+    routes:
+      - context: "shipping"
+        method: "GET"
+        path: "/shipping/shipments"
+        use_case: "UC-017"
+      - context: "shipping"
+        method: "PUT"
+        path: "/shipping/shipments/{order_number}/dispatch"
+        use_case: "UC-007"
+      - context: "shipping"
+        method: "PUT"
+        path: "/shipping/shipments/{order_number}/delivery-outcome"
+        use_case: "UC-008"

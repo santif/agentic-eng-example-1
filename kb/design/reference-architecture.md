@@ -4,7 +4,7 @@ title: "Reference architecture"
 description: "This guide defines the unified Rust DMMF system architecture across pure domain/application crates, zero-container in-memory verification, and multi-process production deployment."
 tags: [ordering, billing, shipping, notifications, design, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T13:40:00Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T11:30:00Z" }
 ---
 
 # Overview
@@ -12,7 +12,7 @@ generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T13:40:00Z" }
 The Shop is implemented in a single unified Rust workspace (`services/` and `kit/rust/`) governed by the knowledge bundle (`kb/`) and machine-readable contracts (`contracts/`) ([ADR-0012](../decisions/adr-0012-unified-rust-dmmf-and-in-memory-verification.md)):
 
 1. **Zero-container in-memory execution (`cargo test --workspace`):** Pure `<context>-domain` crates, port-driven `<context>-application` services, Axum `<context>-presentation` routers, and wire `<context>-infra` event DTOs wired over optimistic-revision in-memory snapshot stores (with conflict detection and deterministic conflict injection), an ordered in-memory event bus, `ManualClock`, and scripted external counterparties (`services/crates/shop-runtime/tests/in_memory_shop_test.rs`).
-2. **Production distributed services (`services/bins/`):** Fourteen distroless container images over PostgreSQL, NATS JetStream, Redis, and SMTP, plus development-only verification binaries (`ops`, `payment-provider-sim`, `rule-executor`) excluded from production builds.
+2. **Production distributed services (`services/bins/`):** Eighteen distroless container images (fourteen bounded-context and infrastructure binaries plus four declarative actor-portal BFF gateways under [ADR-0013](../decisions/adr-0013-declarative-rust-bff-gateways.md)) over PostgreSQL, NATS JetStream, Redis, and SMTP, plus development-only verification binaries (`ops`, `payment-provider-sim`, `rule-executor`) excluded from production builds.
 
 # Bounded context entrypoints
 
@@ -24,6 +24,7 @@ Every bounded context exposes explicit responsibilities through `<context>-appli
 | [Billing](../contexts/billing.md) | HTTP routes, event subscription, outbox relay, scheduled tasks | `billing-gateway`, `billing-api`, `billing-worker`, `billing-scheduler`, `outbox-relay` (`OUTBOX_SCHEMA=billing`) |
 | [Shipping](../contexts/shipping.md) | HTTP routes, event subscription, outbox relay | `shipping-gateway`, `shipping-api`, `shipping-worker`, `outbox-relay` (`OUTBOX_SCHEMA=shipping`) |
 | [Notifications](../contexts/notifications.md) | Event subscription, mail delivery runner | `notifications-worker`, `notifications-mailer` |
+| Actor-portal edge BFFs ([ADR-0013](../decisions/adr-0013-declarative-rust-bff-gateways.md)) | Redis browser sessions, CSRF, rate limiting, multi-upstream pass-through, static SPA hosting | `storefront-bff`, `merchandising-bff`, `picking-bff`, `carrier-bff` |
 | Shared infrastructure | — | `migrator` (one-shot SQL migration job) |
 
 # Layer and dependency isolation
@@ -81,21 +82,36 @@ Every environment variable read through `kit/rust/envcfg` across `services/` is 
 | `OUTBOX_POLL_MS` | `outbox-relay` | `100` | Poll interval in milliseconds when the outbox queue is idle. |
 | `OUTBOX_BATCH_SIZE` | `outbox-relay` | `50` | Maximum unpublished outbox rows fetched per batch. |
 | `UPSTREAM_BASE_URL` | Edge gateways | required | Internal base URL of the context backend HTTP API. |
-| `UPSTREAM_TIMEOUT_MS` | Edge gateways | `15000` | Upstream reverse-proxy request timeout in milliseconds. |
-| `EDGE_POLICY_PATH` | Edge gateways | embedded `contracts/edge.yaml` | Optional filesystem override for declarative edge policy YAML. |
-| `JWT_ALG` | Edge gateways | `HS256` | Single accepted JWT signature algorithm (`HS256`, `RS256`, or `ES256`). |
-| `JWT_KEY` | Edge gateways (when `JWKS_URL` is unset), `ops` (always) | required in those scopes | Secret or PEM verification key for gateways. `ops` uses an HS256 signing secret. |
-| `JWKS_URL` | Edge gateways | none | Optional remote JWKS endpoint replacing static `JWT_KEY`. |
-| `JWKS_CACHE_TTL_SECONDS` | Edge gateways | `300` | Cache TTL in seconds for fetched JWKS key sets. |
-| `JWKS_TIMEOUT_MS` | Edge gateways | `5000` | HTTP timeout in milliseconds when fetching `JWKS_URL`. |
-| `JWKS_MIN_REFRESH_INTERVAL_SECONDS` | Edge gateways | `10` | Minimum interval in seconds between consecutive live JWKS fetches (including post-failure cooldown). |
-| `JWT_ISSUER` | Edge gateways | none | Optional expected JWT `iss` claim. |
-| `JWT_AUDIENCE` | Edge gateways | none | Optional expected JWT `aud` claim. |
-| `JWT_ROLE_CLAIM` | Edge gateways | policy `default_role_claim` (`role`) | JWT claim name carrying the caller role. |
-| `REDIS_URL` | Edge gateways, `ops` | none | Optional Redis URL enabling sliding-window rate limiting (and reset flush in `ops`). |
-| `RATE_LIMIT_MAX_REQUESTS` | Edge gateways | `120` (`500` in Compose) | Maximum allowed requests per caller `sub` per window. |
-| `RATE_LIMIT_WINDOW_SECONDS` | Edge gateways | `60` | Sliding rate-limit window duration in seconds. |
-| `RATE_LIMIT_FAIL_CLOSED` | Edge gateways | `false` | When `true`, Redis outage returns `503 rate-limit-unavailable` and fails `/readyz`. |
+| `ORDERING_UPSTREAM_URL` | `storefront-bff`, `merchandising-bff` | required | Internal base URL of the Ordering backend HTTP API (`ordering-api`). |
+| `BILLING_UPSTREAM_URL` | `storefront-bff` | required | Internal base URL of the Billing backend HTTP API (`billing-api`). |
+| `SHIPPING_UPSTREAM_URL` | `picking-bff`, `carrier-bff` | required | Internal base URL of the Shipping backend HTTP API (`shipping-api`). |
+| `UPSTREAM_TIMEOUT_MS` | Edge gateways, BFF gateways | `15000` | Upstream reverse-proxy request timeout in milliseconds. |
+| `EDGE_POLICY_PATH` | Edge gateways, BFF gateways | embedded `contracts/edge.yaml` | Optional filesystem override for declarative edge policy YAML. |
+| `BFF_POLICY_PATH` | BFF gateways | embedded `contracts/bff.yaml` | Optional filesystem override for declarative BFF portal policy YAML. |
+| `JWT_ALG` | Edge gateways, BFF gateways | `HS256` | Single accepted JWT signature algorithm (`HS256`, `RS256`, or `ES256`). |
+| `JWT_KEY` | Edge gateways, BFF gateways (when `JWKS_URL` is unset), `ops` (always) | required in those scopes | Secret or PEM verification key for gateways and BFFs. `ops` uses an HS256 signing secret. |
+| `JWKS_URL` | Edge gateways, BFF gateways | none | Optional remote JWKS endpoint replacing static `JWT_KEY`. |
+| `JWKS_CACHE_TTL_SECONDS` | Edge gateways, BFF gateways | `300` | Cache TTL in seconds for fetched JWKS key sets. |
+| `JWKS_TIMEOUT_MS` | Edge gateways, BFF gateways | `5000` | HTTP timeout in milliseconds when fetching `JWKS_URL`. |
+| `JWKS_MIN_REFRESH_INTERVAL_SECONDS` | Edge gateways, BFF gateways | `10` | Minimum interval in seconds between consecutive live JWKS fetches (including post-failure cooldown). |
+| `JWT_ISSUER` | Edge gateways, BFF gateways | none | Optional expected JWT `iss` claim. |
+| `JWT_AUDIENCE` | Edge gateways, BFF gateways | none | Optional expected JWT `aud` claim. |
+| `JWT_ROLE_CLAIM` | Edge gateways, BFF gateways | policy `default_role_claim` (`role`) | JWT claim name carrying the caller role. |
+| `REDIS_URL` | BFF gateways (required), Edge gateways (optional), `ops` (optional) | required for BFFs; none for context gateways | Redis connection URL backing BFF session/PKCE storage (`bff:sess:*`), sliding-window rate limiting, and `ops` reset flush. |
+| `RATE_LIMIT_MAX_REQUESTS` | Edge gateways, BFF gateways | `120` (`500` in Compose) | Maximum allowed requests per caller `sub` per window. |
+| `RATE_LIMIT_WINDOW_SECONDS` | Edge gateways, BFF gateways | `60` | Sliding rate-limit window duration in seconds. |
+| `RATE_LIMIT_FAIL_CLOSED` | Edge gateways, BFF gateways | `false` | When `true`, Redis outage returns `503 rate-limit-unavailable` and fails `/readyz`. |
+| `COOKIE_SECURE` | BFF gateways | `true` (`false` in plain-HTTP Compose) | Emits `__Host-bff_session` with `Secure` when `true`, or `bff_session` for local plain-HTTP `127.0.0.1` development when `false`. |
+| `SESSION_MAX_TTL_SECONDS` | BFF gateways | `28800` | Upper bound in seconds on Redis browser session lifetime (`min(jwt.exp - now, SESSION_MAX_TTL_SECONDS)`). |
+| `DEV_AUTH_TOKEN_EXCHANGE` | BFF gateways | `false` (`true` in Compose) | Enables `POST /auth/session` JSON token exchange for local development and automated verification ([ADR-0013](../decisions/adr-0013-declarative-rust-bff-gateways.md)). |
+| `BFF_ALLOWED_ORIGINS` | BFF gateways | none (matches `Origin` against `Host`) | Optional comma-separated allowlist of permitted browser `Origin` header values on CSRF-checked mutations. |
+| `OIDC_AUTH_URL` | BFF gateways | none | Optional OIDC authorization endpoint enabling confidential PKCE `GET /auth/login` and `GET /auth/callback`. |
+| `OIDC_TOKEN_URL` | BFF gateways (when `OIDC_AUTH_URL` is set) | required with `OIDC_AUTH_URL` | OIDC back-channel token exchange endpoint. |
+| `OIDC_CLIENT_ID` | BFF gateways (when `OIDC_AUTH_URL` is set) | required with `OIDC_AUTH_URL` | OIDC relying-party client identifier. |
+| `OIDC_CLIENT_SECRET` | BFF gateways (when `OIDC_AUTH_URL` is set) | required with `OIDC_AUTH_URL` | OIDC confidential client secret. |
+| `OIDC_REDIRECT_URI` | BFF gateways (when `OIDC_AUTH_URL` is set) | required with `OIDC_AUTH_URL` | Registered OIDC callback redirect URI for the portal BFF. |
+| `OIDC_SCOPES` | BFF gateways (when `OIDC_AUTH_URL` is set) | `openid profile email` | Space-delimited OIDC scopes requested during `GET /auth/login`. |
+| `STATIC_DIR` | BFF gateways | none | Optional directory of compiled SPA assets served same-origin with `index.html` client-route fallback. |
 | `PAYMENT_PROVIDER_BASE_URL` | `billing-api`, `billing-worker`, `billing-scheduler` | required | Base URL of the external payment provider HTTP API. |
 | `PAYMENT_PROVIDER_API_KEY` | `billing-api`, `billing-worker`, `billing-scheduler`, `payment-provider-sim` | none | Optional bearer API key sent to (and enforced by) the payment provider. |
 | `PAYMENT_PROVIDER_TIMEOUT_MS` | `billing-api`, `billing-worker`, `billing-scheduler` | `10000` | HTTP timeout in milliseconds for payment provider calls. |

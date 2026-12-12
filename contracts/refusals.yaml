@@ -92,6 +92,10 @@ refusals:
     status: 403
     scope: "edge"
     description: "Verified token lacks the route's required role or mandatory claim."
+  csrf-rejected:
+    status: 403
+    scope: "edge"
+    description: "Session-authenticated mutation failed Origin, Sec-Fetch-Site, OIDC state, or X-CSRF-Token verification (ADR-0013)."
   route-not-found:
     status: 404
     scope: "edge"
@@ -112,6 +116,10 @@ refusals:
     status: 503
     scope: "edge"
     description: "JWKS key set could not be fetched and no cached key exists."
+  session-unavailable:
+    status: 503
+    scope: "edge"
+    description: "Redis session store or upstream OIDC provider is unreachable."
   rate-limit-unavailable:
     status: 503
     scope: "edge"
@@ -125,7 +133,7 @@ refusals:
   request-unreadable:
     status: 400
     scope: "shared"
-    description: "Request JSON body cannot be decoded into the route's structural schema."
+    description: "Request JSON body or URL query string cannot be decoded (malformed JSON, invalid percent-encoding, invalid UTF-8, or embedded NUL byte)."
   request-identifier-blank:
     status: 400
     scope: "shared"
@@ -142,6 +150,18 @@ refusals:
     status: 415
     scope: "shared"
     description: "Request Content-Type is not application/json on a JSON-body route."
+  page-limit-out-of-bounds:
+    status: 422
+    scope: "shared"
+    description: "Query parameter limit is non-integer or outside 1..=100 (BR-GEN-003)."
+  sort-order-unknown:
+    status: 422
+    scope: "shared"
+    description: "Query parameter sort is not one of the route's supported sort orders."
+  cursor-invalid:
+    status: 422
+    scope: "shared"
+    description: "Continuation cursor is malformed or mismatched with the active query, filter criteria, or sort order (BR-GEN-004)."
   ordering-unavailable:
     status: 503
     scope: "ordering"
@@ -234,6 +254,10 @@ refusals:
     status: 422
     scope: "ordering"
     description: "Offer status is not on-offer or withdrawn."
+  order-stage-unknown:
+    status: 422
+    scope: "ordering"
+    description: "Order stage filter is not one of awaiting-payment, confirmed, finalized, dispatched, delivered, undelivered, or cancelled (BR-ORD-030)."
 
   # --- Billing refusals ---
   payment-pending:
@@ -339,3 +363,11 @@ refusals:
     scope: "shipping"
     extra_fields: ["earliest", "latest"]
     description: "Delivery timestamp falls before handover timestamp or after current Shop time (BR-SHP-013)."
+  shipment-stage-unknown:
+    status: 422
+    scope: "shipping"
+    description: "Carrier shipment stage filter is not one of picked, dispatched, delivered, or delivery-failed (BR-SHP-017)."
+  delivery-date-invalid:
+    status: 422
+    scope: "shipping"
+    description: "Delivery date filter is not a valid YYYY-MM-DD calendar date (BR-SHP-017)."

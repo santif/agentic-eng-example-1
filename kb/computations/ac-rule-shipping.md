@@ -1,10 +1,10 @@
 ---
 type: Attested Computation
 title: "AC-RULE-SHIPPING Shipping business rules"
-description: "Deterministic verification of Shipping business rules (BR-SHP-001..015) against the production Rust domain crate."
+description: "Deterministic verification of Shipping business rules (BR-SHP-001..017) against the production Rust domain crate."
 tags: [shipping, computation, attestation]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T22:22:30Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T10:30:00Z" }
 x-spec-id: AC-RULE-SHIPPING
 x-spec-computation-kind: rule
 ---
@@ -28,10 +28,12 @@ Attests Shipping business rules against `shipping-domain`:
 - [BR-SHP-013](../rules/br-shp-013-delivery-outcome-timestamp.md)
 - [BR-SHP-014](../rules/br-shp-014-dispatching-carrier-authority.md)
 - [BR-SHP-015](../rules/br-shp-015-dispatch-handover-timestamp.md)
+- [BR-SHP-016](../rules/br-shp-016-carrier-shipment-list-visibility.md)
+- [BR-SHP-017](../rules/br-shp-017-carrier-shipment-list-filtering-and-sort-order.md)
 
 # Parameters
 
-- Context scope: `shipping` (`15` rules, `60` `# Examples` rows)
+- Context scope: `shipping` (`17` rules, `78` `# Examples` rows)
 
 # Runtime
 

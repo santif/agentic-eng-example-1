@@ -4,7 +4,7 @@ title: "Specification-to-service projection guide"
 description: "This guide specifies the deterministic mapping from OKF concepts, rules, and operations to Rust bounded-context crates, traceability headers, and in-memory vs production adapter boundaries."
 tags: [ordering, billing, shipping, notifications, design, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T18:16:00Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T10:00:00Z" }
 ---
 
 # Overview
@@ -21,7 +21,7 @@ Projection from the OKF v0.3 knowledge bundle (`kb/`) and machine-readable contr
 | `contracts/events/*.schema.json` | `services/crates/<context>-infra/src/messaging/**` + `services/crates/shop-envelope` |
 | `contracts/data/<context>.yaml` | `services/crates/<context>-infra/src/persistence/**` + `services/migrations/<context>/NNNN_*.sql` |
 | `contracts/http/<context>.openapi.yaml`, `contracts/refusals.yaml` | `services/crates/<context>-presentation/src/{dto,refusals,router}.rs` |
-| `contracts/edge.yaml` | `services/bins/gateways` + `kit/rust/edgekit` |
+| `contracts/edge.yaml`, `contracts/bff.yaml` | `services/bins/{gateways,bffs}` + `kit/rust/edgekit` |
 | `contracts/samples/manifest.json`, `tests/fixtures/*.json` | `services/crates/shop-runtime/tests/contract_samples_test.rs` |
 | Worked example, cross-context idempotence & races (in-memory) | `services/crates/shop-runtime/tests/in_memory_shop_test.rs` |
 | Live stack deterministic scenarios & process-control races | `tests/e2e/**/*.hurl`, `tests/races/*.sh`, `services/bins/{ops,payment-provider-sim,rule-executor}` |
@@ -58,13 +58,24 @@ Every source, binary, and integration-test module under `services/` declares its
 - HTTP routes, status codes, headers, refusal priority order, and JSON field omission rules (`skip_serializing_if = "Option::is_none"`) match `contracts/http/`, `contracts/refusals.yaml`, and `contracts/samples/` byte for byte.
 - Event topics (`<context>.<event-type>`), `event_type` strings, common envelope, and `data` payloads match `contracts/events/` and `contracts/samples/` byte for byte. Each publisher and consumer maintains its own isolated DTO module.
 
+## Paginated list queries and wire mapping (`UC-014` through `UC-017`)
+
+Read-only paginated list queries map declarative business terms from `kb/use-cases/uc-014..017.md` and `kb/rules/br-{gen-003,gen-004,ord-028..030,shp-016..017}.md` onto uniform HTTP query parameters and JSON response envelopes:
+
+| Use case | HTTP route & role | Query parameters (`snake_case`) | Sort enum values (`sort`) | JSON collection envelope & item fields |
+| :---- | :---- | :---- | :---- | :---- |
+| [UC-014](../use-cases/uc-014-browse-the-offered-catalogue.md) | `GET /ordering/catalogue` (`customer`) | `q`, `selling_method` (`weighed` \| `unit`), `sort`, `limit` (`1..=100`, default `20`), `cursor` | `name_asc` (default), `code_asc`, `price_asc`, `price_desc` (tie-broken by `code ASC`) | `{ "products": [{ "code", "name", "selling_method", "price_cents" }], "next_cursor": string \| null }` |
+| [UC-015](../use-cases/uc-015-list-catalogue-products.md) | `GET /ordering/products` (`merchandiser`) | `q`, `offer_status` (`on-offer` \| `withdrawn`), `selling_method` (`weighed` \| `unit`), `sort`, `limit` (`1..=100`, default `20`), `cursor` | `name_asc` (default), `code_asc`, `price_asc`, `price_desc` (tie-broken by `code ASC`) | `{ "products": [{ "code", "name", "selling_method", "price_cents", "offer_status" }], "next_cursor": string \| null }` |
+| [UC-016](../use-cases/uc-016-list-customer-orders.md) | `GET /ordering/orders` (`customer`) | `q`, `stage` (`awaiting-payment` \| `confirmed` \| `finalized` \| `dispatched` \| `delivered` \| `undelivered` \| `cancelled`), `sort`, `limit` (`1..=100`, default `20`), `cursor` | `placed_at_desc` (default), `delivery_date_asc` (tie-broken by `order_number DESC`) | `{ "orders": [{ "order_number", "stage", "placed_at", "delivery_date", "order_cut_off", "line_count", "delivery_fee_cents", "estimated_total_cents", "maximum_total_cents", "final_total_cents"?, "payment_status", "cancellable" }], "next_cursor": string \| null }` |
+| [UC-017](../use-cases/uc-017-list-carrier-shipments.md) | `GET /shipping/shipments` (`carrier`) | `q`, `stage` (`picked` \| `dispatched` \| `delivered` \| `delivery-failed`), `delivery_date` (`YYYY-MM-DD`), `sort`, `limit` (`1..=100`, default `20`), `cursor` | `delivery_date_asc` (default: `delivery_date ASC, order_cut_off ASC, order_number ASC`), `order_number_asc` (`order_number ASC`) | `{ "shipments": [{ "order_number", "shipment_stage", "delivery_date", "order_cut_off", "delivery_address": { "recipient_name", "street_and_number", "city", "postcode" }, "delivery_note"?, "line_count", "carrier_id"?, "tracking_number"?, "handed_over_at"?, "delivered_at"?, "failure_reason"? }], "next_cursor": string \| null }` |
+
 # In-memory test harness vs production deployment adapters
 
 Both verification modes execute the **exact same** `<context>-domain`, `<context>-application`, `<context>-presentation` routers, and `<context>-infra::messaging::events_dto` codecs, differing only at the injected port implementations:
 
 | Concern | Fast in-memory harness (`shop-runtime/tests/`) | Production deployment (`services/bins/`) | Rationale |
 | :---- | :---- | :---- | :---- |
-| Process topology | Single test process merging context Axum routers | Fourteen production binaries + gateways | Millisecond inner-loop testing vs independent scaling, fault isolation, and security boundaries. |
+| Process topology | Single test process merging context Axum routers | Eighteen production binaries (context APIs/workers/relays, context edge gateways, and actor-portal BFF gateways) | Millisecond inner-loop testing vs independent scaling, fault isolation, and security boundaries. |
 | Persistence | Optimistic-revision snapshot stores (`rev` conflict detection, conflict injection, and unique-key guards) | Normalized PostgreSQL relational schemas (zero `json`/`jsonb`, SQL `CHECK` & `UNIQUE` constraints) | Zero-container unit/workflow speed (without evaluating full SQL syntax or locks) vs SQL-enforced durability ([ADR-0002](../decisions/adr-0002-normalized-relational-persistence.md)). |
 | Messaging transport | In-memory ordered outbox drain & bus delivery | NATS JetStream via `async-nats` + transactional outbox relays | Deterministic synchronous settlement vs durable at-least-once delivery ([ADR-0006](../decisions/adr-0006-single-stream-ordered-event-delivery.md)). |
 | Edge security | Trusted identity headers supplied directly to context routers | Dedicated JWT + Redis rate-limiting gateways stripping caller headers | Direct presentation testing vs production edge authentication ([ADR-0005](../decisions/adr-0005-gateway-edge-authentication.md)). |

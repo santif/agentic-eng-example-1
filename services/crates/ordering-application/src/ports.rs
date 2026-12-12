@@ -1,11 +1,15 @@
 //! Ordering application ports: storage transaction trait, incoming event types, and inputs.
-//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009
+//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009
 
 use std::collections::HashMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use ordering_domain::order::{Order, OrderLineInput, OrderingEvent};
+use ordering_domain::queries::{
+    CatalogueProductView, CatalogueProductsQuery, CustomerOrdersQuery, OfferedCatalogueQuery,
+    OfferedProductView, OrderSummary, PageResult,
+};
 use ordering_domain::types::{DeliveryAddress, FailureReason, PickedQuantity, Product};
 use workflow::CommitError;
 
@@ -151,6 +155,19 @@ pub trait OrderingStore: Send + Sync {
 
     async fn begin(&self) -> Result<Self::Tx, CommitError>;
     async fn read_order(&self, order_number: &str) -> Result<Option<Order>, CommitError>;
+    async fn query_offered_catalogue(
+        &self,
+        query: &OfferedCatalogueQuery,
+    ) -> Result<PageResult<OfferedProductView>, CommitError>;
+    async fn query_catalogue_products(
+        &self,
+        query: &CatalogueProductsQuery,
+    ) -> Result<PageResult<CatalogueProductView>, CommitError>;
+    async fn query_customer_orders(
+        &self,
+        query: &CustomerOrdersQuery,
+        now: DateTime<Utc>,
+    ) -> Result<PageResult<OrderSummary>, CommitError>;
 }
 
 /// Atomic database transaction for Ordering commands and reactions.

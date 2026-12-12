@@ -134,6 +134,30 @@
       "schema": "OrderViewResponse"
     },
     {
+      "file": "http/ordering-offered-catalogue.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "OfferedCatalogueResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products-page-1.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-customer-orders.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CustomerOrderListResponse"
+    },
+    {
       "file": "http/billing-attempt-authorized.json",
       "kind": "openapi",
       "spec": "http/billing.openapi.yaml",
@@ -156,6 +180,12 @@
       "kind": "openapi",
       "spec": "http/shipping.openapi.yaml",
       "schema": "PickingResultRequest"
+    },
+    {
+      "file": "http/shipping-carrier-shipments.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
     },
     {
       "file": "http/provider-authorize-request.json",
@@ -221,6 +251,34 @@
     },
     {
       "file": "http/refusal-unsupported-media-type.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-page-limit-out-of-bounds.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-cursor-invalid.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-sort-order-unknown.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-order-stage-unknown.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-shipment-stage-unknown.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-delivery-date-invalid.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-csrf-rejected.json",
       "kind": "refusal"
     }
   ]

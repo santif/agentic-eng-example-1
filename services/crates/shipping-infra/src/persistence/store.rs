@@ -1,16 +1,20 @@
 //! Normalized PostgreSQL store implementing `ShippingStore` and `ShippingTx` over `shipping.*`.
-//! @implements UC-005, UC-006, UC-007, UC-008, SHP-R001, SHP-R002, ADR-0005
+//! @implements UC-005, UC-006, UC-007, UC-008, UC-017, SHP-R001, SHP-R002, BR-GEN-003, BR-GEN-004, BR-SHP-016, BR-SHP-017, ADR-0005
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use pgkit::{StoreError, classify_sqlx_error};
 use shipping_application::ports::{RequestRecord, ShippingStore, ShippingTx};
+use shipping_domain::queries::{
+    CarrierShipmentCursorBoundary, CarrierShipmentSort, CarrierShipmentStageFilter,
+    CarrierShipmentSummary, CarrierShipmentsQuery, PageResult,
+};
 use shipping_domain::shipment::{
     DeliveryAddress, FailureReason, Quantity, SellingMethod, Shipment, ShipmentLine, ShipmentStage,
     ShippingEscalation, ShippingEvent,
 };
 use sqlx::postgres::Postgres;
-use sqlx::{FromRow, PgPool, Transaction};
+use sqlx::{FromRow, PgPool, QueryBuilder, Transaction};
 use uuid::Uuid;
 use workflow::CommitError;
 
@@ -122,6 +126,216 @@ impl ShippingStore for PgShippingStore {
         }
         Ok(shipments)
     }
+
+    async fn query_carrier_shipments(
+        &self,
+        query: &CarrierShipmentsQuery,
+    ) -> Result<PageResult<CarrierShipmentSummary>, CommitError> {
+        if query.search.as_deref().is_some_and(|s| s.contains('\0')) {
+            return Ok(PageResult {
+                items: Vec::new(),
+                next_cursor: None,
+            });
+        }
+        let mut qb = QueryBuilder::<Postgres>::new(
+            "SELECT s.order_number, s.stage, s.delivery_date, s.order_cut_off, \
+                    s.recipient_name, s.street_and_number, s.city, s.postcode, s.delivery_note, \
+                    (SELECT COUNT(*) FROM shipping.shipment_lines l WHERE l.order_number = s.order_number) AS line_count, \
+                    s.carrier_id, s.tracking_number, s.handed_over_at, s.delivered_at, s.failure_reason \
+             FROM shipping.shipments s ",
+        );
+        if query.carrier_id.contains('\0') {
+            qb.push("WHERE s.stage = 'picked'");
+        } else {
+            qb.push(
+                "WHERE (s.stage = 'picked' OR (s.stage IN ('dispatched', 'delivered', 'delivery-failed') AND s.carrier_id = ",
+            );
+            qb.push_bind(&query.carrier_id).push("))");
+        }
+
+        if let Some(st) = query.stage {
+            qb.push(" AND s.stage = ").push_bind(st.as_str());
+        }
+        if let Some(dd) = query.delivery_date {
+            qb.push(" AND s.delivery_date = ").push_bind(dd);
+        }
+        if let Some(needle) = query.search.as_deref() {
+            let pat = escape_like_substring(needle);
+            qb.push(" AND (LOWER(s.order_number) LIKE ")
+                .push_bind(pat.clone())
+                .push(" ESCAPE '\\' OR LOWER(s.postcode) LIKE ")
+                .push_bind(pat.clone())
+                .push(" ESCAPE '\\' OR (s.tracking_number IS NOT NULL AND LOWER(s.tracking_number) LIKE ")
+                .push_bind(pat)
+                .push(" ESCAPE '\\'))");
+        }
+        if let Some(boundary) = &query.after {
+            match boundary {
+                CarrierShipmentCursorBoundary::DeliveryDateAsc {
+                    delivery_date,
+                    order_cut_off,
+                    order_number,
+                } => {
+                    qb.push(" AND (s.delivery_date > ")
+                        .push_bind(*delivery_date)
+                        .push(" OR (s.delivery_date = ")
+                        .push_bind(*delivery_date)
+                        .push(" AND s.order_cut_off > ")
+                        .push_bind(*order_cut_off)
+                        .push(") OR (s.delivery_date = ")
+                        .push_bind(*delivery_date)
+                        .push(" AND s.order_cut_off = ")
+                        .push_bind(*order_cut_off)
+                        .push(" AND s.order_number COLLATE \"C\" > ")
+                        .push_bind(order_number)
+                        .push("))");
+                }
+                CarrierShipmentCursorBoundary::OrderNumberAsc { order_number } => {
+                    qb.push(" AND s.order_number COLLATE \"C\" > ")
+                        .push_bind(order_number);
+                }
+            }
+        }
+
+        match query.sort {
+            CarrierShipmentSort::DeliveryDateAsc => {
+                qb.push(
+                    " ORDER BY s.delivery_date ASC, s.order_cut_off ASC, s.order_number COLLATE \"C\" ASC",
+                );
+            }
+            CarrierShipmentSort::OrderNumberAsc => {
+                qb.push(" ORDER BY s.order_number COLLATE \"C\" ASC");
+            }
+        }
+
+        let page_len = query.limit.get();
+        qb.push(" LIMIT ").push_bind((page_len as i64) + 1);
+
+        let rows = qb
+            .build_query_as::<CarrierShipmentSummaryRow>()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| classify_sqlx_error(&e))?;
+
+        let mut summaries = Vec::with_capacity(rows.len());
+        for row in rows {
+            summaries.push(hydrate_carrier_shipment_summary(row).map_err(map_store_err)?);
+        }
+
+        let has_more = summaries.len() > page_len;
+        if has_more {
+            summaries.truncate(page_len);
+        }
+        let next_cursor = if has_more {
+            summaries.last().map(|last| {
+                query.encode_cursor(&last.order_number, last.delivery_date, last.order_cut_off)
+            })
+        } else {
+            None
+        };
+
+        Ok(PageResult {
+            items: summaries,
+            next_cursor,
+        })
+    }
+}
+
+#[derive(FromRow)]
+struct CarrierShipmentSummaryRow {
+    order_number: String,
+    stage: String,
+    delivery_date: NaiveDate,
+    order_cut_off: DateTime<Utc>,
+    recipient_name: String,
+    street_and_number: String,
+    city: String,
+    postcode: String,
+    delivery_note: Option<String>,
+    line_count: i64,
+    carrier_id: Option<String>,
+    tracking_number: Option<String>,
+    handed_over_at: Option<DateTime<Utc>>,
+    delivered_at: Option<DateTime<Utc>>,
+    failure_reason: Option<String>,
+}
+
+fn hydrate_carrier_shipment_summary(
+    r: CarrierShipmentSummaryRow,
+) -> Result<CarrierShipmentSummary, StoreError> {
+    let Some(shipment_stage) = CarrierShipmentStageFilter::parse(&r.stage) else {
+        return Err(StoreError::CorruptRow {
+            field: "shipments.stage",
+            detail: r.stage,
+        });
+    };
+    let (carrier_id, tracking_number, handed_over_at, delivered_at, failure_reason) =
+        match shipment_stage {
+            CarrierShipmentStageFilter::Picked => (None, None, None, None, None),
+            CarrierShipmentStageFilter::Dispatched => (
+                Some(req_field(r.carrier_id, "shipments.carrier_id")?),
+                Some(req_field(r.tracking_number, "shipments.tracking_number")?),
+                Some(req_field(r.handed_over_at, "shipments.handed_over_at")?),
+                None,
+                None,
+            ),
+            CarrierShipmentStageFilter::Delivered => (
+                Some(req_field(r.carrier_id, "shipments.carrier_id")?),
+                Some(req_field(r.tracking_number, "shipments.tracking_number")?),
+                Some(req_field(r.handed_over_at, "shipments.handed_over_at")?),
+                Some(req_field(r.delivered_at, "shipments.delivered_at")?),
+                None,
+            ),
+            CarrierShipmentStageFilter::DeliveryFailed => {
+                let reason_str = req_field(r.failure_reason, "shipments.failure_reason")?;
+                let Some(fr) = FailureReason::parse(&reason_str) else {
+                    return Err(StoreError::CorruptRow {
+                        field: "shipments.failure_reason",
+                        detail: reason_str,
+                    });
+                };
+                (
+                    Some(req_field(r.carrier_id, "shipments.carrier_id")?),
+                    Some(req_field(r.tracking_number, "shipments.tracking_number")?),
+                    Some(req_field(r.handed_over_at, "shipments.handed_over_at")?),
+                    None,
+                    Some(fr),
+                )
+            }
+        };
+
+    Ok(CarrierShipmentSummary {
+        order_number: r.order_number,
+        shipment_stage,
+        delivery_date: r.delivery_date,
+        order_cut_off: r.order_cut_off,
+        delivery_address: DeliveryAddress {
+            recipient_name: r.recipient_name,
+            street_and_number: r.street_and_number,
+            city: r.city,
+            postcode: r.postcode,
+        },
+        delivery_note: r.delivery_note,
+        line_count: usize::try_from(r.line_count.max(0)).unwrap_or(0),
+        carrier_id,
+        tracking_number,
+        handed_over_at,
+        delivered_at,
+        failure_reason,
+    })
+}
+
+fn escape_like_substring(needle_lower: &str) -> String {
+    let mut out = String::with_capacity(needle_lower.len() + 2);
+    out.push('%');
+    for ch in needle_lower.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('%');
+    out
 }
 
 #[async_trait]
@@ -606,4 +820,18 @@ fn req_field<T>(val: Option<T>, field: &'static str) -> Result<T, StoreError> {
         field,
         detail: "unexpected NULL".to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_like_substring;
+
+    #[test]
+    fn escape_like_substring_escapes_percent_underscore_and_backslash_literals() {
+        assert_eq!(escape_like_substring("sw1a"), "%sw1a%");
+        assert_eq!(escape_like_substring("100%"), "%100\\%%");
+        assert_eq!(escape_like_substring("trk_1"), "%trk\\_1%");
+        assert_eq!(escape_like_substring("a\\b"), "%a\\\\b%");
+        assert_eq!(escape_like_substring("x%_\\y"), "%x\\%\\_\\\\y%");
+    }
 }

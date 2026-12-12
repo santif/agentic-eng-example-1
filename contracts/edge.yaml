@@ -49,6 +49,8 @@ edge_refusals:
     headers: ["www-authenticate"]
   - code: "not-authorised"
     status: 403
+  - code: "csrf-rejected"
+    status: 403
   - code: "route-not-found"
     status: 404
   - code: "method-not-allowed"
@@ -61,6 +63,8 @@ edge_refusals:
     status: 502
   - code: "authentication-unavailable"
     status: 503
+  - code: "session-unavailable"
+    status: 503
   - code: "rate-limit-unavailable"
     status: 503
   - code: "upstream-timeout"
@@ -68,12 +72,26 @@ edge_refusals:
 
 routes:
   - context: "ordering"
+    method: "GET"
+    path: "/ordering/catalogue"
+    role: "customer"
+    required_claims: ["sub"]
+    idempotency_key: false
+    use_case: "UC-014"
+  - context: "ordering"
     method: "POST"
     path: "/ordering/orders"
     role: "customer"
     required_claims: ["sub", "email"]
     idempotency_key: true
     use_case: "UC-001"
+  - context: "ordering"
+    method: "GET"
+    path: "/ordering/orders"
+    role: "customer"
+    required_claims: ["sub"]
+    idempotency_key: false
+    use_case: "UC-016"
   - context: "ordering"
     method: "GET"
     path: "/ordering/orders/{order_number}"
@@ -95,6 +113,13 @@ routes:
     required_claims: ["sub"]
     idempotency_key: true
     use_case: "UC-009"
+  - context: "ordering"
+    method: "GET"
+    path: "/ordering/products"
+    role: "merchandiser"
+    required_claims: ["sub"]
+    idempotency_key: false
+    use_case: "UC-015"
   - context: "ordering"
     method: "POST"
     path: "/ordering/products"
@@ -130,6 +155,13 @@ routes:
     required_claims: ["sub"]
     idempotency_key: false
     use_case: "UC-005"
+  - context: "shipping"
+    method: "GET"
+    path: "/shipping/shipments"
+    role: "carrier"
+    required_claims: ["sub"]
+    idempotency_key: false
+    use_case: "UC-017"
   - context: "shipping"
     method: "PUT"
     path: "/shipping/shipments/{order_number}/picking-result"
