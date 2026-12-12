@@ -256,19 +256,39 @@ fn render_workspace_picker(
         .iter()
         .enumerate()
         .map(|(idx, role)| {
-            let line = format!(
-                "[{}] {} — {} (theme: {})",
-                idx + 1,
-                role.display_name(),
-                role.description(),
-                role.theme_id().as_str()
-            );
-            let style = if idx == selected {
+            let is_selected = idx == selected;
+            let header_line = Line::from(vec![
+                Span::styled(
+                    format!("[{}] {} ", idx + 1, role.display_name()),
+                    if is_selected {
+                        theme.selected_style()
+                    } else {
+                        theme.header_style()
+                    },
+                ),
+                Span::styled(
+                    format!(" [theme: {}]", role.theme_id().as_str()),
+                    if is_selected {
+                        theme.selected_style()
+                    } else {
+                        theme.muted_style()
+                    },
+                ),
+            ]);
+            let desc_line = Line::from(Span::styled(
+                format!("    {}", role.description()),
+                if is_selected {
+                    theme.selected_style()
+                } else {
+                    theme.muted_style()
+                },
+            ));
+            let style = if is_selected {
                 theme.selected_style()
             } else {
                 ratatui::style::Style::default()
             };
-            ListItem::new(line).style(style)
+            ListItem::new(vec![header_line, desc_line]).style(style)
         })
         .collect();
 
