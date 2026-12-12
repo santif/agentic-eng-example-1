@@ -603,7 +603,7 @@ pub async fn execute(cli: Cli) -> CliExit {
         return tui_entry::run_interactive_tui(
             &profile_name,
             &profile,
-            &store,
+            std::sync::Arc::new(store),
             cli.token.as_deref(),
             cli.role.as_deref(),
             json_mode,

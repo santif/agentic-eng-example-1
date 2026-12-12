@@ -4,7 +4,7 @@ PROD_IMAGES := migrator outbox-relay ordering-gateway billing-gateway shipping-g
 	ordering-api ordering-worker billing-api billing-worker billing-scheduler \
 	shipping-api shipping-worker notifications-worker notifications-mailer
 
-.PHONY: check build fmt lint test tui-check okf-check profile-check contracts-check trace invariants extract-check up down up-keycloak down-keycloak images test-e2e test-races test-keycloak-e2e attest-rules attest-all attest-verify
+.PHONY: check build fmt lint test tui-check install-tui okf-check profile-check contracts-check trace invariants extract-check up down up-keycloak down-keycloak images test-e2e test-races test-keycloak-e2e attest-rules attest-all attest-verify
 
 check: fmt lint test tui-check
 	$(SPECCTL) check
@@ -27,6 +27,9 @@ tui-check:
 	  cargo clippy --manifest-path tui/Cargo.toml --workspace --all-targets -- -D warnings && \
 	  cargo test --manifest-path tui/Cargo.toml --workspace; \
 	fi
+
+install-tui:
+	./scripts/install-tui.sh --from-source
 
 okf-check:
 	$(SPECCTL) okf check

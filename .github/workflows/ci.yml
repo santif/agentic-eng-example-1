@@ -21,6 +21,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Rust workspace tests
         run: cargo test --workspace
+      - name: TUI workspace checks (fmt, clippy, contract & headless TUI tests)
+        run: make tui-check
       - name: Specctl checks (OKF, profile, contracts, trace, invariants, extract-check, rule attestations)
         run: cargo run --package specctl -- check
       - name: Verify production Docker stage (build-prod)

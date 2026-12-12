@@ -1,0 +1,22 @@
+# cargo-dist workspace configuration for cross-platform `the-shop` TUI/CLI releases (ADR-0016).
+# Triggered by SemVer tags `tui-vX.Y.Z` via `.github/workflows/release-tui.yml`.
+
+[workspace]
+members = ["cargo:."]
+
+[dist]
+cargo-dist-version = "0.28.0"
+ci = "github"
+installers = ["shell", "powershell"]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+publish-jobs = []
+allow-dirty = ["ci"]
+install-path = "CARGO_HOME"
+install-updater = false
+checksum = "sha256"

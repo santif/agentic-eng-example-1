@@ -7,6 +7,10 @@ rust-version = "1.90"
 license = "UNLICENSED"
 publish = false
 
+[lib]
+name = "shop_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "the-shop"
 path = "src/main.rs"
@@ -20,7 +24,9 @@ all = { level = "warn", priority = -1 }
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
+crossterm = "0.28"
 oidckit = { path = "../../../kit/rust/oidckit" }
+ratatui = "0.29"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::Modifier;
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::theme::Theme;
 
@@ -79,6 +79,7 @@ pub fn render_data_table(
     if rows.is_empty() {
         let empty = Paragraph::new(empty_message)
             .style(theme.muted_style())
+            .wrap(Wrap { trim: true })
             .block(block);
         frame.render_widget(empty, area);
         return;
