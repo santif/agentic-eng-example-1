@@ -68,11 +68,13 @@ assert doc.get("jwks_uri"), "jwks_uri missing"
 PY
 echo "[OK] OIDC discovery verified (${REALM_URL})"
 
-echo "==> 2. Verifying RFC 8628 Device Authorization Grant for public client shop-cli"
+echo "==> 2. Verifying RFC 8628 Device Authorization Grant (with PKCE S256) for public client shop-cli"
 device_resp="$(curl -fsS -X POST "${REALM_URL}/protocol/openid-connect/auth/device" \
   -H 'Content-Type: application/x-www-form-urlencoded' \
   -d 'client_id=shop-cli' \
-  -d 'scope=openid profile email')"
+  -d 'scope=openid profile email' \
+  -d 'code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM' \
+  -d 'code_challenge_method=S256')"
 python3 - "$device_resp" <<'PY'
 import json, sys
 doc = json.loads(sys.argv[1])
@@ -85,7 +87,7 @@ echo "==> 3. Resetting stack state and freezing dev clock via ops"
 curl -fsS -X POST "${OPS_URL}/reset" >/dev/null
 curl -fsS -X PUT "${OPS_URL}/clock" \
   -H 'Content-Type: application/json' \
-  -d '{"now":"2026-06-09T10:00:00Z","stopped":true}' >/dev/null
+  -d '{"at":"2026-06-09T10:00:00Z","stopped":true}' >/dev/null
 echo "[OK] Stack reset and clock frozen at 2026-06-09T10:00:00Z"
 
 echo "==> 4. Acquiring RS256 tokens from Keycloak (marta, alice, multi)"
@@ -108,7 +110,7 @@ out="$(http_status_and_body -X POST "${ORDERING_GW}/ordering/products" \
   -H "Authorization: Bearer ${MARTA_TOKEN}" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: kc-add-pear-1' \
-  -d '{"product_code":"PEAR-KC","product_name":"Keycloak Pear","selling_method":"weighed","price_cents":450}')"
+  -d '{"code":"PEAR-KC","name":"Keycloak Pear","selling_method":"weighed","price_cents":450}')"
 assert_status "Merchandiser adds product via RS256 Keycloak token" "201" "${out%%$'\n'*}" "${out#*$'\n'}"
 
 out="$(http_status_and_body -X GET "${SHIPPING_GW}/shipping/picking-list" \
@@ -119,14 +121,14 @@ out="$(http_status_and_body -X POST "${ORDERING_GW}/ordering/products" \
   -H "Authorization: Bearer ${ALICE_TOKEN}" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: kc-alice-denied' \
-  -d '{"product_code":"NOPE-1","product_name":"Denied","selling_method":"unit","price_cents":100}')"
+  -d '{"code":"NOPE-1","name":"Denied","selling_method":"unit","price_cents":100}')"
 assert_status "Customer forbidden on merchandiser route" "403" "${out%%$'\n'*}" "${out#*$'\n'}"
 
 out="$(http_status_and_body -X POST "${ORDERING_GW}/ordering/orders" \
   -H "Authorization: Bearer ${ALICE_TOKEN}" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: kc-order-alice-1' \
-  -d '{"delivery_date":"2026-06-11","delivery_address":{"recipient":"Alice Customer","street":"10 Market St","city":"London","postcode":"E1 6AN"},"lines":[{"product_code":"PEAR-KC","quantity":{"grams":3000}}]}')"
+  -d '{"delivery_date":"2026-06-11","delivery_address":{"recipient_name":"Alice Customer","street_and_number":"10 Market St","city":"London","postcode":"E1 6AN"},"lines":[{"product_code":"PEAR-KC","requested_quantity":{"grams":4000}}]}')"
 code="${out%%$'\n'*}"
 body="${out#*$'\n'}"
 assert_status "Customer places order via RS256 Keycloak token" "201" "$code" "$body"
@@ -154,14 +156,14 @@ out="$(http_status_and_body -X POST "${ORDERING_GW}/ordering/products" \
   -H "Authorization: Bearer ${MULTI_TOKEN}" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: kc-multi-add-oil' \
-  -d '{"product_code":"OIL-KC","product_name":"Keycloak Olive Oil","selling_method":"unit","price_cents":1200}')"
+  -d '{"code":"OIL-KC","name":"Keycloak Olive Oil","selling_method":"unit","price_cents":1200}')"
 assert_status "Multi-role user executes merchandiser route" "201" "${out%%$'\n'*}" "${out#*$'\n'}"
 
 out="$(http_status_and_body -X POST "${ORDERING_GW}/ordering/orders" \
   -H "Authorization: Bearer ${MULTI_TOKEN}" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: kc-multi-order-1' \
-  -d '{"delivery_date":"2026-06-11","delivery_address":{"recipient":"Morgan Multi","street":"20 High St","city":"London","postcode":"E1 7AA"},"lines":[{"product_code":"OIL-KC","quantity":{"pieces":2}}]}')"
+  -d '{"delivery_date":"2026-06-11","delivery_address":{"recipient_name":"Morgan Multi","street_and_number":"20 High St","city":"London","postcode":"E1 7AA"},"lines":[{"product_code":"OIL-KC","requested_quantity":{"pieces":2}}]}')"
 assert_status "Multi-role user executes customer route with same token" "201" "${out%%$'\n'*}" "${out#*$'\n'}"
 
 out="$(http_status_and_body -X GET "${SHIPPING_GW}/shipping/picking-list" \
