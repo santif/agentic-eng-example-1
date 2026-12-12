@@ -951,6 +951,41 @@ export function inferCallerDirectory(
   return process.cwd();
 }
 
+const EXPLICIT_HTTP_STATUS_LEAK_RE =
+  /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+[1-5]\d{2}|status(?:\s+code)?\s*:?\s*[1-5]\d{2}|(?:responds?(?:\s+with)?|responded(?:\s+with)?)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])|(?:returns?|returned)\s+(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:with|because|when|if|due\s+to))\b/i;
+
+const VERB_HTTP_STATUS_CANDIDATE_RE =
+  /\b(?:returns?|returned)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b/gi;
+
+const VERB_HTTP_TRAILING_LEXICON_RE =
+  /^\s*(?:$|[,.;:!?)}\]"']|(?:(?:with|because(?:\s+of)?)\s+(?:an?\s+|the\s+)?)?(?:status|responses?|errors?|codes?|http|refusals?|problems?|payloads?|bod(?:y|ies)|headers?|json|ok|created|accepted|no\s+content|bad\s+request|unauthorized|forbidden|not\s+found|method\s+not\s+allowed|conflict|gone|precondition|unsupported|unprocessable|too\s+many|internal|bad\s+gateway|unavailable|gateway\s+timeout)\b)/i;
+
+export function assertPureGherkinHttpProse(rawSource: string, filePath: string): void {
+  const lines = rawSource.split(/\r?\n/);
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const trimmed = (lines[idx] ?? '').trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('@')) {
+      continue;
+    }
+    const explicitHit = EXPLICIT_HTTP_STATUS_LEAK_RE.exec(trimmed);
+    if (explicitHit) {
+      throw new ContractAntiDriftError(
+        `${filePath}:${String(idx + 1)}: HTTP status phrase "${explicitHit[0]}" is forbidden in pure business/UX Gherkin.`,
+      );
+    }
+    VERB_HTTP_STATUS_CANDIDATE_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = VERB_HTTP_STATUS_CANDIDATE_RE.exec(trimmed)) !== null) {
+      const tail = trimmed.slice(m.index + m[0].length);
+      if (VERB_HTTP_TRAILING_LEXICON_RE.test(tail)) {
+        throw new ContractAntiDriftError(
+          `${filePath}:${String(idx + 1)}: HTTP status phrase "${m[0]}" is forbidden in pure business/UX Gherkin.`,
+        );
+      }
+    }
+  }
+}
+
 /**
  * Synchronously reads a Gherkin `.feature` file from disk, computes its exact raw-byte SHA-256 digest,
  * parses and expands its scenarios and phase-resolved steps without Vitest dependencies, and seals the
@@ -970,6 +1005,7 @@ export function loadFeatureSpec(
   const rawBytes = readFileSync(resolvedPath);
   const sha256 = sha256Hex(rawBytes);
   const rawSource = rawBytes.toString('utf8');
+  assertPureGherkinHttpProse(rawSource, resolvedPath);
   const feature = parseFeatureInternal(rawSource, resolvedPath, true);
   const spec: LoadedGherkinFeatureSpec = Object.freeze({
     filePath: resolvedPath,

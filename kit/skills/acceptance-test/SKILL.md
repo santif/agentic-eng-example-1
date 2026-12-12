@@ -58,7 +58,23 @@ clean stack state.
   - Every `PASS` scenario MUST complete a real-browser `axe-core` audit across `light` and
     `dark` color schemes (`emulateMedia({ colorScheme })`) with `0` `serious`/`critical`
     violations and `0` `console.error`, uncaught `pageerror`, failed/dangling network
-    requests, or unexpected HTTP `>= 500` / unallowlisted `403` responses.
+    requests, or unexpected HTTP `>= 400` responses:
+    - **Strict `>= 400` HTTP policy (`ctx.allowHttpStatus`):** Every expected HTTP `4xx`
+      response in a scenario (including anonymous `GET /auth/session` -> `401` on sign-in
+      screens and expected domain/edge refusals `400/401/403/404/409/422/429`) MUST be
+      explicitly declared in `Given` or `When` via `ctx.allowHttpStatus(status, pathPattern?)`
+      (recorded in `step.actions` and cross-checked against `network_trace` by
+      `specctl evidence verify`). Any unallowlisted `4xx` response (such as an optimistic UI
+      masking a `422` or a broken `404` asset) fails the scenario.
+    - **HTTP `5xx` responses (`>= 500`, e.g., `502/503/504`) can never be allowlisted in
+      real-browser runs** (`allowHttpStatus(>= 500)` throws `BrowserVerificationIntegrityError`);
+      upstream unavailability refusals (`502/503/504`) belong to the deterministic
+      `ContractTestServer` floor (`useRefusal(...)`).
+  - **Negative-assertion stability window (`negativeStabilityMs`):** `expectHidden`,
+    `expectElementCount(..., 0)`, and `expectOrderedTexts(..., [])` hold a configurable
+    post-quiescence stability window (`negativeStabilityMs`, default `280 ms`) while
+    re-checking network quiescence and visibility so debounced UI inputs cannot produce
+    false `PASS` verdicts.
 - **Strict phase separation (`Given` vs `When` vs `Then`):**
   - Privileged setup capabilities (`POST /reset`, frozen clock `PUT /clock`, token minting
     `POST /tokens`, BFF dev session exchange `POST /auth/session`, upstream seeding) are

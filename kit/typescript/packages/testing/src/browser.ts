@@ -621,12 +621,15 @@ export function createPlaywrightChromiumDriverFactory(
           response_headers: redactHeadersMap(res.headers()),
         });
 
-        const isAllowlisted = allowedStatuses.some(
-          (rule) =>
-            rule.status === status &&
-            (rule.urlSubstring === undefined || url.includes(rule.urlSubstring)),
-        );
-        if (!isAllowlisted && (status >= 500 || status === 403)) {
+        const isAllowlisted =
+          status >= 400 &&
+          status < 500 &&
+          allowedStatuses.some(
+            (rule) =>
+              rule.status === status &&
+              (rule.urlSubstring === undefined || url.includes(rule.urlSubstring)),
+          );
+        if (status >= 500 || (status >= 400 && !isAllowlisted)) {
           unexpectedHttpStatuses.push({ method, url, status });
         }
       });
@@ -1140,7 +1143,7 @@ export function createBrowserVerificationSession(
 
   const assertionTimeoutMs = Math.max(0, options.assertionTimeoutMs ?? 5_000);
   const pollIntervalMs = Math.max(5, options.pollIntervalMs ?? 50);
-  const negativeStabilityMs = Math.max(0, options.negativeStabilityMs ?? 160);
+  const negativeStabilityMs = Math.max(0, options.negativeStabilityMs ?? 280);
 
   async function pollAssertion<TObserved>(
     evaluate: () => Promise<{ observed: TObserved; passed: boolean }>,
@@ -1653,7 +1656,7 @@ export function createBrowserVerificationSession(
                 postChecks.push(`${String(telemetry.pageErrors.length)} uncaught pageerror(s)`);
               }
               if (telemetry.unexpectedHttpStatuses.length > 0 || hasServer5xx) {
-                postChecks.push('unexpected HTTP >=500 or unallowlisted 403 status');
+                postChecks.push('unexpected HTTP >=500 or unallowlisted 4xx status');
               }
               if (failedReqs.length > 0) {
                 postChecks.push(`${String(failedReqs.length)} failed network request(s)`);

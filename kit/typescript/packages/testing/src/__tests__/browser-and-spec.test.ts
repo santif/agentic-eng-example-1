@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import * as RootTestingExports from '../index.js';
+import { assertPureGherkinHttpProse } from '../gherkin-spec.js';
 import {
   BrowserVerificationIntegrityError,
   PhaseBoundaryViolationError,
@@ -791,6 +792,110 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         'http://127.0.0.1:4173/api/records?token=[REDACTED]',
       );
       expect(passRes.evidence.scenarios[0]!.steps[2]!.actions).toContain('reload()');
+
+      // LC: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    Then the server responds with 422 because the amount is invalid\n',
+          'probe.feature',
+        ),
+      ).toThrow(/responds with 422/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    Then the gateway returns 503 with an outage banner\n',
+          'probe.feature',
+        ),
+      ).toThrow(/returns 503/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    When the requester returns 300 with a receipt\n    Then the directory search returns 200 records\n',
+          'probe.feature',
+        ),
+      ).not.toThrow();
+
+      // LB: Discriminating negativeStabilityMs anti-mutant tests for expectHidden AND expectElementCount(..., 0)
+      // (kills mutant negativeStabilityMs = 0: element is absent on initial poll and appears 35ms later!)
+      let hiddenAppearAt = 0;
+      const delayedAppearHiddenFactory: BrowserDriverFactory = {
+        async createScenarioDriver() {
+          const base = await createStubDriverFactory({
+            visibleTexts: new Set(['Workspace Queue']),
+            roleItems: { heading: ['Workspace Queue'] },
+          }).createScenarioDriver({
+            baseUrl: 'http://127.0.0.1:4173',
+            scenarioTitle: 'S',
+            scenarioIndex: 0,
+            outputDir: outDir,
+            recordHar: false,
+          });
+          return {
+            ...base,
+            async observeText(txt) {
+              const str = String(txt);
+              if (str === 'Delayed Alert') {
+                const visible = Date.now() >= hiddenAppearAt;
+                return { visible, count: visible ? 1 : 0 };
+              }
+              return base.observeText(txt);
+            },
+            async observeByRole(role, qOpts) {
+              if (role === 'listitem') {
+                const appeared = Date.now() >= hiddenAppearAt;
+                return {
+                  visible: appeared,
+                  count: appeared ? 1 : 0,
+                  texts: appeared ? ['LATE-ROW'] : [],
+                };
+              }
+              return base.observeByRole(role, qOpts);
+            },
+          };
+        },
+        async dispose() {},
+      };
+
+      const negStabilitySession = createBrowserVerificationSession({
+        ...fastBaseOpts,
+        pollIntervalMs: 15,
+        negativeStabilityMs: 90,
+        driverFactory: delayedAppearHiddenFactory,
+      });
+
+      const delayedHiddenRes = await negStabilitySession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          hiddenAppearAt = Date.now() + 35;
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text.includes('heading')) {
+          await ctx.expectHidden('Delayed Alert');
+        }
+      });
+      expect(delayedHiddenRes.evidence.status).toBe('FAIL');
+      expect(delayedHiddenRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
+        kind: 'expectHidden',
+        expected: { text: 'Delayed Alert', visible: false },
+        observed: { visible: true, count: 1 },
+        passed: false,
+      });
+
+      const delayedZeroCountRes = await negStabilitySession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          hiddenAppearAt = Date.now() + 35;
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text.includes('heading')) {
+          await ctx.expectElementCount('listitem', 0);
+        }
+      });
+      expect(delayedZeroCountRes.evidence.status).toBe('FAIL');
+      expect(delayedZeroCountRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
+        kind: 'expectElementCount',
+        expected: 0,
+        observed: 1,
+        passed: false,
+      });
 
       // M4(c): Each post-scenario health check fails INDEPENDENTLY (killing || -> && mutants!)
       const healthyDom = {

@@ -1119,11 +1119,11 @@ impl GherkinPurityLinter {
             )
             .expect("valid http endpoint regex"),
             explicit_http_status_re: Regex::new(
-                r"(?i)(?:\bHTTP(?:/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|\bstatus(?:\s+code)?\s*:?\s*[1-5]\d{2}\b)",
+                r"(?i)(?:\bHTTP(?:/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|\bstatus(?:\s+code)?\s*:?\s*[1-5]\d{2}\b|\b(?:responds?(?:\s+with)?|responded(?:\s+with)?)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b|\b(?:returns?|returned)\s+(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:with|because|when|if|due\s+to)\b)",
             )
             .expect("valid explicit http status regex"),
             verb_http_status_re: Regex::new(
-                r"(?i)\b(?:returns?|returned|responds?(?:\s+with)?|responded(?:\s+with)?)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b",
+                r"(?i)\b(?:returns?|returned)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b",
             )
             .expect("valid verb http status regex"),
             verb_http_trailing_re: Regex::new(

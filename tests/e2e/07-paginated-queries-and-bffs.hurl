@@ -64,8 +64,30 @@ HTTP 200
 carr2_tok: jsonpath "$.token"
 
 # =============================================================================
-# 3. Merchandising BFF: Login-CSRF guards, session cookie, CSRF, and UC-015
+# 3. Merchandising BFF: Static SPA hosting, Login-CSRF guards, session cookie, CSRF, and UC-015
 # =============================================================================
+
+# 3.0. Static SPA index and client-route fallback on merchandising-bff (`STATIC_DIR`)
+GET {{merchandising_bff}}/
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<div id=\"root\"></div>"
+
+GET {{merchandising_bff}}/catalogue
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<div id=\"root\"></div>"
+
+GET {{merchandising_bff}}/assets/missing-bundle.js
+HTTP 404
+[Asserts]
+jsonpath "$.refusal" == "route-not-found"
 
 # 3a. Form-encoded POST /auth/session -> 415 unsupported-media-type
 POST {{merchandising_bff}}/auth/session

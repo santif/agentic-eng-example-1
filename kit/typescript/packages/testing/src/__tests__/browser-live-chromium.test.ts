@@ -52,6 +52,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
     <label for="search-input">Search batch</label>
     <input id="search-input" type="text" />
     <button type="button" id="btn-422">Submit Invalid</button>
+    <button type="button" id="btn-optimistic-422">Optimistic Save</button>
     <button type="button" id="btn-200">Save Valid</button>
     <div id="status-slot">${persistedBanner}</div>
   </main>
@@ -69,7 +70,13 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           el.textContent = body.message;
           document.getElementById('status-slot').appendChild(el);
         }
-      }, 90);
+      }, 150);
+    });
+    document.getElementById('btn-optimistic-422').addEventListener('click', async () => {
+      const p = document.createElement('p');
+      p.textContent = 'Optimistic save complete';
+      document.getElementById('status-slot').appendChild(p);
+      await fetch('/api/submit-422', { method: 'POST' });
     });
     document.getElementById('btn-422').addEventListener('click', async () => {
       const r = await fetch('/api/submit-422?token=raw_url_secret_999', { method: 'POST' });
@@ -387,6 +394,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           if (ctx.step.text === 'the live queue page is open') {
             await ctx.navigate('/app');
           } else if (ctx.step.text === 'the operator clicks submit invalid') {
+            ctx.allowHttpStatus(422, '/api/submit-422');
             await ctx.clickByRole('button', { name: 'Submit Invalid' });
           } else if (ctx.step.text === 'the refusal notice is displayed accessibly') {
             await ctx.expectVisibleByRole('alert');
@@ -403,11 +411,69 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         expect(expected422Scen.status).toBe('PASS');
         expect(expected422Scen.console_errors).toEqual([]);
         expect(expected422Scen.unexpected_http_statuses).toEqual([]);
+        expect(expected422Scen.steps[1]!.actions).toContain(
+          "allowHttpStatus(422, '/api/submit-422')",
+        );
         expect(
           expected422Scen.network_trace.some(
             (n) => n.method === 'POST' && n.url.includes('/api/submit-422') && n.status === 422,
           ),
         ).toBe(true);
+
+        // 3b. LA: Unallowlisted 422 in an optimistic UI MUST FAIL even when all Then UI assertions pass!
+        const optimisticFailFeatureAbs = join(
+          ws,
+          'web',
+          'apps',
+          'ops-portal',
+          'src',
+          'features',
+          'live',
+          'optimistic-unallowlisted-422.feature',
+        );
+        writeFileSync(
+          optimisticFailFeatureAbs,
+          [
+            '# Design: UC-101',
+            'Feature: Optimistic UI masking unexpected refusal',
+            '  Scenario: Silent 422 without allowHttpStatus fails scenario post-check',
+            '    Given the live queue page is open',
+            '    When the operator triggers optimistic save',
+            '    Then the optimistic confirmation appears',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        const optimisticOutDir = join(ws, 'target', 'evidence', 'optimistic-422-fail');
+        const optimisticSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(optimisticFailFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: optimisticOutDir,
+          assertionTimeoutMs: 2_500,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+        const optimisticRes = await optimisticSession.run(async (ctx) => {
+          if (ctx.step.text === 'the live queue page is open') {
+            await ctx.navigate('/app');
+          } else if (ctx.step.text === 'the operator triggers optimistic save') {
+            await ctx.clickByRole('button', { name: 'Optimistic Save' });
+          } else if (ctx.step.text === 'the optimistic confirmation appears') {
+            await ctx.expectTextVisible('Optimistic save complete');
+            await ctx.expectAxeClean();
+          }
+        });
+        expect(optimisticRes.evidence.status).toBe('FAIL');
+        const optimisticScen = optimisticRes.evidence.scenarios[0]!;
+        expect(optimisticScen.status).toBe('FAIL');
+        expect(optimisticScen.unexpected_http_statuses.some((u) => u.status === 422)).toBe(true);
+        expect(optimisticScen.diagnostic).toContain('unallowlisted 4xx status');
 
         // 4. M5(b): Anonymous initial load with GET /auth/session -> 401 renders sign-in gate -> status: 'PASS', console_errors: []
         const anon401FeatureAbs = join(
@@ -451,6 +517,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
 
         const anon401Res = await anon401Session.run(async (ctx) => {
           if (ctx.step.text === 'the visitor opens the protected workspace') {
+            ctx.allowHttpStatus(401, '/auth/session');
             await ctx.navigate('/login-gate');
           } else if (ctx.step.text === 'the sign-in screen finishes loading') {
             await ctx.pressKey('Tab');
@@ -475,7 +542,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           ),
         ).toBe(true);
 
-        // 5. L1: Debounced input (90ms debounce -> 120ms 422 response) is caught by negativeStabilityMs in expectHidden
+        // 5. LB: Debounced input (150ms debounce -> 120ms 422 response) is caught by default negativeStabilityMs (280ms)
         const debounceFeatureAbs = join(
           ws,
           'web',
@@ -491,7 +558,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           [
             '# Design: UC-101',
             'Feature: Debounced search validation',
-            '  Scenario: Debounced refusal banner is caught by negative stability window',
+            '  Scenario: Debounced refusal banner is caught by default negative stability window',
             '    Given the live queue page is open',
             '    When the operator types an invalid search filter',
             '    Then no debounced refusal banner appears',
@@ -509,7 +576,6 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           outputDir: debounceOutDir,
           assertionTimeoutMs: 400,
           pollIntervalMs: 40,
-          negativeStabilityMs: 180,
           playwright: {
             executablePath: detectedChromiumPath!,
             headless: true,
@@ -520,6 +586,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           if (ctx.step.text === 'the live queue page is open') {
             await ctx.navigate('/app');
           } else if (ctx.step.text === 'the operator types an invalid search filter') {
+            ctx.allowHttpStatus(422, '/api/debounced-search');
             await ctx.fillByLabel('Search batch', 'bad-query');
           } else if (ctx.step.text === 'no debounced refusal banner appears') {
             await ctx.expectHidden('Debounced filter rejected');

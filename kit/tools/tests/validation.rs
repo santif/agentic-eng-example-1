@@ -5008,6 +5008,16 @@ portals:
             "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the server returns 422 with a refusal\n",
             "HTTP status phrase 'returns 422'",
         ),
+        (
+            "LC responds with 422 because ... is always flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the server responds with 422 because the amount is invalid\n",
+            "HTTP status phrase 'responds with 422'",
+        ),
+        (
+            "LC returns 503 with an outage banner is always flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the gateway returns 503 with an outage banner\n",
+            "HTTP status phrase 'returns 503 with'",
+        ),
     ] {
         tmp.write(
             "web/apps/intake-portal/src/features/intake/intake.feature",
@@ -5547,6 +5557,16 @@ Feature: Intake ticket verification
             &["marked PASS despite HTTP 503"],
         ),
         (
+            "LA unallowlisted HTTP 422 in network_trace on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["network_trace"][0]["status"] = serde_json::json!(422);
+            }),
+            &[
+                "marked PASS despite unallowlisted HTTP 422",
+                "authorized via allowHttpStatus in Given or When",
+            ],
+        ),
+        (
             "top-level status PASS while scenario #2 is FAIL",
             Box::new(|d| {
                 d["scenarios"][1]["status"] = serde_json::json!("FAIL");
@@ -5904,12 +5924,14 @@ try {{
     if (ctx.step.text === 'the live queue page is open') {{
       await ctx.navigate('/app');
     }} else if (ctx.step.text === 'the operator clicks submit invalid') {{
+      ctx.allowHttpStatus(422, '/api/submit');
       await ctx.clickByRole('button', {{ name: 'Submit Invalid' }});
     }} else if (ctx.step.text === 'the refusal notice is displayed accessibly') {{
       await ctx.expectVisibleByRole('alert');
       await ctx.expectTextVisible('Submission refused: invalid amount');
       await ctx.expectAxeClean();
     }} else if (ctx.step.text === 'the visitor opens the protected workspace') {{
+      ctx.allowHttpStatus(401, '/auth/session');
       await ctx.navigate('/login-gate');
     }} else if (ctx.step.text === 'the sign-in screen finishes loading') {{
       await ctx.pressKey('Tab');

@@ -900,6 +900,42 @@ fn verify_single_evidence_file(
                     ev_scen.title, err_net.status, err_net.method, err_net.url
                 ));
             }
+
+            let mut allowed_4xx_rules: Vec<(u16, Option<String>)> = Vec::new();
+            for step in &ev_scen.steps {
+                for act in &step.actions {
+                    if let Some((allowed_code, url_pat)) = parse_allow_http_status_action(act) {
+                        if !(100..500).contains(&allowed_code) {
+                            errors.push(format!(
+                                "{ev_label}: scenario '{}' records forbidden allowHttpStatus({}) action (HTTP >= 500 can never be allowlisted)",
+                                ev_scen.title, allowed_code
+                            ));
+                        } else if matches!(step.phase.as_str(), "Given" | "When") {
+                            allowed_4xx_rules.push((allowed_code, url_pat));
+                        } else {
+                            errors.push(format!(
+                                "{ev_label}: scenario '{}' records allowHttpStatus({}) in {}-phase step (only Given or When may authorize expected 4xx responses)",
+                                ev_scen.title, allowed_code, step.phase
+                            ));
+                        }
+                    }
+                }
+            }
+
+            for net in &ev_scen.network_trace {
+                if (400..500).contains(&net.status) {
+                    let is_backed = allowed_4xx_rules.iter().any(|(code, pat)| {
+                        *code == net.status
+                            && pat.as_deref().is_none_or(|sub| net.url.contains(sub))
+                    });
+                    if !is_backed {
+                        errors.push(format!(
+                            "{ev_label}: scenario '{}' is marked PASS despite unallowlisted HTTP {} on '{} {}' in network_trace (expected 4xx responses must be authorized via allowHttpStatus in Given or When)",
+                            ev_scen.title, net.status, net.method, net.url
+                        ));
+                    }
+                }
+            }
         }
 
         for net in &ev_scen.network_trace {
@@ -1097,5 +1133,27 @@ fn scan_har_entries(har_val: &Value, label: &str, errors: &mut Vec<String>) {
                 }
             }
         }
+    }
+}
+
+fn parse_allow_http_status_action(action: &str) -> Option<(u16, Option<String>)> {
+    let trimmed = action.trim();
+    let inner = trimmed
+        .strip_prefix("allowHttpStatus(")?
+        .strip_suffix(')')?
+        .trim();
+    if let Some((code_part, rest)) = inner.split_once(',') {
+        let code: u16 = code_part.trim().parse().ok()?;
+        let pat_raw = rest.trim();
+        let unquoted = pat_raw
+            .strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .or_else(|| pat_raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+            .unwrap_or(pat_raw)
+            .to_owned();
+        Some((code, Some(unquoted)))
+    } else {
+        let code: u16 = inner.parse().ok()?;
+        Some((code, None))
     }
 }
