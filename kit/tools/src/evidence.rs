@@ -11,7 +11,8 @@ use walkdir::WalkDir;
 
 use crate::config::WorkspacePaths;
 use crate::gherkin;
-use crate::web_common::{normalize_lexical_path, should_skip_artifact_dir};
+use crate::trace;
+use crate::web_common::normalize_lexical_path;
 
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
@@ -54,6 +55,10 @@ pub struct EvidenceScenario {
     pub page_errors: Vec<String>,
     #[serde(default)]
     pub unexpected_http_statuses: Vec<EvidenceUnexpectedHttp>,
+    #[serde(default)]
+    pub failed_requests: Vec<String>,
+    #[serde(default)]
+    pub dangling_requests: Vec<String>,
     #[serde(default)]
     pub network_trace: Vec<EvidenceNetworkEntry>,
     #[serde(default)]
@@ -151,7 +156,70 @@ fn is_sensitive_header_or_cookie_name(name: &str) -> bool {
 
 fn is_redacted_value(val: &str) -> bool {
     let trimmed = val.trim();
-    trimmed.is_empty() || trimmed == "[REDACTED]"
+    trimmed.is_empty() || trimmed == "[REDACTED]" || trimmed.eq_ignore_ascii_case("%5BREDACTED%5D")
+}
+
+fn is_redacted_line_tail(val: &str) -> bool {
+    let cleaned = val
+        .trim()
+        .trim_end_matches([',', '"', '\'', '`', ')'])
+        .trim();
+    is_redacted_value(cleaned)
+}
+
+fn is_valid_assertion_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "expectVisibleByRole"
+            | "expectTextVisible"
+            | "expectHidden"
+            | "expectElementCount"
+            | "expectOrderedTexts"
+            | "expectPathname"
+            | "expectInputValueByLabel"
+            | "expectAxeClean"
+    )
+}
+
+fn is_sensitive_query_param_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "token"
+            | "access_token"
+            | "id_token"
+            | "refresh_token"
+            | "code"
+            | "state"
+            | "csrf"
+            | "csrf_token"
+            | "secret"
+            | "password"
+            | "session"
+            | "session_id"
+            | "api_key"
+            | "apikey"
+            | "sig"
+            | "signature"
+    )
+}
+
+fn should_skip_tree_hash_dir(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| {
+            matches!(
+                name,
+                ".git"
+                    | "node_modules"
+                    | "dist"
+                    | "coverage"
+                    | ".turbo"
+                    | ".vite"
+                    | "build"
+                    | "target"
+            )
+        })
 }
 
 fn has_parent_traversal(rel: &str) -> bool {
@@ -182,7 +250,7 @@ pub fn compute_workspace_tree_sha256(ws: &WorkspacePaths) -> Result<String> {
     for dir in candidate_roots {
         for entry in WalkDir::new(&dir)
             .into_iter()
-            .filter_entry(|e| !should_skip_artifact_dir(e.path()))
+            .filter_entry(|e| !should_skip_tree_hash_dir(e.path()))
         {
             let entry = entry?;
             if !entry.file_type().is_file() {
@@ -264,12 +332,17 @@ pub fn verify_evidence(
         None
     };
 
+    let wire_snake_fields = trace::collect_contract_wire_snake_fields(ws)?;
+    let gherkin_linter = gherkin::GherkinPurityLinter::new();
+
     let mut errors = Vec::new();
     for ev_file in &evidence_files {
         verify_single_evidence_file(
             ws,
             ev_file,
             expected_tree_sha.as_deref(),
+            &gherkin_linter,
+            &wire_snake_fields,
             options.allow_non_pass,
             &mut errors,
         )?;
@@ -288,10 +361,13 @@ fn rel_or_display(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_single_evidence_file(
     ws: &WorkspacePaths,
     ev_file: &Path,
     expected_tree_sha: Option<&str>,
+    gherkin_linter: &gherkin::GherkinPurityLinter,
+    wire_snake_fields: &BTreeSet<String>,
     allow_non_pass: bool,
     errors: &mut Vec<String>,
 ) -> Result<()> {
@@ -382,13 +458,60 @@ fn verify_single_evidence_file(
 
     // Resolve and hash `feature_file` against workspace root
     let clean_feature_rel = doc.feature_file.trim().replace('\\', "/");
-    if clean_feature_rel.is_empty() || has_parent_traversal(&clean_feature_rel) {
+    if clean_feature_rel.is_empty()
+        || !clean_feature_rel.ends_with(".feature")
+        || has_parent_traversal(&clean_feature_rel)
+    {
         errors.push(format!(
-            "{ev_label}: 'feature_file' ('{}') must be a safe relative path inside workspace root",
+            "{ev_label}: 'feature_file' ('{}') must be a safe relative '.feature' path inside workspace root",
             doc.feature_file
         ));
         return Ok(());
     }
+
+    let web_rel_prefix = ws
+        .web_dir()
+        .and_then(|d| {
+            d.strip_prefix(&ws.root)
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+        })
+        .unwrap_or_else(|| "web".to_owned());
+    let tests_rel_prefix = ws
+        .tests_dir()
+        .and_then(|d| {
+            d.strip_prefix(&ws.root)
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+        })
+        .unwrap_or_else(|| "tests".to_owned());
+
+    if doc.mode == "portal-browser" {
+        if let Some(portal_slug) = doc
+            .portal
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let expected_prefix = format!("{web_rel_prefix}/apps/{portal_slug}/src/features/");
+            if !clean_feature_rel.starts_with(&expected_prefix) {
+                errors.push(format!(
+                    "{ev_label}: mode 'portal-browser' feature_file '{clean_feature_rel}' must reside under '{expected_prefix}'"
+                ));
+            }
+        }
+    } else if doc.mode == "cross-actor-journey" {
+        let acc_prefix = format!("{tests_rel_prefix}/acceptance/features/");
+        let web_apps_prefix = format!("{web_rel_prefix}/apps/");
+        if !clean_feature_rel.starts_with(&acc_prefix)
+            && !clean_feature_rel.starts_with(&web_apps_prefix)
+        {
+            errors.push(format!(
+                "{ev_label}: mode 'cross-actor-journey' feature_file '{clean_feature_rel}' must reside under '{acc_prefix}' or '{web_apps_prefix}<portal>/src/features/'"
+            ));
+        }
+    }
+
     let feature_disk_path = ws.root.join(&clean_feature_rel);
     let norm_root = normalize_lexical_path(&ws.root);
     let norm_feat = normalize_lexical_path(&feature_disk_path);
@@ -409,6 +532,16 @@ fn verify_single_evidence_file(
     }
 
     let feature_text = String::from_utf8_lossy(&feature_bytes);
+    let mut lint_errs = Vec::new();
+    let _ = gherkin_linter.lint_feature(
+        &feature_text,
+        &clean_feature_rel,
+        wire_snake_fields,
+        &mut lint_errs,
+    );
+    for le in lint_errs {
+        errors.push(format!("{ev_label}: {le}"));
+    }
     let parsed_feature = match gherkin::parse_feature_source(&feature_text, &clean_feature_rel) {
         Ok(pf) => pf,
         Err(parse_errs) => {
@@ -556,6 +689,32 @@ fn verify_single_evidence_file(
                 seen_non_pass_step = true;
             }
 
+            for (a_idx, assertion) in step.assertions.iter().enumerate() {
+                if !is_valid_assertion_kind(assertion.kind.trim()) {
+                    errors.push(format!(
+                        "{ev_label}: scenario '{}' step #{} assertion #{} has unsupported kind '{}'",
+                        ev_scen.title,
+                        s_idx + 1,
+                        a_idx + 1,
+                        assertion.kind
+                    ));
+                }
+            }
+
+            if doc.mode == "portal-browser"
+                && step.status == "PASS"
+                && step.phase == "When"
+                && step.actions.is_empty()
+            {
+                errors.push(format!(
+                    "{ev_label}: scenario '{}' When-phase step #{} ('{} {}') is marked PASS without recording any browser UI action",
+                    ev_scen.title,
+                    s_idx + 1,
+                    step.keyword,
+                    step.text
+                ));
+            }
+
             // Anti-complacency rules whenever a step claims `status == "PASS"`
             if step.status == "PASS" && step.phase == "Then" {
                 if step.assertions.is_empty() {
@@ -567,15 +726,7 @@ fn verify_single_evidence_file(
                         step.text
                     ));
                 }
-                for (a_idx, assertion) in step.assertions.iter().enumerate() {
-                    if assertion.kind.trim().is_empty() {
-                        errors.push(format!(
-                            "{ev_label}: scenario '{}' step #{} assertion #{} has blank 'kind'",
-                            ev_scen.title,
-                            s_idx + 1,
-                            a_idx + 1
-                        ));
-                    }
+                for assertion in &step.assertions {
                     if !assertion.passed {
                         errors.push(format!(
                             "{ev_label}: scenario '{}' Then-phase step #{} ('{} {}') is marked PASS despite failed assertion '{}'",
@@ -657,6 +808,34 @@ fn verify_single_evidence_file(
             }
         }
 
+        let computed_serious_or_critical = ev_scen
+            .axe
+            .violations
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v.get("impact").and_then(Value::as_str),
+                    Some("serious" | "critical")
+                )
+            })
+            .count();
+        if ev_scen.axe.total_violations != ev_scen.axe.violations.len() {
+            errors.push(format!(
+                "{ev_label}: scenario '{}' axe.total_violations ({}) does not match axe.violations length ({})",
+                ev_scen.title,
+                ev_scen.axe.total_violations,
+                ev_scen.axe.violations.len()
+            ));
+        }
+        if ev_scen.axe.serious_or_critical_violations != computed_serious_or_critical {
+            errors.push(format!(
+                "{ev_label}: scenario '{}' axe.serious_or_critical_violations ({}) does not match serious/critical entries in axe.violations ({})",
+                ev_scen.title,
+                ev_scen.axe.serious_or_critical_violations,
+                computed_serious_or_critical
+            ));
+        }
+
         if ev_scen.status == "PASS" {
             if !ev_scen.axe.ran {
                 errors.push(format!(
@@ -664,10 +843,14 @@ fn verify_single_evidence_file(
                     ev_scen.title
                 ));
             }
-            if ev_scen.axe.serious_or_critical_violations > 0 {
+            if ev_scen.axe.serious_or_critical_violations > 0 || computed_serious_or_critical > 0 {
                 errors.push(format!(
                     "{ev_label}: scenario '{}' is marked PASS despite {} serious/critical axe accessibility violation(s)",
-                    ev_scen.title, ev_scen.axe.serious_or_critical_violations
+                    ev_scen.title,
+                    ev_scen
+                        .axe
+                        .serious_or_critical_violations
+                        .max(computed_serious_or_critical)
                 ));
             }
             if !ev_scen.console_errors.is_empty() {
@@ -689,6 +872,20 @@ fn verify_single_evidence_file(
                     "{ev_label}: scenario '{}' is marked PASS despite {} unexpected HTTP error response(s)",
                     ev_scen.title,
                     ev_scen.unexpected_http_statuses.len()
+                ));
+            }
+            if !ev_scen.failed_requests.is_empty() {
+                errors.push(format!(
+                    "{ev_label}: scenario '{}' is marked PASS despite {} failed network request(s)",
+                    ev_scen.title,
+                    ev_scen.failed_requests.len()
+                ));
+            }
+            if !ev_scen.dangling_requests.is_empty() {
+                errors.push(format!(
+                    "{ev_label}: scenario '{}' is marked PASS despite {} dangling in-flight network request(s)",
+                    ev_scen.title,
+                    ev_scen.dangling_requests.len()
                 ));
             }
             if let Some(err_net) = ev_scen.network_trace.iter().find(|n| n.status >= 500) {
@@ -741,10 +938,9 @@ fn scan_evidence_dirs_for_secrets(
 ) -> Result<()> {
     let jwt_re = Regex::new(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
         .expect("valid jwt regex");
-    let raw_header_line_re = Regex::new(
-        r#"(?im)(?:^|[\r\n])\s*(?:[-*]\s*)?(cookie|set-cookie|x-csrf-token)\s*:\s*([^\s"',;}\r\n]+)"#,
-    )
-    .expect("valid raw header line regex");
+    let raw_header_line_re =
+        Regex::new(r#"(?im)\b(cookie|set-cookie|x-csrf-token)\s*:\s*([^\r\n]+)"#)
+            .expect("valid raw header line regex");
     let raw_auth_line_re = Regex::new(
         r#"(?im)\b(authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+([^\s"',;}\r\n]+)"#,
     )
@@ -753,6 +949,10 @@ fn scan_evidence_dirs_for_secrets(
         r#"(?i)"(cookie|set-cookie|authorization|proxy-authorization|x-csrf-token)"\s*:\s*"([^"]+)""#,
     )
     .expect("valid json kv secret regex");
+    let url_query_secret_re = Regex::new(
+        r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=([^&#\s"',;})\r\n]+)"#,
+    )
+    .expect("valid url query secret regex");
 
     let mut visited_files = BTreeSet::new();
     for dir in scan_dirs {
@@ -785,9 +985,18 @@ fn scan_evidence_dirs_for_secrets(
             }
 
             for cap in raw_header_line_re.captures_iter(&text) {
-                if !is_redacted_value(&cap[2]) {
+                if !is_redacted_line_tail(&cap[2]) {
                     errors.push(format!(
                         "{label}: unredacted '{}' header value detected in evidence artifact",
+                        &cap[1]
+                    ));
+                }
+            }
+
+            for cap in url_query_secret_re.captures_iter(&text) {
+                if !is_redacted_value(&cap[2]) {
+                    errors.push(format!(
+                        "{label}: unredacted '{}' URL query parameter detected in evidence artifact",
                         &cap[1]
                     ));
                 }
@@ -866,6 +1075,17 @@ fn scan_har_entries(har_val: &Value, label: &str, errors: &mut Vec<String>) {
                     if !is_redacted_value(cval) {
                         errors.push(format!(
                             "{label}: unredacted HAR {side} cookie '{cname}' detected"
+                        ));
+                    }
+                }
+            }
+            if let Some(query_items) = msg.get("queryString").and_then(Value::as_array) {
+                for q in query_items {
+                    let qname = q.get("name").and_then(Value::as_str).unwrap_or("");
+                    let qval = q.get("value").and_then(Value::as_str).unwrap_or("");
+                    if is_sensitive_query_param_name(qname) && !is_redacted_value(qval) {
+                        errors.push(format!(
+                            "{label}: unredacted HAR {side} queryString parameter '{qname}' detected"
                         ));
                     }
                 }

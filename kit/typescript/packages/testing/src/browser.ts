@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -12,7 +11,14 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core';
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+  type Request as PlaywrightRequest,
+} from 'playwright-core';
 
 import {
   BrowserVerificationIntegrityError,
@@ -21,10 +27,12 @@ import {
   StepInconclusiveError,
 } from './errors.js';
 import {
+  computeTreeSha256,
   isVerifiedGherkinFeatureSpec,
   loadFeatureSpec,
   parseFeatureSource,
   sha256Hex,
+  type ComputeTreeSha256Options,
   type GherkinStepKeyword,
   type GherkinStepPhase,
   type LoadedGherkinFeatureSpec,
@@ -37,10 +45,12 @@ export {
   PhaseBoundaryViolationError,
   StepBlockedError,
   StepInconclusiveError,
+  computeTreeSha256,
   isVerifiedGherkinFeatureSpec,
   loadFeatureSpec,
   parseFeatureSource,
   sha256Hex,
+  type ComputeTreeSha256Options,
   type GherkinStepKeyword,
   type GherkinStepPhase,
   type LoadedGherkinFeatureSpec,
@@ -50,11 +60,25 @@ export type VerificationMode = 'portal-browser' | 'cross-actor-journey';
 export type VerificationVerdictStatus = 'PASS' | 'FAIL' | 'BLOCKED' | 'INCONCLUSIVE';
 export type VerificationStepStatus = VerificationVerdictStatus | 'SKIPPED';
 export type VerificationStepScope = 'feature-background' | 'rule-background' | 'scenario';
+export type BrowserColorScheme = 'light' | 'dark';
 
 export type AriaRoleName = Parameters<Page['getByRole']>[0];
 
+export const VALID_ASSERTION_KINDS = [
+  'expectVisibleByRole',
+  'expectTextVisible',
+  'expectHidden',
+  'expectElementCount',
+  'expectOrderedTexts',
+  'expectPathname',
+  'expectInputValueByLabel',
+  'expectAxeClean',
+] as const;
+
+export type EvidenceAssertionKind = (typeof VALID_ASSERTION_KINDS)[number];
+
 export interface EvidenceAssertionRecord {
-  readonly kind: string;
+  readonly kind: EvidenceAssertionKind;
   readonly expected: unknown;
   readonly observed: unknown;
   readonly passed: boolean;
@@ -111,6 +135,8 @@ export interface EvidenceScenarioRecord {
   readonly console_errors: ReadonlyArray<string>;
   readonly page_errors: ReadonlyArray<string>;
   readonly unexpected_http_statuses: ReadonlyArray<EvidenceUnexpectedHttpRecord>;
+  readonly failed_requests: ReadonlyArray<string>;
+  readonly dangling_requests: ReadonlyArray<string>;
   readonly network_trace: ReadonlyArray<EvidenceNetworkTraceRecord>;
   readonly diagnostic: string | null;
 }
@@ -129,22 +155,31 @@ export interface EvidenceDocumentRecord {
   readonly scenarios: ReadonlyArray<EvidenceScenarioRecord>;
 }
 
-const SKIPPED_TREE_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'coverage',
-  '.turbo',
-  '.vite',
-  'build',
-  'target',
+const SENSITIVE_QUERY_PARAM_NAMES = new Set([
+  'token',
+  'access_token',
+  'id_token',
+  'refresh_token',
+  'code',
+  'state',
+  'csrf',
+  'csrf_token',
+  'secret',
+  'password',
+  'session',
+  'session_id',
+  'api_key',
+  'apikey',
+  'sig',
+  'signature',
 ]);
 
 const JWT_TOKEN_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const RAW_HEADER_SECRET_RE =
-  /(^|[\r\n])(\s*(?:[-*]\s*)?(?:cookie|set-cookie|x-csrf-token)\s*:\s*)([^\s"',;}\r\n]+)/gim;
+const RAW_HEADER_LINE_SECRET_RE = /\b((?:cookie|set-cookie|x-csrf-token)\s*:\s*)([^\r\n]+)/gim;
 const RAW_AUTH_SECRET_RE =
   /\b((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+)([^\s"',;}\r\n]+)/gim;
+const SENSITIVE_QUERY_PARAM_RE =
+  /([?&](?:token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)([^&#\s"',;})\r\n]+)/gi;
 
 export function isSensitiveHeaderOrCookieName(headerOrCookieName: string): boolean {
   const lower = headerOrCookieName.trim().toLowerCase();
@@ -158,10 +193,21 @@ export function isSensitiveHeaderOrCookieName(headerOrCookieName: string): boole
   );
 }
 
+export function isSensitiveQueryParamName(paramName: string): boolean {
+  return SENSITIVE_QUERY_PARAM_NAMES.has(paramName.trim().toLowerCase());
+}
+
+export function redactSensitiveUrl(rawUrl: string): string {
+  return rawUrl
+    .replace(JWT_TOKEN_RE, '[REDACTED]')
+    .replace(SENSITIVE_QUERY_PARAM_RE, '$1[REDACTED]');
+}
+
 export function redactSensitiveText(input: string): string {
   return input
     .replace(JWT_TOKEN_RE, '[REDACTED]')
-    .replace(RAW_HEADER_SECRET_RE, '$1$2[REDACTED]')
+    .replace(SENSITIVE_QUERY_PARAM_RE, '$1[REDACTED]')
+    .replace(RAW_HEADER_LINE_SECRET_RE, '$1[REDACTED]')
     .replace(RAW_AUTH_SECRET_RE, '$1[REDACTED]');
 }
 
@@ -200,6 +246,24 @@ export function redactHarJson(harValue: unknown): unknown {
         continue;
       }
       const msgObj = msg as Record<string, unknown>;
+      if (typeof msgObj.url === 'string') {
+        msgObj.url = redactSensitiveUrl(msgObj.url);
+      }
+      if (typeof msgObj.redirectURL === 'string') {
+        msgObj.redirectURL = redactSensitiveUrl(msgObj.redirectURL);
+      }
+      if (Array.isArray(msgObj.queryString)) {
+        for (const q of msgObj.queryString) {
+          if (typeof q === 'object' && q !== null) {
+            const qRec = q as { name?: unknown; value?: unknown };
+            if (typeof qRec.name === 'string' && typeof qRec.value === 'string') {
+              qRec.value = isSensitiveQueryParamName(qRec.name)
+                ? '[REDACTED]'
+                : redactSensitiveText(qRec.value);
+            }
+          }
+        }
+      }
       if (Array.isArray(msgObj.headers)) {
         for (const h of msgObj.headers) {
           if (typeof h === 'object' && h !== null) {
@@ -232,76 +296,6 @@ export function redactHarJson(harValue: unknown): unknown {
   return cloned;
 }
 
-export interface ComputeTreeSha256Options {
-  readonly workspaceRoot: string;
-  readonly contractsRoot?: string;
-  readonly webRoot?: string;
-}
-
-/**
- * Computes a deterministic SHA-256 digest over `<contractsRoot>` and `<webRoot>` regular files
- * sorted by UTF-8 byte order of relative POSIX path (`<rel_posix>\0<raw_bytes>\0`), matching
- * `specctl::evidence::compute_workspace_tree_sha256` byte-for-byte.
- */
-export function computeTreeSha256(options: ComputeTreeSha256Options): string {
-  const wsRoot = resolve(options.workspaceRoot);
-  const contractsRel = options.contractsRoot ?? 'contracts';
-  const webRel = options.webRoot ?? 'web';
-  const roots = [resolve(wsRoot, contractsRel), resolve(wsRoot, webRel)];
-
-  const discovered: Array<{ relPosix: string; fullPath: string }> = [];
-
-  const walk = (dir: string): void => {
-    if (!existsSync(dir) || !statSync(dir).isDirectory()) {
-      return;
-    }
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const fullPath = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!SKIPPED_TREE_DIRS.has(entry.name)) {
-          walk(fullPath);
-        }
-      } else if (entry.isFile()) {
-        if (entry.name === '.DS_Store') {
-          continue;
-        }
-        const relPosix = relative(wsRoot, fullPath).split(sep).join('/');
-        discovered.push({ relPosix, fullPath });
-      }
-    }
-  };
-
-  for (const r of roots) {
-    walk(r);
-  }
-
-  discovered.sort((a, b) =>
-    Buffer.compare(Buffer.from(a.relPosix, 'utf8'), Buffer.from(b.relPosix, 'utf8')),
-  );
-
-  const hasher = createHash('sha256');
-  let prevRel: string | null = null;
-  for (const item of discovered) {
-    if (item.relPosix === prevRel) {
-      continue;
-    }
-    prevRel = item.relPosix;
-    const rawBytes = readFileSync(item.fullPath);
-    hasher.update(Buffer.from(item.relPosix, 'utf8'));
-    hasher.update(Buffer.from([0]));
-    hasher.update(rawBytes);
-    hasher.update(Buffer.from([0]));
-  }
-  return hasher.digest('hex');
-}
-
-/**
- * Resolves a local Chromium / Chrome binary path for `playwright-core` without requiring the
- * heavy `playwright` meta-package:
- * 1. Explicit `explicitPath` argument or `CHROMIUM_EXECUTABLE_PATH` env var
- * 2. Local Playwright browser cache (`PLAYWRIGHT_BROWSERS_PATH` or `~/.cache/ms-playwright/chromium-*`)
- * 3. Standard system binaries (`/usr/bin/google-chrome-stable`, `/usr/bin/google-chrome`, `/usr/bin/chromium`, `/usr/bin/chromium-browser`)
- */
 export function resolveChromiumExecutablePath(explicitPath?: string): string {
   const probed: string[] = [];
 
@@ -407,12 +401,16 @@ export interface BrowserScenarioTelemetry {
   readonly consoleErrors: ReadonlyArray<string>;
   readonly pageErrors: ReadonlyArray<string>;
   readonly unexpectedHttpStatuses: ReadonlyArray<EvidenceUnexpectedHttpRecord>;
+  readonly failedRequests?: ReadonlyArray<string>;
+  readonly danglingRequests?: ReadonlyArray<string>;
   readonly networkTrace: ReadonlyArray<EvidenceNetworkTraceRecord>;
 }
 
 export interface BrowserScenarioDriver {
   navigate(pathOrUrl: string): Promise<void>;
   reload(): Promise<void>;
+  waitForSettled?(): Promise<void>;
+  setColorScheme?(scheme: BrowserColorScheme): Promise<void>;
   clickByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<void>;
   fillByRole(role: AriaRoleName, value: string, options?: AccessibleQueryOptions): Promise<void>;
   fillByLabel(label: string | RegExp, value: string, options?: { exact?: boolean }): Promise<void>;
@@ -423,6 +421,7 @@ export interface BrowserScenarioDriver {
   ): Promise<void>;
   pressKey(key: string): Promise<void>;
   allowHttpStatus(status: number, urlSubstring?: string): void;
+  allowRequestFailure?(urlSubstring?: string): void;
   setExtraHttpHeaders(headers: Readonly<Record<string, string>>): Promise<void>;
   addCookies(
     cookies: ReadonlyArray<{
@@ -477,10 +476,28 @@ function resolveAxeCoreScriptPath(): string {
   return req.resolve('axe-core');
 }
 
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolveDelay) => {
+    setTimeout(resolveDelay, ms);
+  });
+}
+
 export interface PlaywrightDriverOptions {
   readonly executablePath?: string;
   readonly headless?: boolean;
   readonly timeoutMs?: number;
+  readonly settleTimeoutMs?: number;
+  readonly quietWindowMs?: number;
+  readonly axeColorSchemes?: ReadonlyArray<BrowserColorScheme>;
+}
+
+function isTrackedHttpRequest(req: PlaywrightRequest): boolean {
+  const url = req.url();
+  if (!(url.startsWith('http://') || url.startsWith('https://'))) {
+    return false;
+  }
+  const rt = req.resourceType();
+  return rt !== 'websocket' && rt !== 'eventsource';
 }
 
 export function createPlaywrightChromiumDriverFactory(
@@ -488,6 +505,12 @@ export function createPlaywrightChromiumDriverFactory(
 ): BrowserDriverFactory {
   let browserPromise: Promise<Browser> | null = null;
   const timeoutMs = options?.timeoutMs ?? 10_000;
+  const settleTimeoutMs = options?.settleTimeoutMs ?? 5_000;
+  const quietWindowMs = options?.quietWindowMs ?? 50;
+  const axeColorSchemes: ReadonlyArray<BrowserColorScheme> =
+    options?.axeColorSchemes && options.axeColorSchemes.length > 0
+      ? options.axeColorSchemes
+      : ['light', 'dark'];
 
   const ensureBrowser = (): Promise<Browser> => {
     if (!browserPromise) {
@@ -520,8 +543,12 @@ export function createPlaywrightChromiumDriverFactory(
       const consoleErrors: string[] = [];
       const pageErrors: string[] = [];
       const unexpectedHttpStatuses: EvidenceUnexpectedHttpRecord[] = [];
+      const failedRequests: string[] = [];
+      const inFlightRequests = new Map<PlaywrightRequest, string>();
       const networkTrace: EvidenceNetworkTraceRecord[] = [];
       const allowedStatuses: Array<{ status: number; urlSubstring?: string }> = [];
+      const allowedFailures: Array<{ urlSubstring?: string }> = [];
+      let activeColorScheme: BrowserColorScheme = 'light';
 
       page.on('console', (msg) => {
         if (msg.type() === 'error') {
@@ -533,10 +560,38 @@ export function createPlaywrightChromiumDriverFactory(
         pageErrors.push(redactSensitiveText(err.message || String(err)));
       });
 
+      page.on('request', (req) => {
+        if (isTrackedHttpRequest(req)) {
+          inFlightRequests.set(
+            req,
+            `${req.method().toUpperCase()} ${redactSensitiveUrl(req.url())}`,
+          );
+        }
+      });
+
+      page.on('requestfinished', (req) => {
+        inFlightRequests.delete(req);
+      });
+
+      page.on('requestfailed', (req) => {
+        inFlightRequests.delete(req);
+        if (!isTrackedHttpRequest(req)) {
+          return;
+        }
+        const safeUrl = redactSensitiveUrl(req.url());
+        const isAllowed = allowedFailures.some(
+          (rule) => rule.urlSubstring === undefined || safeUrl.includes(rule.urlSubstring),
+        );
+        if (!isAllowed) {
+          const reason = redactSensitiveText(req.failure()?.errorText ?? 'requestfailed');
+          failedRequests.push(`${req.method().toUpperCase()} ${safeUrl} (${reason})`);
+        }
+      });
+
       page.on('response', (res) => {
         const req = res.request();
         const status = res.status();
-        const url = redactSensitiveText(res.url());
+        const url = redactSensitiveUrl(res.url());
         const method = req.method().toUpperCase();
         networkTrace.push({
           method,
@@ -556,6 +611,55 @@ export function createPlaywrightChromiumDriverFactory(
         }
       });
 
+      const waitForSettled = async (): Promise<void> => {
+        const deadline = Date.now() + settleTimeoutMs;
+        let quietSince: number | null = inFlightRequests.size === 0 ? Date.now() : null;
+
+        while (Date.now() < deadline) {
+          if (inFlightRequests.size > 0) {
+            quietSince = null;
+            await delayMs(15);
+            continue;
+          }
+          const now = Date.now();
+          if (quietSince === null) {
+            quietSince = now;
+          }
+          if (now - quietSince < quietWindowMs) {
+            await delayMs(15);
+            continue;
+          }
+          // Flush microtasks + one paint/timer frame in the page so async state renders settle
+          await page
+            .evaluate(
+              () =>
+                new Promise<void>((resolveFrame) => {
+                  void Promise.resolve().then(() => {
+                    setTimeout(resolveFrame, 16);
+                  });
+                }),
+            )
+            .catch(() => undefined);
+
+          if (inFlightRequests.size === 0) {
+            return;
+          }
+          quietSince = null;
+        }
+      };
+
+      const applyColorScheme = async (scheme: BrowserColorScheme): Promise<void> => {
+        activeColorScheme = scheme;
+        await page.emulateMedia({ colorScheme: scheme });
+        await page
+          .evaluate((targetScheme) => {
+            for (const el of document.querySelectorAll('[data-mode]')) {
+              el.setAttribute('data-mode', targetScheme);
+            }
+          }, scheme)
+          .catch(() => undefined);
+      };
+
       const pickRoleLocator = (role: AriaRoleName, opts?: AccessibleQueryOptions): Locator => {
         const base = page.getByRole(role, {
           ...(opts?.name !== undefined ? { name: opts.name } : {}),
@@ -570,13 +674,21 @@ export function createPlaywrightChromiumDriverFactory(
             pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')
               ? pathOrUrl
               : new URL(pathOrUrl, ctx.baseUrl).toString();
-          await page.goto(targetUrl, { waitUntil: 'networkidle' });
+          await page.goto(targetUrl, { waitUntil: 'load' });
+          await waitForSettled();
         },
         async reload(): Promise<void> {
-          await page.reload({ waitUntil: 'networkidle' });
+          await page.reload({ waitUntil: 'load' });
+          await waitForSettled();
+        },
+        waitForSettled,
+        async setColorScheme(scheme: BrowserColorScheme): Promise<void> {
+          await applyColorScheme(scheme);
+          await waitForSettled();
         },
         async clickByRole(role: AriaRoleName, opts?: AccessibleQueryOptions): Promise<void> {
           await pickRoleLocator(role, opts).click();
+          await waitForSettled();
         },
         async fillByRole(
           role: AriaRoleName,
@@ -584,6 +696,7 @@ export function createPlaywrightChromiumDriverFactory(
           opts?: AccessibleQueryOptions,
         ): Promise<void> {
           await pickRoleLocator(role, opts).fill(value);
+          await waitForSettled();
         },
         async fillByLabel(
           label: string | RegExp,
@@ -593,6 +706,7 @@ export function createPlaywrightChromiumDriverFactory(
           await page
             .getByLabel(label, opts?.exact !== undefined ? { exact: opts.exact } : undefined)
             .fill(value);
+          await waitForSettled();
         },
         async selectByLabel(
           label: string | RegExp,
@@ -612,14 +726,19 @@ export function createPlaywrightChromiumDriverFactory(
             await loc.click();
             await page.getByRole('option', { name: optionLabelOrValue }).click();
           }
+          await waitForSettled();
         },
         async pressKey(key: string): Promise<void> {
           await page.keyboard.press(key);
+          await waitForSettled();
         },
         allowHttpStatus(status: number, urlSubstring?: string): void {
           allowedStatuses.push(
             urlSubstring !== undefined ? { status, urlSubstring } : { status },
           );
+        },
+        allowRequestFailure(urlSubstring?: string): void {
+          allowedFailures.push(urlSubstring !== undefined ? { urlSubstring } : {});
         },
         async setExtraHttpHeaders(headers: Readonly<Record<string, string>>): Promise<void> {
           await browserContext.setExtraHTTPHeaders({ ...headers });
@@ -677,27 +796,62 @@ export function createPlaywrightChromiumDriverFactory(
           }
         },
         async runAxe(): Promise<EvidenceAxeRecord> {
+          await waitForSettled();
           const hasAxe = await page.evaluate(
             () => typeof (globalThis as { axe?: unknown }).axe === 'object',
           );
           if (!hasAxe) {
             await page.addScriptTag({ path: resolveAxeCoreScriptPath() });
           }
-          const axeResult = await page.evaluate(async () => {
-            const axeApi = (
-              globalThis as unknown as {
-                axe: { run: (ctx?: unknown) => Promise<RawAxeResult> };
+
+          const priorScheme = activeColorScheme;
+          const savedDataModes = await page
+            .evaluate(() =>
+              Array.from(document.querySelectorAll('[data-mode]')).map((el, idx) => ({
+                idx,
+                mode: el.getAttribute('data-mode') ?? '',
+              })),
+            )
+            .catch(() => [] as Array<{ idx: number; mode: string }>);
+
+          const summaries: EvidenceAxeViolationSummary[] = [];
+          try {
+            for (const scheme of axeColorSchemes) {
+              await applyColorScheme(scheme);
+              const axeResult = await page.evaluate(async () => {
+                const axeApi = (
+                  globalThis as unknown as {
+                    axe: { run: (ctx?: unknown) => Promise<RawAxeResult> };
+                  }
+                ).axe;
+                return axeApi.run(document);
+              });
+              const rawViolations = Array.isArray(axeResult.violations) ? axeResult.violations : [];
+              for (const v of rawViolations) {
+                const baseId = String(v.id ?? 'unknown');
+                const taggedId =
+                  axeColorSchemes.length > 1 ? `${baseId} [${scheme}]` : baseId;
+                summaries.push({
+                  id: taggedId,
+                  impact: String(v.impact ?? 'unknown'),
+                  description: redactSensitiveText(String(v.description ?? '')),
+                  nodes: Array.isArray(v.nodes) ? v.nodes.length : 0,
+                });
               }
-            ).axe;
-            return axeApi.run(document);
-          });
-          const rawViolations = Array.isArray(axeResult.violations) ? axeResult.violations : [];
-          const summaries: EvidenceAxeViolationSummary[] = rawViolations.map((v) => ({
-            id: String(v.id ?? 'unknown'),
-            impact: String(v.impact ?? 'unknown'),
-            description: redactSensitiveText(String(v.description ?? '')),
-            nodes: Array.isArray(v.nodes) ? v.nodes.length : 0,
-          }));
+            }
+          } finally {
+            await page.emulateMedia({ colorScheme: priorScheme }).catch(() => undefined);
+            activeColorScheme = priorScheme;
+            await page
+              .evaluate((entries) => {
+                const nodes = Array.from(document.querySelectorAll('[data-mode]'));
+                for (const item of entries) {
+                  nodes[item.idx]?.setAttribute('data-mode', item.mode);
+                }
+              }, savedDataModes)
+              .catch(() => undefined);
+          }
+
           const seriousOrCritical = summaries.filter(
             (v) => v.impact === 'serious' || v.impact === 'critical',
           ).length;
@@ -721,6 +875,8 @@ export function createPlaywrightChromiumDriverFactory(
             consoleErrors: [...consoleErrors],
             pageErrors: [...pageErrors],
             unexpectedHttpStatuses: [...unexpectedHttpStatuses],
+            failedRequests: [...failedRequests],
+            danglingRequests: [...inFlightRequests.values()],
             networkTrace: [...networkTrace],
           };
         },
@@ -764,6 +920,7 @@ export interface StepExecutionContext {
   capability<TOutput = unknown, TInput = unknown>(name: string, input?: TInput): Promise<TOutput>;
   navigate(pathOrUrl: string): Promise<void>;
   reload(): Promise<void>;
+  setColorScheme(scheme: BrowserColorScheme): Promise<void>;
   clickByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<void>;
   fillByRole(role: AriaRoleName, value: string, options?: AccessibleQueryOptions): Promise<void>;
   fillByLabel(label: string | RegExp, value: string, options?: { exact?: boolean }): Promise<void>;
@@ -774,6 +931,7 @@ export interface StepExecutionContext {
   ): Promise<void>;
   pressKey(key: string): Promise<void>;
   allowHttpStatus(status: number, urlSubstring?: string): void;
+  allowRequestFailure(urlSubstring?: string): void;
   expectVisibleByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<void>;
   expectTextVisible(text: string | RegExp, options?: { exact?: boolean }): Promise<void>;
   expectHidden(text: string | RegExp, options?: { exact?: boolean }): Promise<void>;
@@ -809,6 +967,8 @@ export interface CreateBrowserVerificationSessionOptions {
   readonly webRoot?: string;
   readonly capabilities?: Readonly<Record<string, VerificationCapabilityHandler>>;
   readonly recordHar?: boolean;
+  readonly assertionTimeoutMs?: number;
+  readonly pollIntervalMs?: number;
   readonly playwright?: PlaywrightDriverOptions;
   readonly driverFactory?: BrowserDriverFactory;
 }
@@ -893,7 +1053,7 @@ function renderMarkdownReport(doc: EvidenceDocumentRecord): string {
       `- **Axe Accessibility:** ran=\`${String(scen.axe.ran)}\`, serious_or_critical=\`${String(scen.axe.serious_or_critical_violations)}\`, total=\`${String(scen.axe.total_violations)}\``,
     );
     lines.push(
-      `- **Runtime Telemetry:** console_errors=\`${String(scen.console_errors.length)}\`, page_errors=\`${String(scen.page_errors.length)}\`, unexpected_http=\`${String(scen.unexpected_http_statuses.length)}\`, network_requests=\`${String(scen.network_trace.length)}\``,
+      `- **Runtime Telemetry:** console_errors=\`${String(scen.console_errors.length)}\`, page_errors=\`${String(scen.page_errors.length)}\`, unexpected_http=\`${String(scen.unexpected_http_statuses.length)}\`, failed_requests=\`${String(scen.failed_requests.length)}\`, dangling_requests=\`${String(scen.dangling_requests.length)}\`, network_requests=\`${String(scen.network_trace.length)}\``,
     );
     lines.push('');
     lines.push('| # | Scope | Phase | Step | Status | Assertions | Screenshots |');
@@ -911,14 +1071,6 @@ function renderMarkdownReport(doc: EvidenceDocumentRecord): string {
   return `${lines.join('\n')}\n`;
 }
 
-/**
- * Creates a phase-guarded real-browser verification session bound to a `WeakSet`-sealed
- * `LoadedGherkinFeatureSpec`, enforcing pre-run and post-run `.feature` SHA-256 immutability,
- * `Given`/`When`/`Then` phase capability boundaries, mechanical `Then` assertions with PNG screenshots
- * and ARIA snapshots, automatic `INCONCLUSIVE` downgrade on assertion-free `Then` steps, real-browser
- * `axe-core` audit, runtime console/page/HTTP telemetry, secret redaction, and `evidence.json` +
- * `report.md` emission compatible 1:1 with `specctl evidence verify`.
- */
 export function createBrowserVerificationSession(
   options: CreateBrowserVerificationSessionOptions,
 ): BrowserVerificationSession {
@@ -964,6 +1116,21 @@ export function createBrowserVerificationSession(
     );
   }
 
+  const assertionTimeoutMs = Math.max(0, options.assertionTimeoutMs ?? 5_000);
+  const pollIntervalMs = Math.max(5, options.pollIntervalMs ?? 50);
+
+  async function pollAssertion<TObserved>(
+    evaluate: () => Promise<{ observed: TObserved; passed: boolean }>,
+  ): Promise<{ observed: TObserved; passed: boolean }> {
+    const deadline = Date.now() + assertionTimeoutMs;
+    let current = await evaluate();
+    while (!current.passed && Date.now() < deadline) {
+      await delayMs(pollIntervalMs);
+      current = await evaluate();
+    }
+    return current;
+  }
+
   return {
     async run(interpretStep: BrowserStepInterpreter): Promise<BrowserVerificationRunResult> {
       verifyLiveFeatureIntegrity(options.spec, 'before');
@@ -989,7 +1156,7 @@ export function createBrowserVerificationSession(
             scenarioTitle: scenario.title,
             scenarioIndex: sIdx,
             outputDir: outDir,
-            recordHar: options.recordHar ?? false,
+            recordHar: options.recordHar ?? true,
           });
 
           const expandedSteps: Array<{
@@ -1048,7 +1215,7 @@ export function createBrowserVerificationSession(
                 }
               };
 
-              const ensureThenAssertionPhase = (assertKind: string): void => {
+              const ensureThenAssertionPhase = (assertKind: EvidenceAssertionKind): void => {
                 if (step.phase !== 'Then') {
                   throw new PhaseBoundaryViolationError(
                     `Mechanical outcome assertion "${assertKind}" is only permitted during Then-phase steps, not ${step.phase}-phase step "${step.keyword} ${step.text}" (line ${String(step.line)}).`,
@@ -1057,7 +1224,7 @@ export function createBrowserVerificationSession(
               };
 
               const recordAndEnforceAssertion = (
-                kind: string,
+                kind: EvidenceAssertionKind,
                 expected: unknown,
                 observed: unknown,
                 passed: boolean,
@@ -1094,13 +1261,20 @@ export function createBrowserVerificationSession(
                 },
                 async navigate(pathOrUrl: string): Promise<void> {
                   ensureNotThenMutation('navigate');
-                  actions.push(redactSensitiveText(`navigate(${pathOrUrl})`));
+                  actions.push(redactSensitiveText(`navigate(${redactSensitiveUrl(pathOrUrl)})`));
                   await driver.navigate(pathOrUrl);
+                  await driver.waitForSettled?.();
                 },
                 async reload(): Promise<void> {
-                  ensureNotThenMutation('reload');
+                  // Read-only reload() is explicitly allowed in Given, When, AND Then to verify persistence across reloads.
                   actions.push('reload()');
                   await driver.reload();
+                  await driver.waitForSettled?.();
+                },
+                async setColorScheme(scheme: BrowserColorScheme): Promise<void> {
+                  actions.push(`setColorScheme(${scheme})`);
+                  await driver.setColorScheme?.(scheme);
+                  await driver.waitForSettled?.();
                 },
                 async clickByRole(
                   role: AriaRoleName,
@@ -1111,6 +1285,7 @@ export function createBrowserVerificationSession(
                     redactSensitiveText(`clickByRole(${formatQueryTarget(role, queryOpts)})`),
                   );
                   await driver.clickByRole(role, queryOpts);
+                  await driver.waitForSettled?.();
                 },
                 async fillByRole(
                   role: AriaRoleName,
@@ -1122,6 +1297,7 @@ export function createBrowserVerificationSession(
                     redactSensitiveText(`fillByRole(${formatQueryTarget(role, queryOpts)})`),
                   );
                   await driver.fillByRole(role, value, queryOpts);
+                  await driver.waitForSettled?.();
                 },
                 async fillByLabel(
                   label: string | RegExp,
@@ -1129,10 +1305,9 @@ export function createBrowserVerificationSession(
                   queryOpts?: { exact?: boolean },
                 ): Promise<void> {
                   ensureNotThenMutation('fillByLabel');
-                  actions.push(
-                    redactSensitiveText(`fillByLabel(${formatQueryTarget(label)})`),
-                  );
+                  actions.push(redactSensitiveText(`fillByLabel(${formatQueryTarget(label)})`));
                   await driver.fillByLabel(label, value, queryOpts);
+                  await driver.waitForSettled?.();
                 },
                 async selectByLabel(
                   label: string | RegExp,
@@ -1146,21 +1321,29 @@ export function createBrowserVerificationSession(
                     ),
                   );
                   await driver.selectByLabel(label, optionLabelOrValue, queryOpts);
+                  await driver.waitForSettled?.();
                 },
                 async pressKey(key: string): Promise<void> {
                   ensureNotThenMutation('pressKey');
                   actions.push(`pressKey(${key})`);
                   await driver.pressKey(key);
+                  await driver.waitForSettled?.();
                 },
                 allowHttpStatus(status: number, urlSubstring?: string): void {
                   driver.allowHttpStatus(status, urlSubstring);
+                },
+                allowRequestFailure(urlSubstring?: string): void {
+                  driver.allowRequestFailure?.(urlSubstring);
                 },
                 async expectVisibleByRole(
                   role: AriaRoleName,
                   queryOpts?: AccessibleQueryOptions,
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectVisibleByRole');
-                  const obs = await driver.observeByRole(role, queryOpts);
+                  const { observed, passed } = await pollAssertion(async () => {
+                    const obs = await driver.observeByRole(role, queryOpts);
+                    return { observed: obs, passed: obs.visible && obs.count > 0 };
+                  });
                   const expected = {
                     role,
                     ...(queryOpts?.name !== undefined ? { name: String(queryOpts.name) } : {}),
@@ -1169,9 +1352,9 @@ export function createBrowserVerificationSession(
                   recordAndEnforceAssertion(
                     'expectVisibleByRole',
                     expected,
-                    obs,
-                    obs.visible && obs.count > 0,
-                    `Expected accessible role "${formatQueryTarget(role, queryOpts)}" to be visible, observed count=${String(obs.count)}, visible=${String(obs.visible)}.`,
+                    observed,
+                    passed,
+                    `Expected accessible role "${formatQueryTarget(role, queryOpts)}" to be visible, observed count=${String(observed.count)}, visible=${String(observed.visible)}.`,
                   );
                 },
                 async expectTextVisible(
@@ -1179,13 +1362,16 @@ export function createBrowserVerificationSession(
                   queryOpts?: { exact?: boolean },
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectTextVisible');
-                  const obs = await driver.observeText(text, queryOpts);
+                  const { observed, passed } = await pollAssertion(async () => {
+                    const obs = await driver.observeText(text, queryOpts);
+                    return { observed: obs, passed: obs.visible && obs.count > 0 };
+                  });
                   recordAndEnforceAssertion(
                     'expectTextVisible',
                     { text: String(text), visible: true },
-                    obs,
-                    obs.visible && obs.count > 0,
-                    `Expected text "${String(text)}" to be visible, observed count=${String(obs.count)}, visible=${String(obs.visible)}.`,
+                    observed,
+                    passed,
+                    `Expected text "${String(text)}" to be visible, observed count=${String(observed.count)}, visible=${String(observed.visible)}.`,
                   );
                 },
                 async expectHidden(
@@ -1193,13 +1379,17 @@ export function createBrowserVerificationSession(
                   queryOpts?: { exact?: boolean },
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectHidden');
-                  const obs = await driver.observeText(text, queryOpts);
+                  await driver.waitForSettled?.();
+                  const { observed, passed } = await pollAssertion(async () => {
+                    const obs = await driver.observeText(text, queryOpts);
+                    return { observed: obs, passed: !obs.visible };
+                  });
                   recordAndEnforceAssertion(
                     'expectHidden',
                     { text: String(text), visible: false },
-                    obs,
-                    !obs.visible,
-                    `Expected text "${String(text)}" to be hidden, but it was visible (count=${String(obs.count)}).`,
+                    observed,
+                    passed,
+                    `Expected text "${String(text)}" to be hidden, but it remained visible (count=${String(observed.count)}).`,
                   );
                 },
                 async expectElementCount(
@@ -1208,13 +1398,19 @@ export function createBrowserVerificationSession(
                   queryOpts?: AccessibleQueryOptions,
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectElementCount');
-                  const obs = await driver.observeByRole(role, queryOpts);
+                  if (expectedCount === 0) {
+                    await driver.waitForSettled?.();
+                  }
+                  const { observed, passed } = await pollAssertion(async () => {
+                    const obs = await driver.observeByRole(role, queryOpts);
+                    return { observed: obs.count, passed: obs.count === expectedCount };
+                  });
                   recordAndEnforceAssertion(
                     'expectElementCount',
                     expectedCount,
-                    obs.count,
-                    obs.count === expectedCount,
-                    `Expected ${String(expectedCount)} "${formatQueryTarget(role, queryOpts)}" element(s), observed ${String(obs.count)}.`,
+                    observed,
+                    passed,
+                    `Expected ${String(expectedCount)} "${formatQueryTarget(role, queryOpts)}" element(s), observed ${String(observed)}.`,
                   );
                 },
                 async expectOrderedTexts(
@@ -1223,32 +1419,41 @@ export function createBrowserVerificationSession(
                   queryOpts?: AccessibleQueryOptions,
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectOrderedTexts');
-                  const obs = await driver.observeByRole(role, queryOpts);
                   const expectedArr = [...expectedTexts];
-                  const passed =
-                    obs.texts.length === expectedArr.length &&
-                    expectedArr.every((item, idx) => obs.texts[idx] === item);
+                  if (expectedArr.length === 0) {
+                    await driver.waitForSettled?.();
+                  }
+                  const { observed, passed } = await pollAssertion(async () => {
+                    const obs = await driver.observeByRole(role, queryOpts);
+                    const ok =
+                      obs.texts.length === expectedArr.length &&
+                      expectedArr.every((item, idx) => obs.texts[idx] === item);
+                    return { observed: obs.texts, passed: ok };
+                  });
                   recordAndEnforceAssertion(
                     'expectOrderedTexts',
                     expectedArr,
-                    obs.texts,
+                    observed,
                     passed,
-                    `Expected ordered texts ${JSON.stringify(expectedArr)}, observed ${JSON.stringify(obs.texts)}.`,
+                    `Expected ordered texts ${JSON.stringify(expectedArr)}, observed ${JSON.stringify(observed)}.`,
                   );
                 },
                 async expectPathname(expectedPathname: string | RegExp): Promise<void> {
                   ensureThenAssertionPhase('expectPathname');
-                  const actualPath = await driver.currentPathname();
-                  const passed =
-                    expectedPathname instanceof RegExp
-                      ? expectedPathname.test(actualPath)
-                      : actualPath === expectedPathname;
+                  const { observed, passed } = await pollAssertion(async () => {
+                    const actualPath = await driver.currentPathname();
+                    const ok =
+                      expectedPathname instanceof RegExp
+                        ? expectedPathname.test(actualPath)
+                        : actualPath === expectedPathname;
+                    return { observed: actualPath, passed: ok };
+                  });
                   recordAndEnforceAssertion(
                     'expectPathname',
                     String(expectedPathname),
-                    actualPath,
+                    observed,
                     passed,
-                    `Expected URL pathname "${String(expectedPathname)}", observed "${actualPath}".`,
+                    `Expected URL pathname "${String(expectedPathname)}", observed "${observed}".`,
                   );
                 },
                 async expectInputValueByLabel(
@@ -1257,13 +1462,19 @@ export function createBrowserVerificationSession(
                   queryOpts?: { exact?: boolean },
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectInputValueByLabel');
-                  const obs = await driver.observeInputValueByLabel(label, queryOpts);
+                  const { observed, passed } = await pollAssertion(async () => {
+                    const obs = await driver.observeInputValueByLabel(label, queryOpts);
+                    return {
+                      observed: obs.value,
+                      passed: obs.found && obs.value === expectedValue,
+                    };
+                  });
                   recordAndEnforceAssertion(
                     'expectInputValueByLabel',
                     expectedValue,
-                    obs.value,
-                    obs.found && obs.value === expectedValue,
-                    `Expected input "${String(label)}" to have value "${expectedValue}", observed ${JSON.stringify(obs.value)}.`,
+                    observed,
+                    passed,
+                    `Expected input "${String(label)}" to have value "${expectedValue}", observed ${JSON.stringify(observed)}.`,
                   );
                 },
                 async expectAxeClean(): Promise<void> {
@@ -1286,7 +1497,11 @@ export function createBrowserVerificationSession(
               let stepStatus: VerificationStepStatus = 'PASS';
               try {
                 await interpretStep(stepCtx);
-                if (step.phase === 'Then') {
+                if (options.mode === 'portal-browser' && step.phase === 'When' && actions.length === 0) {
+                  stepStatus = 'INCONCLUSIVE';
+                  scenarioStopStatus = 'INCONCLUSIVE';
+                  scenarioDiagnostic = `When-phase step "${step.keyword} ${step.text}" (line ${String(step.line)}) recorded 0 browser UI actions and was downgraded to INCONCLUSIVE.`;
+                } else if (step.phase === 'Then') {
                   if (assertions.length === 0) {
                     stepStatus = 'INCONCLUSIVE';
                     scenarioStopStatus = 'INCONCLUSIVE';
@@ -1335,8 +1550,11 @@ export function createBrowserVerificationSession(
               });
             }
 
+            await driver.waitForSettled?.();
             const finalAxe: EvidenceAxeRecord = latestAxeRecord ?? (await driver.runAxe());
             const telemetry = driver.collectTelemetry();
+            const failedReqs = telemetry.failedRequests ?? [];
+            const danglingReqs = telemetry.danglingRequests ?? [];
             const hasServer5xx = telemetry.networkTrace.some((n) => n.status >= 500);
 
             let scenarioStatus: VerificationVerdictStatus = scenarioStopStatus ?? 'PASS';
@@ -1356,6 +1574,12 @@ export function createBrowserVerificationSession(
               if (telemetry.unexpectedHttpStatuses.length > 0 || hasServer5xx) {
                 postChecks.push('unexpected HTTP >=500 or unallowlisted 403 status');
               }
+              if (failedReqs.length > 0) {
+                postChecks.push(`${String(failedReqs.length)} failed network request(s)`);
+              }
+              if (danglingReqs.length > 0) {
+                postChecks.push(`${String(danglingReqs.length)} dangling in-flight request(s)`);
+              }
               if (postChecks.length > 0) {
                 scenarioStatus = 'FAIL';
                 scenarioDiagnostic = `Post-scenario browser health check failed: ${postChecks.join(', ')}.`;
@@ -1372,6 +1596,8 @@ export function createBrowserVerificationSession(
               console_errors: telemetry.consoleErrors,
               page_errors: telemetry.pageErrors,
               unexpected_http_statuses: telemetry.unexpectedHttpStatuses,
+              failed_requests: failedReqs,
+              dangling_requests: danglingReqs,
               network_trace: telemetry.networkTrace,
               diagnostic: scenarioDiagnostic,
             });

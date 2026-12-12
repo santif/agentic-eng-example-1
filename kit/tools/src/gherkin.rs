@@ -879,7 +879,18 @@ pub fn parse_feature_source(source: &str, file_path: &str) -> Result<ParsedFeatu
             pending_tags.clear();
         }
 
-        if lowercase_step_re.is_match(trimmed) {
+        let in_step_block = match &section {
+            SectionMode::Background { .. } | SectionMode::Scenario { .. } => true,
+            SectionMode::Outline {
+                active_examples_idx,
+                ..
+            } => active_examples_idx.is_none(),
+            SectionMode::BeforeFeature | SectionMode::FeatureHeader | SectionMode::RuleHeader => {
+                false
+            }
+        };
+
+        if in_step_block && lowercase_step_re.is_match(trimmed) {
             errors.push(format!(
                 "{file_path}:{line_no}: Gherkin step keyword must be capitalized ('{trimmed}')"
             ));
@@ -1049,11 +1060,7 @@ pub fn parse_feature_source(source: &str, file_path: &str) -> Result<ParsedFeatu
 
     let mut seen_titles = BTreeSet::new();
     for sc in &scenarios {
-        let key = match &sc.rule {
-            Some(r) => format!("{r}::{}", sc.title),
-            None => sc.title.clone(),
-        };
-        if !seen_titles.insert(key) {
+        if !seen_titles.insert(sc.title.clone()) {
             errors.push(format!(
                 "{file_path}:{}: duplicate Scenario title '{}'",
                 sc.line, sc.title
@@ -1077,12 +1084,13 @@ pub fn parse_feature_source(source: &str, file_path: &str) -> Result<ParsedFeatu
 
 pub struct GherkinPurityLinter {
     selector_re: Regex,
+    css_id_selector_re: Regex,
     xpath_slash_re: Regex,
     http_verb_path_re: Regex,
     http_endpoint_re: Regex,
     explicit_http_status_re: Regex,
     verb_http_status_re: Regex,
-    unit_after_number_re: Regex,
+    verb_http_trailing_re: Regex,
     wire_header_media_re: Regex,
     framework_mock_re: Regex,
     snake_ident_re: Regex,
@@ -1093,9 +1101,11 @@ impl GherkinPurityLinter {
     pub fn new() -> Self {
         Self {
             selector_re: Regex::new(
-                r#"(?i)(?:\b(?:data-testid|data-cy|data-qa|querySelector|querySelectorAll|getElementById|getElementsByClassName|getByRole|getByLabelText|getByPlaceholderText|getByText|getByTestId|findByRole|findByText|findByLabelText|queryByRole|queryByText)\b|\bpage\s*\.\s*locator\s*\(|\b(?:xpath|css)\s*=|\[\s*data-[a-z0-9_-]+|['"`]#[a-z][a-z0-9_-]{2,}['"`])"#,
+                r"(?i)(?:\b(?:data-testid|data-cy|data-qa|querySelector|querySelectorAll|getElementById|getElementsByClassName|getByRole|getByLabelText|getByPlaceholderText|getByText|getByTestId|findByRole|findByText|findByLabelText|queryByRole|queryByText)\b|\bpage\s*\.\s*locator\s*\(|\b(?:xpath|css)\s*=|\[\s*data-[a-z0-9_-]+)",
             )
             .expect("valid selector regex"),
+            css_id_selector_re: Regex::new(r#"['"`]#[a-z][a-z0-9_-]{2,}['"`]"#)
+                .expect("valid case-sensitive css id selector regex"),
             xpath_slash_re: Regex::new(
                 r#"(?i)(?:^|[\s"'(\[])//(?:div|span|button|input|form|table|tbody|thead|tr|td|th|section|main|header|footer|nav|dialog|ul|ol|li|a|p|h[1-6])\b"#,
             )
@@ -1113,13 +1123,13 @@ impl GherkinPurityLinter {
             )
             .expect("valid explicit http status regex"),
             verb_http_status_re: Regex::new(
-                r"(?i)\b(?:returns?|responds?(?:\s+with)?)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b",
+                r"(?i)\b(?:returns?|returned|responds?(?:\s+with)?|responded(?:\s+with)?)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b",
             )
             .expect("valid verb http status regex"),
-            unit_after_number_re: Regex::new(
-                r"(?i)^\s+(?:grams?|kilograms?|kg|g|ml|liters?|litres?|cents?|euros?|dollars?|pounds?|items?|pieces?|units?|bottles?|boxes?|packs?|days?|hours?|minutes?|seconds?|percent)\b",
+            verb_http_trailing_re: Regex::new(
+                r#"(?i)^\s*(?:$|[,.;:!?)}\]"']|(?:with|because|status|responses?|errors?|codes?|http|refusals?|ok|created|accepted|no\s+content|bad\s+request|unauthorized|forbidden|not\s+found|method\s+not\s+allowed|conflict|gone|precondition|unsupported|unprocessable|too\s+many|internal|bad\s+gateway|unavailable|gateway\s+timeout)\b)"#,
             )
-            .expect("valid unit after number regex"),
+            .expect("valid verb http trailing regex"),
             wire_header_media_re: Regex::new(
                 r"(?i)(?:\b(?:x-csrf-token|idempotency-key|content-type|set-cookie|www-authenticate|sec-fetch-site|x-forwarded-for)\b|\bauthorization\s*:\s*(?:bearer|basic)\b|\bapplication/(?:json|problem\+json|x-www-form-urlencoded)\b)",
             )
@@ -1183,6 +1193,7 @@ impl GherkinPurityLinter {
             for m in self
                 .selector_re
                 .find_iter(trimmed)
+                .chain(self.css_id_selector_re.find_iter(trimmed))
                 .chain(self.xpath_slash_re.find_iter(trimmed))
             {
                 errors.push(format!(
@@ -1203,7 +1214,7 @@ impl GherkinPurityLinter {
             for m in self.explicit_http_status_re.find_iter(trimmed).chain(
                 self.verb_http_status_re
                     .find_iter(trimmed)
-                    .filter(|m| !self.unit_after_number_re.is_match(&trimmed[m.end()..])),
+                    .filter(|m| self.verb_http_trailing_re.is_match(&trimmed[m.end()..])),
             ) {
                 errors.push(format!(
                     "trace: feature {rel}:{line_no}: HTTP status phrase '{}' is forbidden in pure business/UX Gherkin",

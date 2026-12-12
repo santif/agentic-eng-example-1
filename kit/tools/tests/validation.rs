@@ -4833,29 +4833,11 @@ portals:
     );
     tmp.write(
         "web/apps/intake-portal/src/features/leaky/local-harness-stub.test.ts",
-        "const createContractTestServer = () => ({});\nfunction loadFeatureSpec() { return {}; }\nit('spoof', () => { createContractTestServer(); loadFeatureSpec(); });\n",
+        "const createContractTestServer = () => ({});\nconst axe = () => {};\nfunction loadFeatureSpec() { return {}; }\nit('spoof', () => { createContractTestServer(); axe(); loadFeatureSpec(); });\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/leaky/leaky.feature",
-        r##"# Design: BR-ALP-001
-Feature: Technical leaks in Gherkin
-  # no-http: legacy comment directive
-  @no-http
-  Scenario: Missing Then and technical leaks
-    Given the user clicks [data-testid="save"] or "#submit-btn" or //button via getByRole
-    When the client sends POST /alpha/tickets to /api/tickets after /auth/session with X-CSRF-Token and application/json
-    And the gateway returns 409 or HTTP 200 or status 422 in Playwright with useSample
-    And the payload contains record_code, ticket_title, and audit_stage
-"##,
-    );
-    tmp.write(
-        "web/apps/intake-portal/src/features/dup/DupScreen.tsx",
-        "// @implements BR-ALP-001\nexport function DupScreen() { return <div />; }\n",
-    );
-    // Test empty step body error separately so parser & purity checks both report cleanly
-    tmp.write(
-        "web/apps/intake-portal/src/features/dup/dup.feature",
-        "# Design: BR-ALP-001\nFeature: Empty step body\n  Scenario: Blank Given\n    Given   \n    Then visible\n",
+        "# Design: BR-ALP-001\nFeature: Missing Then check\n  Scenario: Missing Then step\n    Given the intake form is open\n    When the operator types a title\n",
     );
 
     let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
@@ -4874,41 +4856,9 @@ Feature: Technical leaks in Gherkin
             "local-harness-stub.test.ts:",
             "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`",
         ],
-        &["leaky.feature:3:", "'# no-http:' directive is forbidden"],
-        &["leaky.feature:4:", "forbidden tag '@no-http'"],
-        &["leaky.feature:6:", "DOM/CSS/XPath/test selector"],
         &[
-            "leaky.feature:7:",
-            "HTTP route/endpoint 'POST /alpha/tickets'",
-        ],
-        &[
-            "leaky.feature:7:",
-            "wire header or media-type 'X-CSRF-Token'",
-        ],
-        &["leaky.feature:8:", "HTTP status phrase 'returns 409'"],
-        &[
-            "leaky.feature:8:",
-            "framework or mock identifier 'Playwright'",
-        ],
-        &[
-            "leaky.feature:9:",
-            "wire schema snake_case property 'record_code'",
-        ],
-        &[
-            "leaky.feature:9:",
-            "wire schema snake_case property 'ticket_title'",
-        ],
-        &[
-            "leaky.feature:9:",
-            "wire schema snake_case property 'audit_stage'",
-        ],
-        &[
-            "leaky.feature:5:",
-            "scenario 'Missing Then and technical leaks' must declare at least one observable 'Then' outcome step",
-        ],
-        &[
-            "dup.feature:4:",
-            "Gherkin step 'Given' must have a non-empty body",
+            "leaky.feature:3:",
+            "scenario 'Missing Then step' must declare at least one observable 'Then' outcome step",
         ],
         &[
             "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' executing accessibility verification",
@@ -4927,8 +4877,8 @@ Feature: Technical leaks in Gherkin
         );
     }
 
-    // Check cross-layer web-vs-acceptance duplicate scenario detection (overlapping `UC-001` + normalized title match)
-    fs::remove_dir_all(tmp.path().join("web")).expect("reset web for dup check");
+    // M4: Separate single-rule Gherkin lexical & structural negative probes (one violation per probe!)
+    fs::remove_dir_all(tmp.path().join("web")).expect("reset web for isolated lexical probes");
     tmp.write(
         "web/apps/intake-portal/src/main.tsx",
         "import { IntakeScreen } from './features/intake/IntakeScreen';\ncreateRoot(document.body).render(<IntakeScreen />);\n",
@@ -4939,8 +4889,134 @@ Feature: Technical leaks in Gherkin
     );
     tmp.write(
         "web/apps/intake-portal/src/features/intake/intake.test.tsx",
-        "import * as T from '@kit/testing';\nconst server = T.createContractTestServer();\ntest('floor', async () => { await T.expectNoAxeViolations(document.body); void server; });\n",
+        "import axe from 'vitest-axe';\nimport * as T from '@kit/testing';\nconst server = T.createContractTestServer();\ntest('floor', async () => { await axe(document.body); void server; });\n",
     );
+
+    for (probe_name, feature_body, expected_needle) in [
+        (
+            "no-http comment directive",
+            "# Design: UC-001\nFeature: F\n  # no-http: legacy\n  Scenario: S\n    Given a\n    Then b\n",
+            "'# no-http:' directive is forbidden",
+        ),
+        (
+            "@no-http tag",
+            "# Design: UC-001\nFeature: F\n  @no-http\n  Scenario: S\n    Given a\n    Then b\n",
+            "forbidden tag '@no-http'",
+        ),
+        (
+            "empty step body",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given   \n    Then b\n",
+            "Gherkin step 'Given' must have a non-empty body",
+        ),
+        (
+            "data-testid selector",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given user clicks [data-testid=\"save\"]\n    Then saved\n",
+            "DOM/CSS/XPath/test selector '[data-testid'",
+        ),
+        (
+            "Testing Library getByRole",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given user queries getByRole\n    Then saved\n",
+            "DOM/CSS/XPath/test selector 'getByRole'",
+        ),
+        (
+            "XPath //button",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given user clicks //button\n    Then saved\n",
+            "DOM/CSS/XPath/test selector '//button'",
+        ),
+        (
+            "lowercase CSS #id selector",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given user clicks \"#submit-btn\"\n    Then saved\n",
+            "DOM/CSS/XPath/test selector '\"#submit-btn\"'",
+        ),
+        (
+            "HTTP verb + path",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When client calls POST /alpha/tickets\n    Then saved\n",
+            "HTTP route/endpoint 'POST /alpha/tickets'",
+        ),
+        (
+            "/api endpoint path",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When client requests /api/tickets\n    Then saved\n",
+            "HTTP route/endpoint '/api/tickets'",
+        ),
+        (
+            "/auth endpoint path",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given session from /auth/session\n    Then active\n",
+            "HTTP route/endpoint '/auth/session'",
+        ),
+        (
+            "HTTP 200 status phrase",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then response is HTTP 200\n",
+            "HTTP status phrase 'HTTP 200'",
+        ),
+        (
+            "status 422 phrase",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then server reports status 422\n",
+            "HTTP status phrase 'status 422'",
+        ),
+        (
+            "returns 409 end-of-clause",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then the gateway returns 409\n",
+            "HTTP status phrase 'returns 409'",
+        ),
+        (
+            "returns 422 Unprocessable Entity",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then the endpoint returns 422 Unprocessable Entity\n",
+            "HTTP status phrase 'returns 422'",
+        ),
+        (
+            "X-CSRF-Token header",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When sent with X-CSRF-Token\n    Then accepted\n",
+            "wire header or media-type 'X-CSRF-Token'",
+        ),
+        (
+            "application/json media-type",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When encoded as application/json\n    Then accepted\n",
+            "wire header or media-type 'application/json'",
+        ),
+        (
+            "Playwright framework identifier",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When driven by Playwright\n    Then accepted\n",
+            "framework or mock identifier 'Playwright'",
+        ),
+        (
+            "useSample mock helper identifier",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Given fixture bound via useSample\n    Then accepted\n",
+            "framework or mock identifier 'useSample'",
+        ),
+        (
+            "OpenAPI path parameter snake_case record_code",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When filtering by record_code\n    Then listed\n",
+            "wire schema snake_case property 'record_code'",
+        ),
+        (
+            "OpenAPI response property snake_case ticket_title",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then column ticket_title is shown\n",
+            "wire schema snake_case property 'ticket_title'",
+        ),
+        (
+            "refusals.yaml extra_fields snake_case audit_stage",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    Then refusal includes audit_stage\n",
+            "wire schema snake_case property 'audit_stage'",
+        ),
+        (
+            "M2.a cross-Rule duplicate scenario title",
+            "# Design: UC-001\nFeature: F\n  Rule: First rule\n    Scenario: Shared scenario title\n      Given a\n      Then b\n  Rule: Second rule\n    Scenario: Shared scenario title\n      Given c\n      Then d\n",
+            "duplicate Scenario title 'Shared scenario title'",
+        ),
+    ] {
+        tmp.write(
+            "web/apps/intake-portal/src/features/intake/intake.feature",
+            feature_body,
+        );
+        let rep = trace::check_traceability(&ws).expect("isolated lexical probe");
+        assert!(
+            has_all(&rep.errors, &[expected_needle]),
+            "probe '{probe_name}' expected '{expected_needle}', got: {:?}",
+            rep.errors
+        );
+    }
+
+    // Check cross-layer web-vs-acceptance duplicate scenario detection (overlapping `UC-001` + normalized title match)
     tmp.write(
         "web/apps/intake-portal/src/features/intake/intake.feature",
         "# Design: UC-001\nFeature: Portal intake\n  Scenario: Operator reviews submitted intake ticket!\n    Given the intake portal is open\n    Then the ticket summary appears\n",
@@ -4958,15 +5034,33 @@ Feature: Technical leaks in Gherkin
         dup_rep.errors
     );
 
-    // Distinct scenario title + complete `UC-001` coverage + namespace `T.createContractTestServer()` + `expectNoAxeViolations` passes cleanly!
+    // M3 `should-pass` business prose suite:
+    // - Multi-line Feature: and Rule: descriptions starting with lowercase `and ...`
+    // - `"Then the directory search returns 200 records"` and `"When the requester returns 300 units"`
+    // - Uppercase business identifiers in quotes `"#O-1001"` and `"#ALP-2026-01"`
+    // - Natural words `"branch locator"` and `"operators react promptly"`
     tmp.write(
         "web/apps/intake-portal/src/features/intake/intake.feature",
-        "# Design: UC-001\nFeature: Portal intake\n  Scenario: Operator filters intake tickets by status\n    Given the intake portal is open\n    When the operator chooses the pending filter\n    Then only pending intake tickets are listed\n",
+        r##"# Design: UC-001
+Feature: Portal intake search and returns
+  As an intake coordinator reviewing daily submissions
+  and auditing high-volume catalog batches across regions
+
+  Rule: Search results and item returns
+     Coordinators can inspect batch references
+    and filter records without exposing wire details.
+
+    Scenario: Operator searches batches and inspects reference "#O-1001"
+      Given the intake portal branch locator view is open for ticket "#O-1001"
+      When the requester returns 300 units from batch "#ALP-2026-01"
+      Then the directory search returns 200 records
+      And operators react promptly to the updated count
+"##,
     );
     let ok_rep = trace::check_traceability(&ws).expect("trace clean hybrid portal");
     assert!(
         ok_rep.errors.is_empty(),
-        "expected zero errors on clean hybrid portal, got: {:?}",
+        "expected zero errors on realistic M3 business prose suite, got: {:?}",
         ok_rep.errors
     );
 }
@@ -4984,6 +5078,7 @@ description = "Synthetic workspace testing specctl evidence verify."
 kb_root = "kb"
 profile = "kit/kb-profile/profile.toml"
 contracts_root = "contracts"
+tests_root = "tests"
 web_root = "web"
 kit_root = "kit"
 
@@ -5024,6 +5119,7 @@ Feature: Intake ticket verification
       Examples:
         | filter_label | expected_heading |
         | Pending      | Pending tickets  |
+        | Closed       | Closed tickets   |
 "#;
     tmp.write(feature_rel, feature_src);
     tmp.write(
@@ -5035,12 +5131,123 @@ Feature: Intake ticket verification
     let feature_sha = evidence::sha256_hex(feature_src.as_bytes());
     let tree_sha = evidence::compute_workspace_tree_sha256(&ws).expect("compute tree sha256");
 
-    // Write a valid 1x1-header PNG screenshot inside `target/evidence/intake/`
     let ev_dir = tmp.path().join("target/evidence/intake");
     fs::create_dir_all(ev_dir.join("screenshots")).expect("mkdir screenshots");
     let valid_png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
-    fs::write(ev_dir.join("screenshots/step-3.png"), valid_png).expect("write png 1");
-    fs::write(ev_dir.join("screenshots/step-4.png"), valid_png).expect("write png 2");
+    for name in ["step-3.png", "step-4.png", "s2-step-3.png", "s2-step-4.png"] {
+        fs::write(ev_dir.join("screenshots").join(name), valid_png).expect("write png");
+    }
+
+    let make_scenario_json = |label: &str, heading: &str, line: usize, p1: &str, p2: &str| {
+        serde_json::json!({
+            "title": format!("Filter queue by <filter_label> [filter_label={label}, expected_heading={heading}]"),
+            "line": line,
+            "rule": "Filtering tickets",
+            "status": "PASS",
+            "steps": [
+                {
+                    "scope": "feature-background",
+                    "keyword": "Given",
+                    "phase": "Given",
+                    "text": "the operator is signed in to the intake portal",
+                    "line": 4,
+                    "status": "PASS",
+                    "actions": ["capability:authenticateAs(operator)"],
+                    "assertions": [],
+                    "screenshots": [],
+                    "aria_snapshot": null
+                },
+                {
+                    "scope": "rule-background",
+                    "keyword": "Given",
+                    "phase": "Given",
+                    "text": "the intake queue contains two tickets",
+                    "line": 8,
+                    "status": "PASS",
+                    "actions": ["capability:seedIntakeTickets(2)"],
+                    "assertions": [],
+                    "screenshots": [],
+                    "aria_snapshot": null
+                },
+                {
+                    "scope": "scenario",
+                    "keyword": "When",
+                    "phase": "When",
+                    "text": format!("the operator selects filter \"{label}\""),
+                    "line": 11,
+                    "status": "PASS",
+                    "actions": [format!("clickByRole(tab, '{label}')")],
+                    "assertions": [],
+                    "screenshots": [],
+                    "aria_snapshot": null
+                },
+                {
+                    "scope": "scenario",
+                    "keyword": "Then",
+                    "phase": "Then",
+                    "text": format!("the queue header displays \"{heading}\""),
+                    "line": 12,
+                    "status": "PASS",
+                    "actions": [],
+                    "assertions": [
+                        {
+                            "kind": "expectVisibleByRole",
+                            "expected": { "role": "heading", "name": heading },
+                            "observed": { "visible": true, "text": heading },
+                            "passed": true
+                        }
+                    ],
+                    "screenshots": [p1],
+                    "aria_snapshot": format!("- main:\n  - heading \"{heading}\" [level=1]")
+                },
+                {
+                    "scope": "scenario",
+                    "keyword": "And",
+                    "phase": "Then",
+                    "text": "the visible ticket count is 1",
+                    "line": 13,
+                    "status": "PASS",
+                    "actions": [],
+                    "assertions": [
+                        {
+                            "kind": "expectElementCount",
+                            "expected": 1,
+                            "observed": 1,
+                            "passed": true
+                        }
+                    ],
+                    "screenshots": [p2],
+                    "aria_snapshot": "- main:\n  - list:\n    - listitem \"T-101\""
+                }
+            ],
+            "axe": {
+                "ran": true,
+                "serious_or_critical_violations": 0,
+                "total_violations": 0,
+                "violations": []
+            },
+            "console_errors": [],
+            "page_errors": [],
+            "unexpected_http_statuses": [],
+            "failed_requests": [],
+            "dangling_requests": [],
+            "network_trace": [
+                {
+                    "method": "GET",
+                    "url": "http://127.0.0.1:4173/api/alpha/tickets?token=[REDACTED]",
+                    "status": 200,
+                    "request_headers": {
+                        "cookie": "[REDACTED]",
+                        "x-csrf-token": "[REDACTED]"
+                    },
+                    "response_headers": {
+                        "content-type": "application/json"
+                    }
+                }
+            ],
+            "diagnostic": null
+        })
+    };
 
     let build_valid_evidence = |f_sha: &str, t_sha: &str| -> serde_json::Value {
         serde_json::json!({
@@ -5055,127 +5262,27 @@ Feature: Intake ticket verification
             "finished_at": "2026-12-12T10:00:05Z",
             "status": "PASS",
             "scenarios": [
-                {
-                    "title": "Filter queue by <filter_label> [filter_label=Pending, expected_heading=Pending tickets]",
-                    "line": 17,
-                    "rule": "Filtering tickets",
-                    "status": "PASS",
-                    "steps": [
-                        {
-                            "scope": "feature-background",
-                            "keyword": "Given",
-                            "phase": "Given",
-                            "text": "the operator is signed in to the intake portal",
-                            "line": 4,
-                            "status": "PASS",
-                            "actions": ["capability:authenticateAs(operator)"],
-                            "assertions": [],
-                            "screenshots": [],
-                            "aria_snapshot": null
-                        },
-                        {
-                            "scope": "rule-background",
-                            "keyword": "Given",
-                            "phase": "Given",
-                            "text": "the intake queue contains two tickets",
-                            "line": 8,
-                            "status": "PASS",
-                            "actions": ["capability:seedIntakeTickets(2)"],
-                            "assertions": [],
-                            "screenshots": [],
-                            "aria_snapshot": null
-                        },
-                        {
-                            "scope": "scenario",
-                            "keyword": "When",
-                            "phase": "When",
-                            "text": "the operator selects filter \"Pending\"",
-                            "line": 11,
-                            "status": "PASS",
-                            "actions": ["clickByRole(tab, 'Pending')"],
-                            "assertions": [],
-                            "screenshots": [],
-                            "aria_snapshot": null
-                        },
-                        {
-                            "scope": "scenario",
-                            "keyword": "Then",
-                            "phase": "Then",
-                            "text": "the queue header displays \"Pending tickets\"",
-                            "line": 12,
-                            "status": "PASS",
-                            "actions": [],
-                            "assertions": [
-                                {
-                                    "kind": "expectVisibleByRole",
-                                    "expected": { "role": "heading", "name": "Pending tickets" },
-                                    "observed": { "visible": true, "text": "Pending tickets" },
-                                    "passed": true
-                                }
-                            ],
-                            "screenshots": ["screenshots/step-3.png"],
-                            "aria_snapshot": "- main:\n  - heading \"Pending tickets\" [level=1]"
-                        },
-                        {
-                            "scope": "scenario",
-                            "keyword": "And",
-                            "phase": "Then",
-                            "text": "the visible ticket count is 1",
-                            "line": 13,
-                            "status": "PASS",
-                            "actions": [],
-                            "assertions": [
-                                {
-                                    "kind": "expectElementCount",
-                                    "expected": 1,
-                                    "observed": 1,
-                                    "passed": true
-                                }
-                            ],
-                            "screenshots": ["screenshots/step-4.png"],
-                            "aria_snapshot": "- main:\n  - list:\n    - listitem \"T-101\""
-                        }
-                    ],
-                    "axe": {
-                        "ran": true,
-                        "serious_or_critical_violations": 0,
-                        "total_violations": 0,
-                        "violations": []
-                    },
-                    "console_errors": [],
-                    "page_errors": [],
-                    "unexpected_http_statuses": [],
-                    "network_trace": [
-                        {
-                            "method": "GET",
-                            "url": "http://127.0.0.1:4173/api/alpha/tickets",
-                            "status": 200,
-                            "request_headers": {
-                                "cookie": "[REDACTED]",
-                                "x-csrf-token": "[REDACTED]"
-                            },
-                            "response_headers": {
-                                "content-type": "application/json"
-                            }
-                        }
-                    ],
-                    "diagnostic": null
-                }
+                make_scenario_json("Pending", "Pending tickets", 17, "screenshots/step-3.png", "screenshots/step-4.png"),
+                make_scenario_json("Closed", "Closed tickets", 18, "screenshots/s2-step-3.png", "screenshots/s2-step-4.png")
             ]
         })
     };
 
     let ev_json_path = ev_dir.join("evidence.json");
-    fs::write(
-        &ev_json_path,
-        serde_json::to_string_pretty(&build_valid_evidence(&feature_sha, &tree_sha)).unwrap(),
-    )
-    .expect("write valid evidence.json");
-    fs::write(
-        ev_dir.join("report.md"),
-        "# Verification Report\n\n- Cookie: [REDACTED]\n- Authorization: Bearer [REDACTED]\n",
-    )
-    .expect("write clean report.md");
+    let restore_clean_files = || {
+        fs::write(
+            &ev_json_path,
+            serde_json::to_string_pretty(&build_valid_evidence(&feature_sha, &tree_sha)).unwrap(),
+        )
+        .expect("write valid evidence.json");
+        fs::write(
+            ev_dir.join("report.md"),
+            "# Verification Report\n\n- Cookie: [REDACTED]\n- Authorization: Bearer [REDACTED]\n",
+        )
+        .expect("write clean report.md");
+        let _ = fs::remove_file(ev_dir.join("trace.har"));
+    };
+    restore_clean_files();
 
     // 1. Happy path passes both directory & file target with `--check-tree`
     let clean_errs = evidence::verify_evidence(
@@ -5210,51 +5317,253 @@ Feature: Intake ticket verification
         "expected feature & tree sha256 mismatch, got: {mutated_errs:?}"
     );
 
-    // 3. Anti-complacency probes on `PASS` evidence:
-    //    - 0 mechanical assertions on `Then`
-    //    - failed assertion (`passed: false`) marked `PASS`
-    //    - invalid non-PNG screenshot
-    //    - blank `aria_snapshot`
-    //    - `!axe.ran` and `serious_or_critical_violations > 0`
-    //    - `console_errors`, `page_errors`, `unexpected_http_statuses`, and HTTP `500` in `network_trace`
-    //    - `SKIPPED` step without preceding failure
-    //    - missing expanded step
-    {
-        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
-        doc["scenarios"][0]["steps"][3]["assertions"] = serde_json::json!([]);
-        doc["scenarios"][0]["steps"][4]["assertions"][0]["passed"] = serde_json::json!(false);
-        doc["scenarios"][0]["steps"][3]["aria_snapshot"] = serde_json::json!("   ");
-        doc["scenarios"][0]["axe"]["ran"] = serde_json::json!(false);
-        doc["scenarios"][0]["axe"]["serious_or_critical_violations"] = serde_json::json!(2);
-        doc["scenarios"][0]["console_errors"] = serde_json::json!(["React error"]);
-        doc["scenarios"][0]["page_errors"] = serde_json::json!(["TypeError: boom"]);
-        doc["scenarios"][0]["unexpected_http_statuses"] = serde_json::json!([{ "method": "GET", "url": "http://127.0.0.1:4173/api/x", "status": 403 }]);
-        doc["scenarios"][0]["network_trace"][0]["status"] = serde_json::json!(503);
-        fs::write(ev_dir.join("screenshots/step-3.png"), b"NOT_A_PNG").expect("corrupt png");
-        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap())
-            .expect("write complacent evidence");
-
-        let errs = evidence::verify_evidence(&ws, &ev_json_path, VerifyEvidenceOptions::default())
-            .expect("verify complacent evidence");
-        fs::write(ev_dir.join("screenshots/step-3.png"), valid_png).expect("restore png");
-
-        for needles in [
-            &["marked PASS without any mechanical assertion"][..],
+    // 3. M4 + L8: Isolated single-mutation negative probes (killing boolean/field mutants one by one!)
+    type DocMutator = Box<dyn Fn(&mut serde_json::Value)>;
+    let isolated_cases: Vec<(&str, DocMutator, &[&str])> = vec![
+        (
+            "missing scenario",
+            Box::new(|d| {
+                d["scenarios"].as_array_mut().unwrap().pop();
+            }),
+            &["scenario count mismatch"],
+        ),
+        (
+            "reordered scenarios",
+            Box::new(|d| {
+                d["scenarios"].as_array_mut().unwrap().swap(0, 1);
+            }),
+            &["scenario #1 header mismatch"],
+        ),
+        (
+            "scenario title mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["title"] = serde_json::json!("Tampered scenario title");
+            }),
+            &["scenario #1 header mismatch"],
+        ),
+        (
+            "scenario line mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["line"] = serde_json::json!(999);
+            }),
+            &["scenario #1 header mismatch"],
+        ),
+        (
+            "scenario rule mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["rule"] = serde_json::json!("Wrong rule");
+            }),
+            &["scenario #1 header mismatch"],
+        ),
+        (
+            "step text mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][2]["text"] = serde_json::json!("tampered step text");
+            }),
+            &["step #3 mismatch"],
+        ),
+        (
+            "step keyword mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][4]["keyword"] = serde_json::json!("Then");
+            }),
+            &["step #5 mismatch"],
+        ),
+        (
+            "step phase mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][2]["phase"] = serde_json::json!("Given");
+            }),
+            &["step #3 mismatch"],
+        ),
+        (
+            "step scope mismatch",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][1]["scope"] = serde_json::json!("scenario");
+            }),
+            &["step #2 mismatch"],
+        ),
+        (
+            "Then PASS without any mechanical assertion",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["assertions"] = serde_json::json!([]);
+            }),
+            &["marked PASS without any mechanical assertion"],
+        ),
+        (
+            "Then PASS with failed assertion",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][4]["assertions"][0]["passed"] = serde_json::json!(false);
+            }),
             &["marked PASS despite failed assertion"],
-            &["is not a valid PNG file"],
+        ),
+        (
+            "unsupported assertion kind (L8)",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["assertions"][0]["kind"] =
+                    serde_json::json!("inventedAssertion");
+            }),
+            &["has unsupported kind 'inventedAssertion'"],
+        ),
+        (
+            "When PASS without browser action in portal-browser mode (L8)",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][2]["actions"] = serde_json::json!([]);
+            }),
+            &[
+                "When-phase step #3",
+                "marked PASS without recording any browser UI action",
+            ],
+        ),
+        (
+            "Then PASS without PNG screenshot",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["screenshots"] = serde_json::json!([]);
+            }),
+            &["marked PASS without a PNG screenshot"],
+        ),
+        (
+            "screenshot path traversal",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["screenshots"] =
+                    serde_json::json!(["../outside.png"]);
+            }),
+            &["must be a relative '.png' path inside the evidence directory"],
+        ),
+        (
+            "feature_file path traversal",
+            Box::new(|d| {
+                d["feature_file"] = serde_json::json!("../escape.feature");
+            }),
+            &["must be a safe relative '.feature' path inside workspace root"],
+        ),
+        (
+            "feature_file outside declared portal (L8)",
+            Box::new(|d| {
+                d["portal"] = serde_json::json!("other-portal");
+            }),
+            &[
+                "mode 'portal-browser' feature_file",
+                "must reside under 'web/apps/other-portal/src/features/'",
+            ],
+        ),
+        (
+            "blank aria_snapshot on Then PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["aria_snapshot"] = serde_json::json!("   ");
+            }),
             &["marked PASS without a non-empty 'aria_snapshot'"],
+        ),
+        (
+            "axe not ran on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["axe"]["ran"] = serde_json::json!(false);
+            }),
             &["marked PASS without running real-browser axe"],
-            &["marked PASS despite 2 serious/critical axe"],
+        ),
+        (
+            "axe serious_or_critical_violations forged to 0 while violations[] has serious entry (L8)",
+            Box::new(|d| {
+                d["scenarios"][0]["axe"]["total_violations"] = serde_json::json!(1);
+                d["scenarios"][0]["axe"]["serious_or_critical_violations"] = serde_json::json!(0);
+                d["scenarios"][0]["axe"]["violations"] =
+                    serde_json::json!([{ "id": "color-contrast", "impact": "serious" }]);
+            }),
+            &[
+                "axe.serious_or_critical_violations (0) does not match serious/critical entries in axe.violations (1)",
+            ],
+        ),
+        (
+            "axe serious violation on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["axe"]["total_violations"] = serde_json::json!(1);
+                d["scenarios"][0]["axe"]["serious_or_critical_violations"] = serde_json::json!(1);
+                d["scenarios"][0]["axe"]["violations"] =
+                    serde_json::json!([{ "id": "button-name", "impact": "critical" }]);
+            }),
+            &["marked PASS despite 1 serious/critical axe"],
+        ),
+        (
+            "console_errors non-empty on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["console_errors"] = serde_json::json!(["React error"]);
+            }),
             &["marked PASS despite 1 console.error"],
+        ),
+        (
+            "page_errors non-empty on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["page_errors"] = serde_json::json!(["TypeError: boom"]);
+            }),
             &["marked PASS despite 1 uncaught pageerror"],
+        ),
+        (
+            "unexpected_http_statuses non-empty on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["unexpected_http_statuses"] = serde_json::json!([{ "method": "GET", "url": "http://127.0.0.1:4173/api/x", "status": 403 }]);
+            }),
             &["marked PASS despite 1 unexpected HTTP error"],
+        ),
+        (
+            "failed_requests non-empty on PASS (H1.3)",
+            Box::new(|d| {
+                d["scenarios"][0]["failed_requests"] =
+                    serde_json::json!(["POST http://127.0.0.1:4173/api/x (ERR_FAILED)"]);
+            }),
+            &["marked PASS despite 1 failed network request"],
+        ),
+        (
+            "dangling_requests non-empty on PASS (H1.3)",
+            Box::new(|d| {
+                d["scenarios"][0]["dangling_requests"] =
+                    serde_json::json!(["POST http://127.0.0.1:4173/api/slow"]);
+            }),
+            &["marked PASS despite 1 dangling in-flight network request"],
+        ),
+        (
+            "HTTP 503 in network_trace on PASS",
+            Box::new(|d| {
+                d["scenarios"][0]["network_trace"][0]["status"] = serde_json::json!(503);
+            }),
             &["marked PASS despite HTTP 503"],
-        ] {
-            assert!(
-                has_all(&errs, needles),
-                "missing anti-complacency error {needles:?}, got: {errs:?}"
-            );
-        }
+        ),
+        (
+            "top-level status PASS while scenario #2 is FAIL",
+            Box::new(|d| {
+                d["scenarios"][1]["status"] = serde_json::json!("FAIL");
+                d["scenarios"][1]["steps"][3]["status"] = serde_json::json!("FAIL");
+                d["scenarios"][1]["steps"][3]["assertions"][0]["passed"] = serde_json::json!(false);
+                d["scenarios"][1]["steps"][4]["status"] = serde_json::json!("SKIPPED");
+                d["scenarios"][1]["steps"][4]["assertions"] = serde_json::json!([]);
+            }),
+            &["top-level status is PASS while one or more scenarios did not PASS"],
+        ),
+    ];
+
+    for (case_label, mutate_fn, expected_needles) in isolated_cases {
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        mutate_fn(&mut doc);
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap())
+            .expect("write mutated doc");
+        let errs = evidence::verify_evidence(&ws, &ev_json_path, VerifyEvidenceOptions::default())
+            .expect("verify mutated doc");
+        assert!(
+            has_all(&errs, expected_needles),
+            "case '{case_label}' expected {expected_needles:?}, got: {errs:?}"
+        );
+    }
+
+    // Corrupt PNG bytes probe
+    {
+        restore_clean_files();
+        fs::write(ev_dir.join("screenshots/step-3.png"), b"NOT_A_PNG").expect("corrupt png");
+        let errs = evidence::verify_evidence(&ws, &ev_json_path, VerifyEvidenceOptions::default())
+            .expect("verify corrupt png");
+        fs::write(ev_dir.join("screenshots/step-3.png"), valid_png).expect("restore png");
+        assert!(
+            has_all(&errs, &["is not a valid PNG file"]),
+            "got: {errs:?}"
+        );
     }
 
     // 4. Invalid `SKIPPED` ordering & missing step detection
@@ -5286,6 +5595,7 @@ Feature: Intake ticket verification
 
     // 5. Well-formed `INCONCLUSIVE` fails default gate (`PASS required`) but succeeds with `allow_non_pass: true`
     {
+        restore_clean_files();
         let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
         doc["status"] = serde_json::json!("INCONCLUSIVE");
         doc["scenarios"][0]["status"] = serde_json::json!("INCONCLUSIVE");
@@ -5318,20 +5628,22 @@ Feature: Intake ticket verification
         );
     }
 
-    // 6. Secret-leak detection across `evidence.json`, `report.md`, and `trace.har`
+    // 6. L1: Secret-leak detection across `evidence.json`, `report.md`, and `trace.har`
+    //    (including mid-line multi-cookie `Cookie: [REDACTED]; bff_session=leaked` and HAR queryString/URL tokens!)
     {
+        restore_clean_files();
         let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
         doc["scenarios"][0]["network_trace"][0]["request_headers"]["x-csrf-token"] =
             serde_json::json!("raw-csrf-secret-value");
         fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
         fs::write(
             ev_dir.join("report.md"),
-            "Leaked token eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvcGVyYXRvci0xIn0.c2lnbmF0dXJlX2J5dGVz\nSet-Cookie: bff_session=plain_cookie_123\n",
+            "Leaked token eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvcGVyYXRvci0xIn0.c2lnbmF0dXJlX2J5dGVz\nMidline dump (Cookie: [REDACTED]; bff_session=second_cookie_leaked)\n",
         )
         .unwrap();
         fs::write(
             ev_dir.join("trace.har"),
-            r#"{"log":{"entries":[{"request":{"headers":[{"name":"Authorization","value":"Bearer top_secret_token"}],"cookies":[{"name":"bff_session","value":"raw_har_cookie"}]}}]}}"#,
+            r#"{"log":{"entries":[{"request":{"url":"http://127.0.0.1:4173/cb?token=raw_url_tok","queryString":[{"name":"code","value":"raw_oauth_code"}],"headers":[{"name":"Authorization","value":"Bearer top_secret_token"}],"cookies":[{"name":"bff_session","value":"raw_har_cookie"}]}}]}}"#,
         )
         .unwrap();
 
@@ -5340,7 +5652,12 @@ Feature: Intake ticket verification
         for needles in [
             &["network_trace contains unredacted 'x-csrf-token'"][..],
             &["report.md", "unredacted JWT token ('eyJ...')"],
-            &["report.md", "unredacted 'Set-Cookie' header value"],
+            &["report.md", "unredacted 'Cookie' header value"],
+            &["trace.har", "unredacted 'token' URL query parameter"],
+            &[
+                "trace.har",
+                "unredacted HAR request queryString parameter 'code'",
+            ],
             &["trace.har", "unredacted HAR request header 'Authorization'"],
             &["trace.har", "unredacted HAR request cookie 'bff_session'"],
         ] {
@@ -5350,4 +5667,94 @@ Feature: Intake ticket verification
             );
         }
     }
+}
+
+#[test]
+fn cross_language_ts_rust_tree_sha256_parity_with_and_without_sibling_manifests() {
+    let tmp = TempWorkspace::new("tree-sha-parity");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Cross-language tree_sha256 parity test."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+web_root = "web"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake"]
+"#,
+    );
+
+    // Populate regular files plus artifact directories BOTH with and without sibling package.json
+    tmp.write(
+        "contracts/refusals.yaml",
+        "version: \"1.0\"\nrefusals: {}\n",
+    );
+    tmp.write("contracts/http/alpha.openapi.yaml", "openapi: \"3.1.0\"\n");
+    tmp.write(
+        "web/apps/portal-a/src/App.tsx",
+        "export function App() { return null; }\n",
+    );
+    tmp.write("web/apps/portal-a/src/a-file.ts", "export const a = 1;\n");
+    tmp.write(
+        "web/apps/portal-a/src/_underscore.ts",
+        "export const u = 1;\n",
+    );
+    tmp.write(
+        "web/nested-no-pkg/dist/ignored.js",
+        "must be skipped without package.json",
+    );
+    tmp.write(
+        "web/nested-no-pkg/node_modules/pkg/index.js",
+        "must be skipped without package.json",
+    );
+    tmp.write(
+        "web/nested-no-pkg/coverage/lcov.info",
+        "must be skipped without package.json",
+    );
+    tmp.write("web/nested-no-pkg/.DS_Store", "ignored ds_store");
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let rust_sha = evidence::compute_workspace_tree_sha256(&ws).expect("rust tree sha256");
+
+    let runner_mjs = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../typescript/packages/testing/bin/run-verifier.mjs");
+    let probe_script = tmp.path().join("compute-sha-probe.ts");
+    fs::write(
+        &probe_script,
+        format!(
+            "import {{ computeTreeSha256 }} from '@kit/testing/gherkin-spec';\nprocess.stdout.write(computeTreeSha256({{ workspaceRoot: {} }}));\n",
+            serde_json::to_string(&tmp.path().to_string_lossy()).unwrap()
+        ),
+    )
+    .expect("write ts probe");
+
+    let output = Command::new("node")
+        .arg(&runner_mjs)
+        .arg(&probe_script)
+        .output()
+        .expect("execute node run-verifier.mjs");
+    assert!(
+        output.status.success(),
+        "node probe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let ts_sha = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    assert_eq!(
+        ts_sha, rust_sha,
+        "TS computeTreeSha256 and Rust compute_workspace_tree_sha256 diverged!"
+    );
 }

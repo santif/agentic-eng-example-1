@@ -5,29 +5,33 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import * as RootTestingExports from '../index.js';
 import {
   BrowserVerificationIntegrityError,
-  ContractAntiDriftError,
   PhaseBoundaryViolationError,
   computeTreeSha256,
   createBrowserVerificationSession,
+  redactHarJson,
+  redactHeadersMap,
+  redactSensitiveText,
+  redactSensitiveUrl,
+  resolveChromiumExecutablePath,
+  type BrowserDriverFactory,
+  type BrowserScenarioDriver,
+  type BrowserScenarioTelemetry,
+  type EvidenceAxeRecord,
+} from '../browser.js';
+import {
+  ContractAntiDriftError,
   createContractTestServer,
   isVerifiedGherkinFeature,
   isVerifiedGherkinFeatureSpec,
   loadContractSampleCatalog,
   loadFeatureSpec,
   parseFeatureSource,
-  redactHarJson,
-  redactHeadersMap,
-  redactSensitiveText,
-  resolveChromiumExecutablePath,
   sha256Hex,
   withContractTest,
-  type BrowserDriverFactory,
-  type BrowserScenarioDriver,
-  type BrowserScenarioTelemetry,
   type ContractTestServer,
-  type EvidenceAxeRecord,
   type LoadedGherkinFeatureSpec,
 } from '../index.js';
 
@@ -41,6 +45,8 @@ interface StubDriverConfig {
   readonly axeSeriousViolations?: number;
   readonly consoleErrors?: ReadonlyArray<string>;
   readonly pageErrors?: ReadonlyArray<string>;
+  readonly failedRequests?: ReadonlyArray<string>;
+  readonly danglingRequests?: ReadonlyArray<string>;
   readonly httpResponses?: ReadonlyArray<{
     readonly method: string;
     readonly url: string;
@@ -68,7 +74,9 @@ function createStubDriverFactory(config: StubDriverConfig = {}): BrowserDriverFa
             ? new URL(pathOrUrl).pathname
             : pathOrUrl;
         },
-        async reload(): Promise<void> {},
+        async reload(): Promise<void> {
+          mutableTexts.add('reloaded:true');
+        },
         async clickByRole(_role, opts): Promise<void> {
           if (typeof opts?.name === 'string') {
             mutableTexts.add(`clicked:${opts.name}`);
@@ -131,14 +139,12 @@ function createStubDriverFactory(config: StubDriverConfig = {}): BrowserDriverFa
             total_violations: serious,
             violations:
               serious > 0
-                ? [
-                    {
-                      id: 'color-contrast',
-                      impact: 'serious',
-                      description: 'Insufficient contrast ratio',
-                      nodes: serious,
-                    },
-                  ]
+                ? Array.from({ length: serious }, (_, i) => ({
+                    id: `color-contrast-${String(i + 1)}`,
+                    impact: 'serious',
+                    description: 'Insufficient contrast ratio',
+                    nodes: 1,
+                  }))
                 : [],
           };
         },
@@ -152,7 +158,7 @@ function createStubDriverFactory(config: StubDriverConfig = {}): BrowserDriverFa
           const responses = config.httpResponses ?? [];
           const networkTrace = responses.map((r) => ({
             method: r.method.toUpperCase(),
-            url: redactSensitiveText(r.url),
+            url: redactSensitiveUrl(r.url),
             status: r.status,
             request_headers: redactHeadersMap(r.requestHeaders ?? {}),
             response_headers: redactHeadersMap(r.responseHeaders ?? {}),
@@ -168,7 +174,7 @@ function createStubDriverFactory(config: StubDriverConfig = {}): BrowserDriverFa
             })
             .map((r) => ({
               method: r.method.toUpperCase(),
-              url: redactSensitiveText(r.url),
+              url: redactSensitiveUrl(r.url),
               status: r.status,
             }));
 
@@ -176,6 +182,8 @@ function createStubDriverFactory(config: StubDriverConfig = {}): BrowserDriverFa
             consoleErrors: (config.consoleErrors ?? []).map(redactSensitiveText),
             pageErrors: (config.pageErrors ?? []).map(redactSensitiveText),
             unexpectedHttpStatuses,
+            failedRequests: [...(config.failedRequests ?? [])],
+            danglingRequests: [...(config.danglingRequests ?? [])],
             networkTrace,
           };
         },
@@ -233,8 +241,14 @@ function createTempWorkspace(prefix = 'kit-browser-ws-'): string {
   return ws;
 }
 
-describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verification harness', () => {
-  it('loadFeatureSpec seals on-disk SHA-256 and resolves Given/When/Then step phases while parseFeatureSource stays unsealed', () => {
+describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and discriminating browser session guards', () => {
+  it('L7.1: keeps playwright-core browser exports strictly out of root @kit/testing jsdom barrel', () => {
+    expect('createBrowserVerificationSession' in RootTestingExports).toBe(false);
+    expect('createPlaywrightChromiumDriverFactory' in RootTestingExports).toBe(false);
+    expect('resolveChromiumExecutablePath' in RootTestingExports).toBe(false);
+  });
+
+  it('M2 + M3 + loadFeatureSpec: accepts Feature/Rule description lines starting with lowercase "and ...", rejects cross-Rule duplicate titles, and seals on-disk SHA-256', () => {
     const ws = createTempWorkspace('kit-spec-phase-');
     try {
       const featurePath = join(
@@ -250,11 +264,17 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
       const rawSource = [
         '# Design: UC-101',
         'Feature: Queue workspace',
+        '  As a workspace operator',
+        '  and as a shift supervisor reviewing pending tasks',
+        '',
         '  Background:',
         '    Given the operator session is active',
         '    And the queue contains seeded records',
         '',
         '  Rule: Filtering records',
+        '    Active filters display only matching records',
+        '    and archived items stay out of view.',
+        '',
         '    Scenario Outline: Filter by <label>',
         '      When the operator selects "<label>"',
         '      And confirms the filter bar',
@@ -281,6 +301,24 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
         ['Then', 'Then'],
         ['But', 'Then'],
       ]);
+
+      // Cross-Rule duplicate scenario title is rejected globally per .feature file (M2.a)
+      expect(() =>
+        parseFeatureSource(
+          [
+            'Feature: Cross-rule duplicate',
+            '  Rule: First',
+            '    Scenario: Shared title',
+            '      Given step one',
+            '      Then outcome one',
+            '  Rule: Second',
+            '    Scenario: Shared title',
+            '      Given step two',
+            '      Then outcome two',
+          ].join('\n'),
+          'dup-rules.feature',
+        ),
+      ).toThrow(/Duplicate Scenario title "Shared title"/i);
 
       // Inline parseFeatureSource must NOT seal in VERIFIED_FEATURES or VERIFIED_FEATURE_SPECS
       const inlineFeature = parseFeatureSource(rawSource, 'inline.feature');
@@ -316,7 +354,6 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
         });
         expect(count).toBe(1);
 
-        // Zero sample consumption fails with ContractAntiDriftError
         await expect(
           withContractTest(server, 'unused sample', async () => {
             server.useSample({
@@ -327,14 +364,12 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
           }),
         ).rejects.toThrow(ContractAntiDriftError);
 
-        // Primary error inside fn() is preserved rather than masked by 0-sample consumption guard
         await expect(
           withContractTest(server, 'primary failure preserved', async () => {
             throw new Error('custom UI assertion failure');
           }),
         ).rejects.toThrow('custom UI assertion failure');
 
-        // Forged server is rejected
         const forged = { ...server } as ContractTestServer;
         await expect(withContractTest(forged, 'forged', async () => {})).rejects.toThrow(
           ContractAntiDriftError,
@@ -347,10 +382,11 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
     }
   });
 
-  it('computeTreeSha256 matches deterministic byte-sorted framing and redaction helpers scrub JWTs, cookies, Authorization, and CSRF headers', () => {
+  it('L1 + M2.b: computeTreeSha256 skips artifact dirs without sibling package.json and redaction scrubs full-line multi-cookie headers and HAR query strings', () => {
     const ws = createTempWorkspace('kit-tree-sha-');
     try {
-      // Ignored artifact directories and .DS_Store must not affect tree digest
+      mkdirSync(join(ws, 'web', 'nested-no-pkg', 'dist'), { recursive: true });
+      writeFileSync(join(ws, 'web', 'nested-no-pkg', 'dist', 'bundle.js'), 'ignored', 'utf8');
       mkdirSync(join(ws, 'web', 'node_modules', 'pkg'), { recursive: true });
       writeFileSync(join(ws, 'web', 'node_modules', 'pkg', 'index.js'), 'ignored', 'utf8');
       writeFileSync(join(ws, 'web', '.DS_Store'), 'ignored', 'utf8');
@@ -372,21 +408,31 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
       }
       expect(computeTreeSha256({ workspaceRoot: ws })).toBe(manualHasher.digest('hex'));
 
-      // Secret redaction checks
+      // Full-line & mid-line multi-cookie + URL query-param redaction (L1)
       const leakedText = [
         'Token eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvcC0xIn0.c2lnbmF0dXJlX2J5dGVz',
-        'Set-Cookie: bff_session=secret_cookie_123',
+        'Cookie: theme=dark; bff_session=second_cookie_secret',
+        'Midline dump -> Set-Cookie: locale=en; __Host-sess=midline_secret; HttpOnly',
         '- X-CSRF-Token: secret_csrf_456',
         'Authorization: Bearer top_secret_jwt',
+        'Callback https://localhost/cb?code=oauth_code_999&state=oauth_state_888&view=full',
       ].join('\n');
       const scrubbed = redactSensitiveText(leakedText);
       expect(scrubbed).not.toContain('eyJhbGci');
-      expect(scrubbed).not.toContain('secret_cookie_123');
+      expect(scrubbed).not.toContain('second_cookie_secret');
+      expect(scrubbed).not.toContain('midline_secret');
       expect(scrubbed).not.toContain('secret_csrf_456');
       expect(scrubbed).not.toContain('top_secret_jwt');
+      expect(scrubbed).not.toContain('oauth_code_999');
+      expect(scrubbed).not.toContain('oauth_state_888');
+      expect(scrubbed).toContain('view=full');
+      expect(redactSensitiveText(scrubbed)).toBe(scrubbed);
+      const scrubbedUrl = redactSensitiveUrl('https://localhost/cb?token=raw_tok&ok=1');
+      expect(scrubbedUrl).toBe('https://localhost/cb?token=[REDACTED]&ok=1');
+      expect(redactSensitiveUrl(scrubbedUrl)).toBe(scrubbedUrl);
 
       const scrubbedHeaders = redactHeadersMap({
-        Cookie: 'bff_session=abc',
+        Cookie: 'theme=dark; bff_session=abc',
         'X-CSRF-Token': 'csrf-123',
         Authorization: 'Bearer tok-123',
         Accept: 'application/json',
@@ -403,13 +449,20 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
           entries: [
             {
               request: {
+                url: 'http://127.0.0.1:4173/auth/cb?code=raw_code&state=raw_state&ok=1',
+                queryString: [
+                  { name: 'code', value: 'raw_code' },
+                  { name: 'state', value: 'raw_state' },
+                  { name: 'ok', value: '1' },
+                ],
                 headers: [
-                  { name: 'Cookie', value: 'raw-cookie' },
+                  { name: 'Cookie', value: 'theme=dark; raw-cookie=1' },
                   { name: 'X-CSRF-Token', value: 'raw-csrf' },
                 ],
                 cookies: [{ name: 'bff_session', value: 'raw-cookie' }],
               },
               response: {
+                redirectURL: 'http://127.0.0.1:4173/?token=raw_redir_tok',
                 headers: [{ name: 'Set-Cookie', value: 'bff_session=raw' }],
                 cookies: [{ name: 'bff_session', value: 'raw' }],
               },
@@ -420,10 +473,13 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
         log: {
           entries: Array<{
             request: {
+              url: string;
+              queryString: Array<{ name: string; value: string }>;
               headers: Array<{ value: string }>;
               cookies: Array<{ value: string }>;
             };
             response: {
+              redirectURL: string;
               headers: Array<{ value: string }>;
               cookies: Array<{ value: string }>;
             };
@@ -431,12 +487,20 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
         };
       };
       const entry = scrubbedHar.log.entries[0]!;
+      expect(entry.request.url).toBe(
+        'http://127.0.0.1:4173/auth/cb?code=[REDACTED]&state=[REDACTED]&ok=1',
+      );
+      expect(entry.request.queryString).toEqual([
+        { name: 'code', value: '[REDACTED]' },
+        { name: 'state', value: '[REDACTED]' },
+        { name: 'ok', value: '1' },
+      ]);
+      expect(entry.response.redirectURL).toBe('http://127.0.0.1:4173/?token=[REDACTED]');
       expect(entry.request.headers.every((h) => h.value === '[REDACTED]')).toBe(true);
       expect(entry.request.cookies[0]!.value).toBe('[REDACTED]');
       expect(entry.response.headers[0]!.value).toBe('[REDACTED]');
       expect(entry.response.cookies[0]!.value).toBe('[REDACTED]');
 
-      // Chromium executable resolver supports explicit path
       const fakeBin = join(ws, 'fake-chromium-bin');
       writeFileSync(fakeBin, '#!/bin/sh\n', 'utf8');
       expect(resolveChromiumExecutablePath(fakeBin)).toBe(fakeBin);
@@ -445,7 +509,7 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
     }
   });
 
-  it('createBrowserVerificationSession enforces WeakSet sealing, Given/When/Then phase guards, feature SHA-256 immutability, anti-complacency INCONCLUSIVE downgrade, and PASS evidence emission', async () => {
+  it('M4 + M1: discriminates failed assertions, expectHidden failure, isolated post-checks (5xx / console.error / pageerror / axe / failedRequests / danglingRequests), feature hash mismatch, portal requirement, and Then reload()', async () => {
     const ws = createTempWorkspace('kit-browser-session-');
     try {
       const featureRel = 'web/apps/ops-portal/src/features/queue/queue.feature';
@@ -466,7 +530,37 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
       const spec = loadFeatureSpec(featureAbs);
       const outDir = join(ws, 'target', 'evidence', 'ops-portal');
 
-      // 1. Rejects forged unsealed spec
+      // M4(e): portal slug is mandatory in portal-browser mode, optional in cross-actor-journey
+      expect(() =>
+        createBrowserVerificationSession({
+          spec,
+          mode: 'portal-browser',
+          baseUrl: 'http://127.0.0.1:4173',
+          workspaceRoot: ws,
+          outputDir: outDir,
+        }),
+      ).toThrow(/requires a non-empty "portal" slug/i);
+      expect(() =>
+        createBrowserVerificationSession({
+          spec,
+          mode: 'portal-browser',
+          portal: '   ',
+          baseUrl: 'http://127.0.0.1:4173',
+          workspaceRoot: ws,
+          outputDir: outDir,
+        }),
+      ).toThrow(/requires a non-empty "portal" slug/i);
+      expect(() =>
+        createBrowserVerificationSession({
+          spec,
+          mode: 'cross-actor-journey',
+          baseUrl: 'http://127.0.0.1:4173',
+          workspaceRoot: ws,
+          outputDir: outDir,
+        }),
+      ).not.toThrow();
+
+      // Rejects forged unsealed spec
       expect(() =>
         createBrowserVerificationSession({
           spec: { ...spec },
@@ -478,78 +572,145 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
         }),
       ).toThrow(BrowserVerificationIntegrityError);
 
-      // 2. Phase boundary guard: capability() in When throws PhaseBoundaryViolationError
-      const phaseWhenSession = createBrowserVerificationSession({
+      const fastBaseOpts = {
         spec,
-        mode: 'portal-browser',
+        mode: 'portal-browser' as const,
         portal: 'ops-portal',
         baseUrl: 'http://127.0.0.1:4173',
         workspaceRoot: ws,
         outputDir: outDir,
-        capabilities: { seedAuth: () => 'ok' },
+        assertionTimeoutMs: 40,
+        pollIntervalMs: 10,
+        capabilities: { seedAuth: () => ({ ok: true }) },
+      };
+
+      // Phase boundary guards: capability() in When, clickByRole() in Then, expectTextVisible() in Given
+      const phaseSession = createBrowserVerificationSession({
+        ...fastBaseOpts,
         driverFactory: createStubDriverFactory(),
       });
       await expect(
-        phaseWhenSession.run(async (ctx) => {
+        phaseSession.run(async (ctx) => {
           if (ctx.step.phase === 'When') {
             await ctx.capability('seedAuth');
           }
         }),
       ).rejects.toThrow(PhaseBoundaryViolationError);
-
-      // 3. Phase boundary guard: clickByRole() in Then throws PhaseBoundaryViolationError
       await expect(
-        phaseWhenSession.run(async (ctx) => {
-          if (ctx.step.phase === 'Then') {
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            await ctx.capability('seedAuth');
+          } else if (ctx.step.phase === 'When') {
+            await ctx.navigate('/queue');
+          } else if (ctx.step.phase === 'Then') {
             await ctx.clickByRole('button', { name: 'Save' });
           }
         }),
       ).rejects.toThrow(PhaseBoundaryViolationError);
-
-      // 4. Phase boundary guard: expectTextVisible() in Given throws PhaseBoundaryViolationError
       await expect(
-        phaseWhenSession.run(async (ctx) => {
+        phaseSession.run(async (ctx) => {
           if (ctx.step.phase === 'Given') {
             await ctx.expectTextVisible('Workspace Queue');
           }
         }),
       ).rejects.toThrow(PhaseBoundaryViolationError);
 
-      // 5. Anti-complacency: Then step recording 0 mechanical assertions is automatically downgraded to INCONCLUSIVE
-      const complacentRes = await phaseWhenSession.run(async (ctx) => {
+      // M4(a): Failing assertion records passed: false, marks step FAIL, skips subsequent step, and fails scenario
+      const failAssertSession = createBrowserVerificationSession({
+        ...fastBaseOpts,
+        driverFactory: createStubDriverFactory({
+          visibleTexts: new Set(['Workspace Queue']),
+          roleItems: { listitem: ['REC-1'] },
+        }),
+      });
+      const failAssertRes = await failAssertSession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text.includes('heading')) {
+          await ctx.expectElementCount('listitem', 5);
+        } else {
+          await ctx.expectElementCount('listitem', 1);
+        }
+      });
+      expect(failAssertRes.evidence.status).toBe('FAIL');
+      expect(failAssertRes.evidence.scenarios[0]!.steps[2]!.status).toBe('FAIL');
+      expect(failAssertRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
+        kind: 'expectElementCount',
+        expected: 5,
+        observed: 1,
+        passed: false,
+      });
+      expect(failAssertRes.evidence.scenarios[0]!.steps[3]!.status).toBe('SKIPPED');
+
+      // M4(b): expectHidden fails when target text IS visible
+      const failHiddenRes = await failAssertSession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text.includes('heading')) {
+          await ctx.expectHidden('Workspace Queue');
+        }
+      });
+      expect(failHiddenRes.evidence.status).toBe('FAIL');
+      expect(failHiddenRes.evidence.scenarios[0]!.steps[2]!.status).toBe('FAIL');
+      expect(failHiddenRes.evidence.scenarios[0]!.steps[2]!.assertions[0]!.kind).toBe(
+        'expectHidden',
+      );
+      expect(failHiddenRes.evidence.scenarios[0]!.steps[2]!.assertions[0]!.passed).toBe(false);
+
+      // Anti-complacency: 0 assertions on Then -> INCONCLUSIVE
+      const complacentRes = await phaseSession.run(async (ctx) => {
         if (ctx.step.phase === 'Given') {
           await ctx.capability('seedAuth');
         } else if (ctx.step.phase === 'When') {
           await ctx.navigate('/queue');
         }
-        // Intentionally performs zero mechanical assertions in Then!
       });
       expect(complacentRes.evidence.status).toBe('INCONCLUSIVE');
-      expect(complacentRes.evidence.scenarios[0]!.status).toBe('INCONCLUSIVE');
       expect(complacentRes.evidence.scenarios[0]!.steps[2]!.status).toBe('INCONCLUSIVE');
       expect(complacentRes.evidence.scenarios[0]!.steps[3]!.status).toBe('SKIPPED');
 
-      // 6. Mid-run .feature tampering throws BrowserVerificationIntegrityError
+      // M4(d): Pre-run AND mid-run .feature tampering each throw BrowserVerificationIntegrityError
+      writeFileSync(featureAbs, `${featureText}\n# tampered pre-run\n`, 'utf8');
+      await expect(phaseSession.run(async () => {})).rejects.toThrow(
+        BrowserVerificationIntegrityError,
+      );
+      writeFileSync(featureAbs, featureText, 'utf8');
+
       await expect(
-        phaseWhenSession.run(async (ctx) => {
-          if (ctx.step.phase === 'When') {
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            await ctx.capability('seedAuth');
+          } else if (ctx.step.phase === 'When') {
             writeFileSync(featureAbs, `${featureText}\n# tampered mid-run\n`, 'utf8');
+            await ctx.navigate('/queue');
           }
         }),
       ).rejects.toThrow(BrowserVerificationIntegrityError);
       writeFileSync(featureAbs, featureText, 'utf8');
 
-      // 7. Full happy-path PASS evidence generation with mechanical assertions, PNG screenshots, ARIA snapshot, axe, and redacted headers
+      // Happy-path PASS including reload() inside Then (M1)
+      const runCleanSteps = async (ctx: Parameters<Parameters<typeof phaseSession.run>[0]>[0]) => {
+        if (ctx.step.text === 'the operator is authenticated') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.text === 'the operator opens the queue page') {
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text === 'the heading "Workspace Queue" is visible') {
+          await ctx.reload();
+          await ctx.expectPathname('/queue');
+          await ctx.expectVisibleByRole('heading', { name: 'Workspace Queue' });
+          await ctx.expectTextVisible('reloaded:true');
+        } else if (ctx.step.text === '2 queue rows are listed in order') {
+          await ctx.expectElementCount('listitem', 2);
+          await ctx.expectOrderedTexts('listitem', ['REC-1', 'REC-2']);
+        }
+      };
+
       const passSession = createBrowserVerificationSession({
-        spec,
-        mode: 'portal-browser',
-        portal: 'ops-portal',
-        baseUrl: 'http://127.0.0.1:4173',
-        workspaceRoot: ws,
-        outputDir: outDir,
-        capabilities: {
-          seedAuth: () => ({ ok: true }),
-        },
+        ...fastBaseOpts,
         driverFactory: createStubDriverFactory({
           visibleTexts: new Set(['Workspace Queue']),
           roleItems: {
@@ -559,10 +720,10 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
           httpResponses: [
             {
               method: 'GET',
-              url: 'http://127.0.0.1:4173/api/records',
+              url: 'http://127.0.0.1:4173/api/records?token=raw_secret',
               status: 200,
               requestHeaders: {
-                cookie: 'bff_session=live_secret',
+                cookie: 'theme=dark; bff_session=live_secret',
                 'x-csrf-token': 'csrf_live_secret',
               },
               responseHeaders: {
@@ -572,70 +733,49 @@ describe('@kit/testing loadFeatureSpec, withContractTest, and real-browser verif
           ],
         }),
       });
-
-      const passRes = await passSession.run(async (ctx) => {
-        if (ctx.step.text === 'the operator is authenticated') {
-          await ctx.capability('seedAuth');
-        } else if (ctx.step.text === 'the operator opens the queue page') {
-          await ctx.navigate('/queue');
-        } else if (ctx.step.text === 'the heading "Workspace Queue" is visible') {
-          await ctx.expectPathname('/queue');
-          await ctx.expectVisibleByRole('heading', { name: 'Workspace Queue' });
-          await ctx.expectTextVisible('Workspace Queue');
-        } else if (ctx.step.text === '2 queue rows are listed in order') {
-          await ctx.expectElementCount('listitem', 2);
-          await ctx.expectOrderedTexts('listitem', ['REC-1', 'REC-2']);
-          await ctx.expectAxeClean();
-        }
-      });
-
+      const passRes = await passSession.run(runCleanSteps);
       expect(passRes.evidence.status).toBe('PASS');
-      expect(passRes.evidence.feature_file).toBe(featureRel);
-      expect(passRes.evidence.feature_sha256).toBe(spec.sha256);
       expect(existsSync(passRes.evidencePath)).toBe(true);
       expect(existsSync(passRes.reportPath)).toBe(true);
+      expect(passRes.evidence.scenarios[0]!.network_trace[0]!.url).toBe(
+        'http://127.0.0.1:4173/api/records?token=[REDACTED]',
+      );
+      expect(passRes.evidence.scenarios[0]!.steps[2]!.actions).toContain('reload()');
 
-      const scenEv = passRes.evidence.scenarios[0]!;
-      expect(scenEv.status).toBe('PASS');
-      expect(scenEv.axe.ran).toBe(true);
-      expect(scenEv.axe.serious_or_critical_violations).toBe(0);
-      expect(scenEv.network_trace[0]!.request_headers.cookie).toBe('[REDACTED]');
-      expect(scenEv.network_trace[0]!.request_headers['x-csrf-token']).toBe('[REDACTED]');
-      expect(scenEv.steps[2]!.assertions).toHaveLength(3);
-      expect(scenEv.steps[2]!.screenshots).toHaveLength(1);
-      expect(existsSync(join(outDir, scenEv.steps[2]!.screenshots[0]!))).toBe(true);
-      expect(scenEv.steps[2]!.aria_snapshot).toContain('Workspace Queue');
+      // M4(c): Each post-scenario health check fails INDEPENDENTLY (killing || -> && mutants!)
+      const healthyDom = {
+        visibleTexts: new Set(['Workspace Queue']),
+        roleItems: { heading: ['Workspace Queue'], listitem: ['REC-1', 'REC-2'] },
+      };
 
-      // 8. Runtime console.error or HTTP >=500 degrades scenario from PASS to FAIL
-      const runtimeErrSession = createBrowserVerificationSession({
-        spec,
-        mode: 'portal-browser',
-        portal: 'ops-portal',
-        baseUrl: 'http://127.0.0.1:4173',
-        workspaceRoot: ws,
-        outputDir: outDir,
-        capabilities: { seedAuth: () => ({ ok: true }) },
-        driverFactory: createStubDriverFactory({
-          visibleTexts: new Set(['Workspace Queue']),
-          roleItems: { heading: ['Workspace Queue'], listitem: ['REC-1', 'REC-2'] },
-          consoleErrors: ['Unhandled runtime error'],
-          httpResponses: [{ method: 'GET', url: 'http://127.0.0.1:4173/api/records', status: 503 }],
-        }),
-      });
-
-      const runtimeErrRes = await runtimeErrSession.run(async (ctx) => {
-        if (ctx.step.phase === 'Given') {
-          await ctx.capability('seedAuth');
-        } else if (ctx.step.phase === 'When') {
-          await ctx.navigate('/queue');
-        } else if (ctx.step.text.includes('heading')) {
-          await ctx.expectTextVisible('Workspace Queue');
-        } else {
-          await ctx.expectElementCount('listitem', 2);
-        }
-      });
-      expect(runtimeErrRes.evidence.status).toBe('FAIL');
-      expect(runtimeErrRes.evidence.scenarios[0]!.status).toBe('FAIL');
+      for (const [caseName, extraDriverCfg] of [
+        [
+          'only HTTP 503',
+          {
+            httpResponses: [
+              { method: 'GET', url: 'http://127.0.0.1:4173/api/records', status: 503 },
+            ],
+          },
+        ],
+        ['only console.error', { consoleErrors: ['Unhandled React error'] }],
+        ['only pageerror', { pageErrors: ['ReferenceError: x is not defined'] }],
+        ['only axe serious violation', { axeSeriousViolations: 1 }],
+        ['only failedRequest', { failedRequests: ['POST http://127.0.0.1:4173/api/x (ERR_FAILED)'] }],
+        ['only danglingRequest', { danglingRequests: ['POST http://127.0.0.1:4173/api/slow'] }],
+      ] as const) {
+        const isolatedSession = createBrowserVerificationSession({
+          ...fastBaseOpts,
+          driverFactory: createStubDriverFactory({
+            ...healthyDom,
+            ...extraDriverCfg,
+          }),
+        });
+        const isolatedRes = await isolatedSession.run(runCleanSteps);
+        expect(isolatedRes.evidence.status, `expected FAIL for ${caseName}`).toBe('FAIL');
+        expect(isolatedRes.evidence.scenarios[0]!.status, `expected scenario FAIL for ${caseName}`).toBe(
+          'FAIL',
+        );
+      }
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }

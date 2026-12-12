@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./browser": "./src/browser.ts",
     "./gherkin": "./src/gherkin.ts",
+    "./gherkin-spec": "./src/gherkin-spec.ts",
     "./msw": "./src/msw.ts",
     "./polyfills": "./src/polyfills.ts"
   },

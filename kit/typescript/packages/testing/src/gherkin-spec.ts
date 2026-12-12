@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ContractAntiDriftError } from './errors.js';
@@ -749,7 +749,12 @@ export function parseFeatureInternal(
     ensureNoDanglingTags(lineNo);
     pendingNoHttpComment = undefined;
 
-    if (lowercaseStepKeywordRe.test(trimmed)) {
+    const inStepBlock =
+      section.kind === 'background' ||
+      section.kind === 'scenario' ||
+      (section.kind === 'outline' && section.activeExamples === null);
+
+    if (inStepBlock && lowercaseStepKeywordRe.test(trimmed)) {
       throw new Error(
         `${filePath}:${lineNo}: Gherkin step keyword must be capitalized ("${trimmed}").`,
       );
@@ -974,4 +979,78 @@ export function loadFeatureSpec(
   });
   VERIFIED_FEATURE_SPECS.add(spec);
   return spec;
+}
+
+const SKIPPED_TREE_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'coverage',
+  '.turbo',
+  '.vite',
+  'build',
+  'target',
+]);
+
+export interface ComputeTreeSha256Options {
+  readonly workspaceRoot: string;
+  readonly contractsRoot?: string;
+  readonly webRoot?: string;
+}
+
+/**
+ * Computes a deterministic SHA-256 digest over `<contractsRoot>` and `<webRoot>` regular files
+ * sorted by UTF-8 byte order of relative POSIX path (`<rel_posix>\0<raw_bytes>\0`), matching
+ * `specctl::evidence::compute_workspace_tree_sha256` byte-for-byte.
+ */
+export function computeTreeSha256(options: ComputeTreeSha256Options): string {
+  const wsRoot = resolve(options.workspaceRoot);
+  const contractsRel = options.contractsRoot ?? 'contracts';
+  const webRel = options.webRoot ?? 'web';
+  const roots = [resolve(wsRoot, contractsRel), resolve(wsRoot, webRel)];
+
+  const discovered: Array<{ relPosix: string; fullPath: string }> = [];
+
+  const walk = (dir: string): void => {
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+      return;
+    }
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIPPED_TREE_DIRS.has(entry.name)) {
+          walk(fullPath);
+        }
+      } else if (entry.isFile()) {
+        if (entry.name === '.DS_Store') {
+          continue;
+        }
+        const relPosix = relative(wsRoot, fullPath).split(sep).join('/');
+        discovered.push({ relPosix, fullPath });
+      }
+    }
+  };
+
+  for (const r of roots) {
+    walk(r);
+  }
+
+  discovered.sort((a, b) =>
+    Buffer.compare(Buffer.from(a.relPosix, 'utf8'), Buffer.from(b.relPosix, 'utf8')),
+  );
+
+  const hasher = createHash('sha256');
+  let prevRel: string | null = null;
+  for (const item of discovered) {
+    if (item.relPosix === prevRel) {
+      continue;
+    }
+    prevRel = item.relPosix;
+    const rawBytes = readFileSync(item.fullPath);
+    hasher.update(Buffer.from(item.relPosix, 'utf8'));
+    hasher.update(Buffer.from([0]));
+    hasher.update(rawBytes);
+    hasher.update(Buffer.from([0]));
+  }
+  return hasher.digest('hex');
 }

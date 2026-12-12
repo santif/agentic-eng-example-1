@@ -544,13 +544,11 @@ fn check_web_traceability(
     )
     .expect("valid skipped test regex");
     let local_harness_stub_re = Regex::new(
-        r"\b(?:function\s+(?:loadFeature|loadFeatureSpec|defineFeature|describeFeature|createContractTestServer|withContractTest)\b|(?:const|let|var)\s+(?:loadFeature|loadFeatureSpec|defineFeature|describeFeature|createContractTestServer|withContractTest)\b)",
+        r"\b(?:function\s+(?:loadFeature|loadFeatureSpec|defineFeature|describeFeature|createContractTestServer|withContractTest|expectNoAxeViolations|runAxe|axe)\b|(?:const|let|var)\s+(?:loadFeature|loadFeatureSpec|defineFeature|describeFeature|createContractTestServer|withContractTest|expectNoAxeViolations|runAxe|axe)\b)",
     )
     .expect("valid local harness stub regex");
     let active_vitest_call_re =
         Regex::new(r"\b(?:it|test)\s*(?:<[^>]*>)?\s*\(").expect("valid active vitest call regex");
-    let axe_call_re = Regex::new(r"\b(?:expectNoAxeViolations|runAxe|axe)\s*\(")
-        .expect("valid axe invocation regex");
     let create_el_re = Regex::new(r"\b(?:(?:React\s*\.\s*)?createElement|jsx(?:s|DEV)?)\s*\(")
         .expect("valid createElement/jsx regex");
     let entrypoint_rules = EntrypointRegexes::new();
@@ -564,6 +562,8 @@ fn check_web_traceability(
                 | "describeFeature"
                 | "createContractTestServer"
                 | "withContractTest"
+                | "expectNoAxeViolations"
+                | "runAxe"
         )
     };
 
@@ -675,18 +675,34 @@ fn check_web_traceability(
                 && !is_skipped_test
                 && active_vitest_call_re.is_match(&masked_code)
             {
-                runs_axe_test = axe_call_re.is_match(&masked_code);
-
+                let mut bound_axe_callees: BTreeSet<String> = BTreeSet::new();
                 let mut bound_server_callees: BTreeSet<String> = BTreeSet::new();
                 for (spec, exp, loc) in &runtime_bindings {
                     if matches_clean_pkg_or_subpath(spec, testing_pkg) {
+                        if matches!(exp.as_str(), "expectNoAxeViolations" | "runAxe") {
+                            bound_axe_callees.insert(loc.clone());
+                        }
                         if exp == "createContractTestServer" {
                             bound_server_callees.insert(loc.clone());
                         } else if exp == "*" {
+                            bound_axe_callees.insert(format!("{loc}.expectNoAxeViolations"));
+                            bound_axe_callees.insert(format!("{loc}.runAxe"));
                             bound_server_callees.insert(format!("{loc}.createContractTestServer"));
+                        }
+                    } else if matches_clean_pkg_or_subpath(spec, "vitest-axe") {
+                        if matches!(exp.as_str(), "axe" | "default") {
+                            bound_axe_callees.insert(loc.clone());
+                        } else if exp == "*" {
+                            bound_axe_callees.insert(format!("{loc}.axe"));
                         }
                     }
                 }
+                runs_axe_test = bound_axe_callees.iter().any(|callee| {
+                    let pat = format!(r"\b{}\s*\(", regex::escape(callee));
+                    Regex::new(&pat)
+                        .ok()
+                        .is_some_and(|re| re.is_match(&masked_code))
+                });
                 runs_contract_server_test = bound_server_callees.iter().any(|callee| {
                     let pat = format!(r"\b{}\s*\(", regex::escape(callee));
                     Regex::new(&pat)
@@ -1605,7 +1621,7 @@ fn is_snake_case_ident(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-fn collect_contract_wire_snake_fields(ws: &WorkspacePaths) -> Result<BTreeSet<String>> {
+pub(crate) fn collect_contract_wire_snake_fields(ws: &WorkspacePaths) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     let Some(contracts_dir) = ws.contracts_dir() else {
         return Ok(out);

@@ -1,51 +1,10 @@
 import { installJsdomPolyfills } from './polyfills.js';
 
-// Automatically install deterministic jsdom polyfills on @kit/testing import
+// Automatically install deterministic jsdom polyfills on @kit/testing import.
+// Note: Real-browser Playwright/Chromium helpers live exclusively under `@kit/testing/browser`
+// so jsdom unit/contract suites never load `playwright-core`.
 installJsdomPolyfills();
 
-export {
-  BrowserVerificationIntegrityError,
-  PhaseBoundaryViolationError,
-  StepBlockedError,
-  StepInconclusiveError,
-  computeTreeSha256,
-  createBrowserVerificationSession,
-  createPlaywrightChromiumDriverFactory,
-  isSensitiveHeaderOrCookieName,
-  redactHarJson,
-  redactHeadersMap,
-  redactSensitiveText,
-  resolveChromiumExecutablePath,
-  type AccessibleQueryOptions,
-  type AriaRoleName,
-  type BrowserDriverFactory,
-  type BrowserDriverFactoryContext,
-  type BrowserScenarioDriver,
-  type BrowserScenarioTelemetry,
-  type BrowserStepInterpreter,
-  type BrowserVerificationRunResult,
-  type BrowserVerificationSession,
-  type ComputeTreeSha256Options,
-  type CreateBrowserVerificationSessionOptions,
-  type EvidenceAssertionRecord,
-  type EvidenceAxeRecord,
-  type EvidenceAxeViolationSummary,
-  type EvidenceDocumentRecord,
-  type EvidenceNetworkTraceRecord,
-  type EvidenceScenarioRecord,
-  type EvidenceStepRecord,
-  type EvidenceUnexpectedHttpRecord,
-  type InputValueObservation,
-  type PlaywrightDriverOptions,
-  type RoleObservation,
-  type StepExecutionContext,
-  type TextObservation,
-  type VerificationCapabilityHandler,
-  type VerificationMode,
-  type VerificationStepScope,
-  type VerificationStepStatus,
-  type VerificationVerdictStatus,
-} from './browser.js';
 export {
   advanceGherkinStepPhase,
   defineFeature,

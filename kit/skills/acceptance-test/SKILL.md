@@ -7,9 +7,10 @@ description: "Unified real-browser and stakeholder Gherkin behavioral verifier (
 
 Execute pure business/UX Gherkin `.feature` specifications against the live containerized
 local stack in one of two modes — **`portal-browser`** (independent real-browser portal
-verification) or **`cross-actor-journey`** (multi-actor stakeholder journeys) — emit
-structured machine-checkable evidence (`evidence.json` + `report.md`), verify integrity
-with `specctl evidence verify`, and restore clean stack state.
+verification emitting `target/evidence/<run-id>/` receipts verified via
+`specctl evidence verify --check-tree`) or **`cross-actor-journey`** (multi-actor
+stakeholder journeys under `<tests_root>/acceptance/features/*.feature`) — and restore
+clean stack state.
 
 ## Modes & Entry Contract
 
@@ -19,16 +20,21 @@ with `specctl evidence verify`, and restore clean stack state.
    - **Hard independence & read-only rule:** The Verifier Agent MUST NOT edit `<web_root>/`,
      `<services_root>/`, `<contracts_root>/`, `<kb_root>/`, or any `.feature` file. It loads
      each target `<web_root>/apps/<portal>/src/features/<slice>/<slice>.feature` via
-     `loadFeatureSpec` (`@kit/testing/browser`), drives a real Chromium browser
-     (`playwright-core` + `axe-core`) via `createBrowserVerificationSession` against the
-     live BFF + upstream stack (`make up`), writes untracked evidence under
+     `loadFeatureSpec` from **`@kit/testing/browser`** (never from the root `@kit/testing`
+     jsdom barrel), drives a real Chromium browser (`playwright-core` + `axe-core`) via
+     `createBrowserVerificationSession` against the live BFF + upstream stack (`make up`),
+     writes untracked evidence (including redacted `.har` traces by default) under
      `target/evidence/<run-id>/<portal>/<slice>/`, and validates every receipt with
      `specctl evidence verify target/evidence/<run-id> --check-tree`.
 2. **Mode B — `cross-actor-journey` (optional stakeholder validation on `<tests_root>/acceptance/features/*.feature`):**
-   - Executes end-to-end multi-actor business scenarios across active portals and/or public
-     edge gateways + development control plane, emitting structured evidence under
-     `target/evidence/<run-id>/journeys/` (validated with `specctl evidence verify`) or
-     exploratory reports under `<tests_root>/acceptance/reports/`.
+   - Executes end-to-end multi-actor business scenarios across public edge gateways, active
+     portals, and the development control plane (`POST /reset`, `PUT /clock`, `POST /tokens`,
+     `GET /settled`). Whenever a journey requires external-world events inside `When` steps
+     (such as advancing the clock, settling external callbacks, or switching actor gateways),
+     run as an exploratory gateway/API journey writing a timestamped report to
+     `<tests_root>/acceptance/reports/<YYYYMMDD-HHMMSS>-report.md`; emit
+     `target/evidence/<run-id>/` browser receipts only for browser-driven slices obeying
+     `Given`-only setup capabilities.
 3. **Never substitute `acceptance-test` for `e2e` deterministic Hurl/race gates or `attest` OKF §10 receipts.**
 
 ## Governance & Anti-Complacency Boundaries
@@ -40,31 +46,38 @@ with `specctl evidence verify`, and restore clean stack state.
   `tree_sha256` with `--check-tree`). Never weaken or rewrite a `.feature` expectation to
   force a `PASS`.
 - **Closed verdict vocabulary (`PASS` | `FAIL` | `BLOCKED` | `INCONCLUSIVE`):**
-  - Every `PASS` `Then`-phase step MUST record `>= 1` passing mechanical assertion
-    (`expectVisibleByRole`, `expectTextVisible`, `expectHidden`, `expectElementCount`,
-    `expectOrderedTexts`, `expectPathname`, `expectInputValueByLabel`, `expectAxeClean`), a
-    valid on-disk PNG screenshot, and a non-empty `aria_snapshot`. Any `Then` step with `0`
-    mechanical assertions is automatically downgraded to `INCONCLUSIVE`.
-  - Every `PASS` scenario MUST complete a real-browser `axe-core` audit with `0`
-    `serious`/`critical` violations and `0` `console.error`, uncaught `pageerror`, or
-    unexpected HTTP `>= 500` / unallowlisted `403` responses.
+  - Every `PASS` `When`-phase step in `portal-browser` mode MUST record `>= 1` browser UI
+    action (`clickByRole`, `fillByRole`, `fillByLabel`, `selectByLabel`, `pressKey`,
+    `navigate`, `reload`), with automatic network-quiescence + render-frame settling.
+  - Every `PASS` `Then`-phase step MUST record `>= 1` passing mechanical assertion from the
+    closed primitive set (`expectVisibleByRole`, `expectTextVisible`, `expectHidden`,
+    `expectElementCount`, `expectOrderedTexts`, `expectPathname`,
+    `expectInputValueByLabel`, `expectAxeClean`), a valid on-disk PNG screenshot, and a
+    non-empty `aria_snapshot`. Any `Then` step with `0` mechanical assertions is
+    automatically downgraded to `INCONCLUSIVE`.
+  - Every `PASS` scenario MUST complete a real-browser `axe-core` audit across `light` and
+    `dark` color schemes (`emulateMedia({ colorScheme })`) with `0` `serious`/`critical`
+    violations and `0` `console.error`, uncaught `pageerror`, failed/dangling network
+    requests, or unexpected HTTP `>= 500` / unallowlisted `403` responses.
 - **Strict phase separation (`Given` vs `When` vs `Then`):**
   - Privileged setup capabilities (`POST /reset`, frozen clock `PUT /clock`, token minting
     `POST /tokens`, BFF dev session exchange `POST /auth/session`, upstream seeding) are
     permitted **only in `Given`**.
   - `When` drives the real UI exclusively through accessible ARIA roles, labels, and
-    keyboard interactions (`clickByRole`, `fillByRole`, `fillByLabel`, `selectByLabel`,
-    `pressKey`, `navigate`) — never `page.route` network mocks or direct storage injection.
-  - `Then` performs read-only DOM/ARIA/URL/axe observation and mechanical assertions only.
-- **Secret redaction:** Never persist raw JWTs (`eyJ...`), `Cookie`, `Set-Cookie`,
-  `Authorization`, or `X-CSRF-Token` values in `evidence.json`, `report.md`, or `.har` traces.
+    keyboard interactions — never `page.route` network mocks or direct storage injection.
+  - `Then` blocks mutating UI inputs (`click*`, `fill*`, `select*`, `pressKey`, `navigate`)
+    while permitting read-only **`reload()`** to verify durable server-side persistence
+    across full page reloads alongside mechanical assertions.
+- **Secret redaction:** Never persist raw JWTs (`eyJ...`), full-line `Cookie`/`Set-Cookie`
+  headers, sensitive query parameters, `Authorization`, or `X-CSRF-Token` values in
+  `evidence.json`, `report.md`, or `.har` traces.
 
 ## Inputs to Read
 
 - `project.toml` and `<kb_root>/decisions/` (frontend governance and agentic browser evidence ADRs).
 - Target `.feature` file(s) under `<web_root>/apps/<portal>/src/features/<slice>/` (`portal-browser`) or `<tests_root>/acceptance/features/` (`cross-actor-journey`).
 - `<contracts_root>/bff.yaml`, `<contracts_root>/edge.yaml`, and `<kb_root>/design/edge-and-adapters.md` (gateway/BFF ports, session exchange, and dev control-plane endpoints).
-- `@kit/testing/browser` (`loadFeatureSpec`, `createBrowserVerificationSession`, `computeTreeSha256`).
+- `@kit/testing/browser` (`loadFeatureSpec`, `createBrowserVerificationSession`, `computeTreeSha256`) and `<kit_root>/typescript/packages/testing/bin/run-verifier.mjs`.
 
 ## Procedure
 
@@ -78,13 +91,17 @@ with `specctl evidence verify`, and restore clean stack state.
      browser sessions via the BFF dev session endpoint (`POST /auth/session`) when testing
      session-authenticated portals.
 3. **Execute scenario steps via `@kit/testing/browser` in an ephemeral runner:**
-   - Place any one-off TypeScript/ESM runner script in an untracked temporary directory
-     (e.g. `target/evidence/<run-id>/runner.mjs`, deleted or left untracked under `target/`)
-     — never commit persistent `*.steps.*` files into `<web_root>/`.
-   - Bind `loadFeatureSpec` + `createBrowserVerificationSession` and execute every expanded
-     `Background:`, `Rule:`, and `Scenario Outline:` step in order, waiting for async
-     convergence (`GET /settled` where cross-context reactions are involved).
-4. **Verify emitted evidence mechanically:**
+   - Place the one-off TypeScript/ESM runner script in untracked
+     `target/evidence/<run-id>/runner.ts` (never commit `*.steps.*` files into `<web_root>/`),
+     importing `{ loadFeatureSpec, createBrowserVerificationSession } from '@kit/testing/browser'`.
+   - Execute it via the toolkit's built-in module-hook runner (which resolves
+     `@kit/testing/browser` from `<kit_root>/typescript/` regardless of the script's location):
+
+```sh
+node <kit_root>/typescript/packages/testing/bin/run-verifier.mjs target/evidence/<run-id>/runner.ts
+```
+
+4. **Verify emitted evidence mechanically (`portal-browser`):**
 
 ```sh
 cargo run --quiet --package specctl -- trace
@@ -96,11 +113,11 @@ cargo run --quiet --package specctl -- evidence verify target/evidence/<run-id> 
      coverage, and secret redaction while reporting the non-pass verdict honestly.
 5. **Restore clean stack state:**
    - Reset dev state (`POST /reset`), unfreeze clock (`DELETE /clock`), remove any temporary
-     runner scratch files outside `target/`, and run `make down` if the stack was started
-     solely for this verification session.
+     scratch files outside `target/`, and run `make down` if the stack was started solely
+     for this verification session.
 
 ## Verification Gate
 
 - `cargo run --quiet --package specctl -- trace` exits `0`.
-- `cargo run --quiet --package specctl -- evidence verify target/evidence/<run-id> --check-tree` exits `0` (`PASS` required for feature completion).
+- For `portal-browser` runs, `cargo run --quiet --package specctl -- evidence verify target/evidence/<run-id> --check-tree` exits `0` (`PASS` required for feature completion).
 - Working tree has zero edits to `.feature` or source files from the verifier run, and the container stack is restored clean or torn down.
