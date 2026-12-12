@@ -701,10 +701,16 @@ fn verify_single_evidence_file(
                 }
             }
 
+            let has_browser_ui_action = step.actions.iter().any(|a| {
+                let t = a.trim();
+                !t.is_empty()
+                    && !t.starts_with("allowHttpStatus(")
+                    && !t.starts_with("allowRequestFailure(")
+            });
             if doc.mode == "portal-browser"
                 && step.status == "PASS"
                 && step.phase == "When"
-                && step.actions.is_empty()
+                && !has_browser_ui_action
             {
                 errors.push(format!(
                     "{ev_label}: scenario '{}' When-phase step #{} ('{} {}') is marked PASS without recording any browser UI action",

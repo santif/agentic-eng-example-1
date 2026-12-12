@@ -5003,6 +5003,11 @@ portals:
             "# Design: UC-001\nFeature: F\n  Rule: First rule\n    Scenario: Shared scenario title\n      Given a\n      Then b\n  Rule: Second rule\n    Scenario: Shared scenario title\n      Given c\n      Then d\n",
             "duplicate Scenario title 'Shared scenario title'",
         ),
+        (
+            "L4 returns 422 with explicit HTTP refusal lexicon",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the server returns 422 with a refusal\n",
+            "HTTP status phrase 'returns 422'",
+        ),
     ] {
         tmp.write(
             "web/apps/intake-portal/src/features/intake/intake.feature",
@@ -5034,9 +5039,10 @@ portals:
         dup_rep.errors
     );
 
-    // M3 `should-pass` business prose suite:
+    // M3 + L4 `should-pass` business prose suite:
     // - Multi-line Feature: and Rule: descriptions starting with lowercase `and ...`
     // - `"Then the directory search returns 200 records"` and `"When the requester returns 300 units"`
+    // - `"When the requester returns 300 with a receipt"` and `"And the coordinator returns 200 because of a recall"`
     // - Uppercase business identifiers in quotes `"#O-1001"` and `"#ALP-2026-01"`
     // - Natural words `"branch locator"` and `"operators react promptly"`
     tmp.write(
@@ -5053,6 +5059,8 @@ Feature: Portal intake search and returns
     Scenario: Operator searches batches and inspects reference "#O-1001"
       Given the intake portal branch locator view is open for ticket "#O-1001"
       When the requester returns 300 units from batch "#ALP-2026-01"
+      And the requester returns 300 with a receipt
+      And the coordinator returns 200 because of a recall
       Then the directory search returns 200 records
       And operators react promptly to the updated count
 "##,
@@ -5416,6 +5424,17 @@ Feature: Intake ticket verification
             ],
         ),
         (
+            "When PASS with only allowHttpStatus in actions (M5/L8)",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][2]["actions"] =
+                    serde_json::json!(["allowHttpStatus(403)"]);
+            }),
+            &[
+                "When-phase step #3",
+                "marked PASS without recording any browser UI action",
+            ],
+        ),
+        (
             "Then PASS without PNG screenshot",
             Box::new(|d| {
                 d["scenarios"][0]["steps"][3]["screenshots"] = serde_json::json!([]);
@@ -5756,5 +5775,192 @@ topic_tags = ["intake"]
     assert_eq!(
         ts_sha, rust_sha,
         "TS computeTreeSha256 and Rust compute_workspace_tree_sha256 diverged!"
+    );
+}
+
+#[test]
+fn live_chromium_expected_422_and_anonymous_401_pass_specctl_evidence_verify() {
+    let ts_testing_nm = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../typescript/packages/testing/node_modules/playwright-core");
+    let ts_root_nm = Path::new(env!("CARGO_MANIFEST_DIR")).join("../typescript/node_modules");
+    if !ts_testing_nm.exists() && !ts_root_nm.exists() {
+        // Inside standalone extract-check before pnpm install runs in kit/typescript
+        return;
+    }
+
+    let tmp = TempWorkspace::new("live-chromium-evidence-verify");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Live Chromium to specctl evidence verify test."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+web_root = "web"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake"]
+"#,
+    );
+    tmp.write(
+        "contracts/refusals.yaml",
+        "version: \"1.0\"\nrefusals: {}\n",
+    );
+    tmp.write(
+        "web/apps/ops-portal/src/features/live/refusal-and-auth.feature",
+        r#"# Design: UC-001
+Feature: Expected refusal and anonymous session gate
+  Scenario: Invalid submission displays accessible refusal alert
+    Given the live queue page is open
+    When the operator clicks submit invalid
+    Then the refusal notice is displayed accessibly
+
+  Scenario: Unauthenticated visitor sees workspace sign-in prompt
+    Given the visitor opens the protected workspace
+    When the sign-in screen finishes loading
+    Then the workspace sign-in prompt is visible
+"#,
+    );
+
+    let ws_root_json = serde_json::to_string(&tmp.path().to_string_lossy()).unwrap();
+    let runner_script = tmp.path().join("run-live-m5-probe.ts");
+    fs::write(
+        &runner_script,
+        format!(
+            r#"import {{ createServer }} from 'node:http';
+import {{ join }} from 'node:path';
+import {{
+  createBrowserVerificationSession,
+  loadFeatureSpec,
+  resolveChromiumExecutablePath,
+}} from '@kit/testing/browser';
+
+let chromiumPath = null;
+try {{
+  chromiumPath = resolveChromiumExecutablePath();
+}} catch {{
+  process.stdout.write('SKIP_NO_CHROMIUM');
+  process.exit(0);
+}}
+
+const wsRoot = {ws_root_json};
+const server = createServer((req, res) => {{
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  if (req.method === 'GET' && url.pathname === '/app') {{
+    res.writeHead(200, {{ 'Content-Type': 'text/html; charset=utf-8' }});
+    res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8" /><link rel="icon" href="data:," /><title>Queue</title><style>:root,[data-mode="light"]{{background:#fff;color:#111}}[data-mode="dark"]{{background:#121212;color:#f5f5f5}}button{{background:#1d4ed8;color:#fff;border:0;padding:8px 12px}}</style></head><body data-mode="light"><main><h1>Queue</h1><button type="button" id="b">Submit Invalid</button><div id="s"></div></main><script>document.getElementById('b').onclick=async()=>{{const r=await fetch('/api/submit',{{method:'POST'}});if(r.status===422){{const j=await r.json();const d=document.createElement('div');d.setAttribute('role','alert');d.textContent=j.message;document.getElementById('s').appendChild(d);}}}};</script></body></html>`);
+    return;
+  }}
+  if (req.method === 'POST' && url.pathname === '/api/submit') {{
+    setTimeout(() => {{
+      res.writeHead(422, {{ 'Content-Type': 'application/problem+json' }});
+      res.end(JSON.stringify({{ message: 'Submission refused: invalid amount' }}));
+    }}, 120);
+    return;
+  }}
+  if (req.method === 'GET' && url.pathname === '/login-gate') {{
+    res.writeHead(200, {{ 'Content-Type': 'text/html; charset=utf-8' }});
+    res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8" /><link rel="icon" href="data:," /><title>Sign In</title><style>:root,[data-mode="light"]{{background:#fff;color:#111}}[data-mode="dark"]{{background:#121212;color:#f5f5f5}}button{{background:#1d4ed8;color:#fff;border:0;padding:8px 12px}}</style></head><body data-mode="light"><main id="g"><p>Checking...</p></main><script>(async()=>{{const r=await fetch('/auth/session');if(r.status===401){{document.getElementById('g').innerHTML='<h1>Sign in to Workspace</h1><button type="button">Continue with SSO</button>';}}}})();</script></body></html>`);
+    return;
+  }}
+  if (req.method === 'GET' && url.pathname === '/auth/session') {{
+    setTimeout(() => {{
+      res.writeHead(401, {{ 'Content-Type': 'application/problem+json' }});
+      res.end(JSON.stringify({{ status: 401 }}));
+    }}, 80);
+    return;
+  }}
+  res.writeHead(404);
+  res.end('not found');
+}});
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const addr = server.address();
+const baseUrl = `http://127.0.0.1:${{addr.port}}`;
+try {{
+  const spec = loadFeatureSpec(join(wsRoot, 'web/apps/ops-portal/src/features/live/refusal-and-auth.feature'));
+  const session = createBrowserVerificationSession({{
+    spec,
+    mode: 'portal-browser',
+    portal: 'ops-portal',
+    baseUrl,
+    workspaceRoot: wsRoot,
+    outputDir: join(wsRoot, 'target/evidence/live-m5'),
+    playwright: {{ executablePath: chromiumPath, headless: true }},
+  }});
+  await session.run(async (ctx) => {{
+    if (ctx.step.text === 'the live queue page is open') {{
+      await ctx.navigate('/app');
+    }} else if (ctx.step.text === 'the operator clicks submit invalid') {{
+      await ctx.clickByRole('button', {{ name: 'Submit Invalid' }});
+    }} else if (ctx.step.text === 'the refusal notice is displayed accessibly') {{
+      await ctx.expectVisibleByRole('alert');
+      await ctx.expectTextVisible('Submission refused: invalid amount');
+      await ctx.expectAxeClean();
+    }} else if (ctx.step.text === 'the visitor opens the protected workspace') {{
+      await ctx.navigate('/login-gate');
+    }} else if (ctx.step.text === 'the sign-in screen finishes loading') {{
+      await ctx.pressKey('Tab');
+    }} else if (ctx.step.text === 'the workspace sign-in prompt is visible') {{
+      await ctx.expectVisibleByRole('heading', {{ name: 'Sign in to Workspace' }});
+      await ctx.expectVisibleByRole('button', {{ name: 'Continue with SSO' }});
+      await ctx.expectAxeClean();
+    }}
+  }});
+  process.stdout.write('RAN_LIVE_OK');
+}} finally {{
+  await new Promise((r) => server.close(r));
+}}
+"#
+        ),
+    )
+    .expect("write live m5 probe");
+
+    let runner_mjs = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../typescript/packages/testing/bin/run-verifier.mjs");
+    let output = Command::new("node")
+        .arg(&runner_mjs)
+        .arg(&runner_script)
+        .output()
+        .expect("run live m5 probe");
+    assert!(
+        output.status.success(),
+        "live m5 probe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.contains("SKIP_NO_CHROMIUM") {
+        return;
+    }
+    assert!(
+        stdout.contains("RAN_LIVE_OK"),
+        "unexpected stdout: {stdout}"
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let errs = evidence::verify_evidence(
+        &ws,
+        &tmp.path().join("target/evidence/live-m5"),
+        VerifyEvidenceOptions {
+            check_tree: true,
+            allow_non_pass: false,
+        },
+    )
+    .expect("verify live m5 evidence");
+    assert!(
+        errs.is_empty(),
+        "expected live Chromium 422 + 401 PASS receipt to pass specctl evidence verify --check-tree, got: {errs:?}"
     );
 }

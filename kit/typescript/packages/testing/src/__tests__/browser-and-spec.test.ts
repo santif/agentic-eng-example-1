@@ -581,6 +581,7 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         outputDir: outDir,
         assertionTimeoutMs: 40,
         pollIntervalMs: 10,
+        negativeStabilityMs: 25,
         capabilities: { seedAuth: () => ({ ok: true }) },
       };
 
@@ -614,6 +615,55 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           }
         }),
       ).rejects.toThrow(PhaseBoundaryViolationError);
+      await expect(
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            await ctx.capability('seedAuth');
+          } else if (ctx.step.phase === 'When') {
+            await ctx.navigate('/queue');
+          } else if (ctx.step.phase === 'Then') {
+            ctx.allowHttpStatus(403);
+          }
+        }),
+      ).rejects.toThrow(PhaseBoundaryViolationError);
+
+      // M5.2: allowHttpStatus(>= 500) is strictly rejected (5xx can never be allowlisted to PASS),
+      // while allowHttpStatus(403) / allowRequestFailure(...) record auditable entries in step.actions
+      // without satisfying When-phase UI-interaction requirement on their own
+      await expect(
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            ctx.allowHttpStatus(500);
+          }
+        }),
+      ).rejects.toThrow(BrowserVerificationIntegrityError);
+      await expect(
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            ctx.allowHttpStatus(503, '/api/down');
+          }
+        }),
+      ).rejects.toThrow(BrowserVerificationIntegrityError);
+
+      const allowOnlyInWhenRes = await phaseSession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          ctx.allowHttpStatus(403, '/api/restricted?token=secret_q');
+          ctx.allowRequestFailure('/api/offline?code=secret_c');
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          ctx.allowHttpStatus(403);
+        }
+      });
+      expect(allowOnlyInWhenRes.evidence.status).toBe('INCONCLUSIVE');
+      expect(allowOnlyInWhenRes.evidence.scenarios[0]!.steps[0]!.actions).toEqual([
+        "allowHttpStatus(403, '/api/restricted?token=[REDACTED]')",
+        "allowRequestFailure('/api/offline?code=[REDACTED]')",
+        'capability:seedAuth',
+      ]);
+      expect(allowOnlyInWhenRes.evidence.scenarios[0]!.steps[1]!.actions).toEqual([
+        'allowHttpStatus(403)',
+      ]);
+      expect(allowOnlyInWhenRes.evidence.scenarios[0]!.steps[1]!.status).toBe('INCONCLUSIVE');
 
       // M4(a): Failing assertion records passed: false, marks step FAIL, skips subsequent step, and fails scenario
       const failAssertSession = createBrowserVerificationSession({

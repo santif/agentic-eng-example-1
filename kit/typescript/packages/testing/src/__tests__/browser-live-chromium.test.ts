@@ -49,11 +49,28 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
 <body data-mode="light">
   <main>
     <h1>Live Queue</h1>
+    <label for="search-input">Search batch</label>
+    <input id="search-input" type="text" />
     <button type="button" id="btn-422">Submit Invalid</button>
     <button type="button" id="btn-200">Save Valid</button>
     <div id="status-slot">${persistedBanner}</div>
   </main>
   <script>
+    let debounceTimer = null;
+    document.getElementById('search-input').addEventListener('input', (ev) => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      const q = ev.target.value;
+      debounceTimer = setTimeout(async () => {
+        const r = await fetch('/api/debounced-search?q=' + encodeURIComponent(q), { method: 'POST' });
+        if (r.status === 422) {
+          const body = await r.json();
+          const el = document.createElement('div');
+          el.setAttribute('role', 'alert');
+          el.textContent = body.message;
+          document.getElementById('status-slot').appendChild(el);
+        }
+      }, 90);
+    });
     document.getElementById('btn-422').addEventListener('click', async () => {
       const r = await fetch('/api/submit-422?token=raw_url_secret_999', { method: 'POST' });
       if (r.status === 422) {
@@ -100,6 +117,53 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ message: 'Entry saved to server' }));
         }, 200);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/debounced-search') {
+        setTimeout(() => {
+          res.writeHead(422, { 'Content-Type': 'application/problem+json' });
+          res.end(JSON.stringify({ message: 'Debounced filter rejected' }));
+        }, 120);
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/login-gate') {
+        const loginHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" href="data:," />
+  <title>Workspace Access</title>
+  <style>
+    :root, [data-mode="light"] { background: #ffffff; color: #111111; }
+    [data-mode="dark"] { background: #121212; color: #f5f5f5; }
+    button { background: #1d4ed8; color: #ffffff; border: 0; padding: 8px 12px; }
+  </style>
+</head>
+<body data-mode="light">
+  <main id="gate-root"><p>Checking session...</p></main>
+  <script>
+    (async () => {
+      const r = await fetch('/auth/session');
+      if (r.status === 401) {
+        document.getElementById('gate-root').innerHTML =
+          '<h1>Sign in to Workspace</h1><p>Your session is unauthenticated.</p><button type="button">Continue with SSO</button>';
+      }
+    })();
+  </script>
+</body>
+</html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(loginHtml);
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/auth/session') {
+        setTimeout(() => {
+          res.writeHead(401, { 'Content-Type': 'application/problem+json' });
+          res.end(JSON.stringify({ title: 'Unauthorized', status: 401 }));
+        }, 80);
         return;
       }
 
@@ -278,6 +342,197 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           true,
         );
         expect(passScen.steps[2]!.aria_snapshot).toContain('Live Queue');
+
+        // 3. M5(a): Expected delayed 422 business refusal renders alert cleanly -> status: 'PASS', console_errors: []
+        const expected422FeatureAbs = join(
+          ws,
+          'web',
+          'apps',
+          'ops-portal',
+          'src',
+          'features',
+          'live',
+          'expected-refusal.feature',
+        );
+        writeFileSync(
+          expected422FeatureAbs,
+          [
+            '# Design: UC-101',
+            'Feature: Expected domain refusal banner',
+            '  Scenario: Invalid submission renders refusal notice cleanly',
+            '    Given the live queue page is open',
+            '    When the operator clicks submit invalid',
+            '    Then the refusal notice is displayed accessibly',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        const expected422OutDir = join(ws, 'target', 'evidence', 'expected-422-pass');
+        const expected422Session = createBrowserVerificationSession({
+          spec: loadFeatureSpec(expected422FeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: expected422OutDir,
+          assertionTimeoutMs: 2_500,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+
+        const expected422Res = await expected422Session.run(async (ctx) => {
+          if (ctx.step.text === 'the live queue page is open') {
+            await ctx.navigate('/app');
+          } else if (ctx.step.text === 'the operator clicks submit invalid') {
+            await ctx.clickByRole('button', { name: 'Submit Invalid' });
+          } else if (ctx.step.text === 'the refusal notice is displayed accessibly') {
+            await ctx.expectVisibleByRole('alert');
+            await ctx.expectTextVisible('Submission refused: invalid amount');
+            await ctx.expectAxeClean();
+          }
+        });
+
+        const expected422Scen = expected422Res.evidence.scenarios[0]!;
+        expect(
+          expected422Res.evidence.status,
+          `diagnostic=${String(expected422Scen.diagnostic)} console=${JSON.stringify(expected422Scen.console_errors)}`,
+        ).toBe('PASS');
+        expect(expected422Scen.status).toBe('PASS');
+        expect(expected422Scen.console_errors).toEqual([]);
+        expect(expected422Scen.unexpected_http_statuses).toEqual([]);
+        expect(
+          expected422Scen.network_trace.some(
+            (n) => n.method === 'POST' && n.url.includes('/api/submit-422') && n.status === 422,
+          ),
+        ).toBe(true);
+
+        // 4. M5(b): Anonymous initial load with GET /auth/session -> 401 renders sign-in gate -> status: 'PASS', console_errors: []
+        const anon401FeatureAbs = join(
+          ws,
+          'web',
+          'apps',
+          'ops-portal',
+          'src',
+          'features',
+          'live',
+          'anonymous-session.feature',
+        );
+        writeFileSync(
+          anon401FeatureAbs,
+          [
+            '# Design: UC-101',
+            'Feature: Anonymous session sign-in prompt',
+            '  Scenario: Unauthenticated visitor sees workspace sign-in prompt',
+            '    Given the visitor opens the protected workspace',
+            '    When the sign-in screen finishes loading',
+            '    Then the workspace sign-in prompt is visible',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        const anon401OutDir = join(ws, 'target', 'evidence', 'anon-401-pass');
+        const anon401Session = createBrowserVerificationSession({
+          spec: loadFeatureSpec(anon401FeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: anon401OutDir,
+          assertionTimeoutMs: 2_500,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+
+        const anon401Res = await anon401Session.run(async (ctx) => {
+          if (ctx.step.text === 'the visitor opens the protected workspace') {
+            await ctx.navigate('/login-gate');
+          } else if (ctx.step.text === 'the sign-in screen finishes loading') {
+            await ctx.pressKey('Tab');
+          } else if (ctx.step.text === 'the workspace sign-in prompt is visible') {
+            await ctx.expectVisibleByRole('heading', { name: 'Sign in to Workspace' });
+            await ctx.expectVisibleByRole('button', { name: 'Continue with SSO' });
+            await ctx.expectAxeClean();
+          }
+        });
+
+        const anon401Scen = anon401Res.evidence.scenarios[0]!;
+        expect(
+          anon401Res.evidence.status,
+          `diagnostic=${String(anon401Scen.diagnostic)} console=${JSON.stringify(anon401Scen.console_errors)}`,
+        ).toBe('PASS');
+        expect(anon401Scen.status).toBe('PASS');
+        expect(anon401Scen.console_errors).toEqual([]);
+        expect(anon401Scen.unexpected_http_statuses).toEqual([]);
+        expect(
+          anon401Scen.network_trace.some(
+            (n) => n.method === 'GET' && n.url.includes('/auth/session') && n.status === 401,
+          ),
+        ).toBe(true);
+
+        // 5. L1: Debounced input (90ms debounce -> 120ms 422 response) is caught by negativeStabilityMs in expectHidden
+        const debounceFeatureAbs = join(
+          ws,
+          'web',
+          'apps',
+          'ops-portal',
+          'src',
+          'features',
+          'live',
+          'debounced-search.feature',
+        );
+        writeFileSync(
+          debounceFeatureAbs,
+          [
+            '# Design: UC-101',
+            'Feature: Debounced search validation',
+            '  Scenario: Debounced refusal banner is caught by negative stability window',
+            '    Given the live queue page is open',
+            '    When the operator types an invalid search filter',
+            '    Then no debounced refusal banner appears',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        const debounceOutDir = join(ws, 'target', 'evidence', 'debounced-422-fail');
+        const debounceSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(debounceFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: debounceOutDir,
+          assertionTimeoutMs: 400,
+          pollIntervalMs: 40,
+          negativeStabilityMs: 180,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+
+        const debounceRes = await debounceSession.run(async (ctx) => {
+          if (ctx.step.text === 'the live queue page is open') {
+            await ctx.navigate('/app');
+          } else if (ctx.step.text === 'the operator types an invalid search filter') {
+            await ctx.fillByLabel('Search batch', 'bad-query');
+          } else if (ctx.step.text === 'no debounced refusal banner appears') {
+            await ctx.expectHidden('Debounced filter rejected');
+          }
+        });
+
+        expect(debounceRes.evidence.status).toBe('FAIL');
+        const debounceScen = debounceRes.evidence.scenarios[0]!;
+        expect(debounceScen.status).toBe('FAIL');
+        expect(debounceScen.console_errors).toEqual([]);
+        expect(debounceScen.steps[2]!.status).toBe('FAIL');
+        expect(debounceScen.steps[2]!.assertions[0]!.kind).toBe('expectHidden');
+        expect(debounceScen.steps[2]!.assertions[0]!.passed).toBe(false);
       } finally {
         rmSync(ws, { recursive: true, force: true });
       }

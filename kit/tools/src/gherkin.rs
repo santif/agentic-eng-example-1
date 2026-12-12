@@ -1127,7 +1127,7 @@ impl GherkinPurityLinter {
             )
             .expect("valid verb http status regex"),
             verb_http_trailing_re: Regex::new(
-                r#"(?i)^\s*(?:$|[,.;:!?)}\]"']|(?:with|because|status|responses?|errors?|codes?|http|refusals?|ok|created|accepted|no\s+content|bad\s+request|unauthorized|forbidden|not\s+found|method\s+not\s+allowed|conflict|gone|precondition|unsupported|unprocessable|too\s+many|internal|bad\s+gateway|unavailable|gateway\s+timeout)\b)"#,
+                r#"(?i)^\s*(?:$|[,.;:!?)}\]"']|(?:(?:with|because(?:\s+of)?)\s+(?:an?\s+|the\s+)?)?(?:status|responses?|errors?|codes?|http|refusals?|problems?|payloads?|bod(?:y|ies)|headers?|json|ok|created|accepted|no\s+content|bad\s+request|unauthorized|forbidden|not\s+found|method\s+not\s+allowed|conflict|gone|precondition|unsupported|unprocessable|too\s+many|internal|bad\s+gateway|unavailable|gateway\s+timeout)\b)"#,
             )
             .expect("valid verb http trailing regex"),
             wire_header_media_re: Regex::new(

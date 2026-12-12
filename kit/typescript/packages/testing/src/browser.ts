@@ -491,6 +491,17 @@ export interface PlaywrightDriverOptions {
   readonly axeColorSchemes?: ReadonlyArray<BrowserColorScheme>;
 }
 
+const CHROMIUM_SYNTHETIC_HTTP_CONSOLE_RE =
+  /^Failed to load resource: the server responded with a status of (\d{3})\b/;
+
+function validateAllowedHttpStatus(status: number): void {
+  if (!Number.isInteger(status) || status < 100 || status >= 500) {
+    throw new BrowserVerificationIntegrityError(
+      `allowHttpStatus(${String(status)}) is forbidden: HTTP 5xx server failures (and invalid codes outside 100..499) can never be allowlisted to PASS.`,
+    );
+  }
+}
+
 function isTrackedHttpRequest(req: PlaywrightRequest): boolean {
   const url = req.url();
   if (!(url.startsWith('http://') || url.startsWith('https://'))) {
@@ -552,7 +563,16 @@ export function createPlaywrightChromiumDriverFactory(
 
       page.on('console', (msg) => {
         if (msg.type() === 'error') {
-          consoleErrors.push(redactSensitiveText(msg.text()));
+          const rawText = msg.text();
+          if (CHROMIUM_SYNTHETIC_HTTP_CONSOLE_RE.test(rawText.trim())) {
+            // Synthetic Chromium HTTP status log: HTTP responses are captured and governed
+            // authoritatively by `page.on('response')` (`>= 500` always fails, `403` fails
+            // unless allowlisted, and expected `4xx` domain refusals / `401` session probes
+            // are recorded in `network_trace`). Transport errors (`net::ERR_*`) still fail via
+            // `requestfailed`, and genuine JS `console.error(...)` calls still fail here.
+            return;
+          }
+          consoleErrors.push(redactSensitiveText(rawText));
         }
       });
 
@@ -733,6 +753,7 @@ export function createPlaywrightChromiumDriverFactory(
           await waitForSettled();
         },
         allowHttpStatus(status: number, urlSubstring?: string): void {
+          validateAllowedHttpStatus(status);
           allowedStatuses.push(
             urlSubstring !== undefined ? { status, urlSubstring } : { status },
           );
@@ -969,6 +990,7 @@ export interface CreateBrowserVerificationSessionOptions {
   readonly recordHar?: boolean;
   readonly assertionTimeoutMs?: number;
   readonly pollIntervalMs?: number;
+  readonly negativeStabilityMs?: number;
   readonly playwright?: PlaywrightDriverOptions;
   readonly driverFactory?: BrowserDriverFactory;
 }
@@ -1118,6 +1140,7 @@ export function createBrowserVerificationSession(
 
   const assertionTimeoutMs = Math.max(0, options.assertionTimeoutMs ?? 5_000);
   const pollIntervalMs = Math.max(5, options.pollIntervalMs ?? 50);
+  const negativeStabilityMs = Math.max(0, options.negativeStabilityMs ?? 160);
 
   async function pollAssertion<TObserved>(
     evaluate: () => Promise<{ observed: TObserved; passed: boolean }>,
@@ -1129,6 +1152,29 @@ export function createBrowserVerificationSession(
       current = await evaluate();
     }
     return current;
+  }
+
+  async function verifyNegativeAssertion<TObserved>(
+    driver: BrowserScenarioDriver,
+    evaluate: () => Promise<{ observed: TObserved; passed: boolean }>,
+  ): Promise<{ observed: TObserved; passed: boolean }> {
+    await driver.waitForSettled?.();
+    let current = await pollAssertion(evaluate);
+    if (!current.passed || negativeStabilityMs <= 0) {
+      return current;
+    }
+    const stabilityDeadline = Date.now() + negativeStabilityMs;
+    while (Date.now() < stabilityDeadline) {
+      const remaining = stabilityDeadline - Date.now();
+      await delayMs(Math.min(pollIntervalMs, Math.max(1, remaining)));
+      await driver.waitForSettled?.();
+      current = await evaluate();
+      if (!current.passed) {
+        return current;
+      }
+    }
+    await driver.waitForSettled?.();
+    return evaluate();
   }
 
   return {
@@ -1203,6 +1249,7 @@ export function createBrowserVerificationSession(
               }
 
               const actions: string[] = [];
+              let uiActionCount = 0;
               const assertions: EvidenceAssertionRecord[] = [];
               const screenshots: string[] = [];
               let ariaSnapshot: string | null = null;
@@ -1257,22 +1304,26 @@ export function createBrowserVerificationSession(
                     );
                   }
                   actions.push(redactSensitiveText(`capability:${name}`));
+                  uiActionCount += 1;
                   return (await fn(input, { baseUrl: options.baseUrl, driver })) as TOutput;
                 },
                 async navigate(pathOrUrl: string): Promise<void> {
                   ensureNotThenMutation('navigate');
                   actions.push(redactSensitiveText(`navigate(${redactSensitiveUrl(pathOrUrl)})`));
+                  uiActionCount += 1;
                   await driver.navigate(pathOrUrl);
                   await driver.waitForSettled?.();
                 },
                 async reload(): Promise<void> {
                   // Read-only reload() is explicitly allowed in Given, When, AND Then to verify persistence across reloads.
                   actions.push('reload()');
+                  uiActionCount += 1;
                   await driver.reload();
                   await driver.waitForSettled?.();
                 },
                 async setColorScheme(scheme: BrowserColorScheme): Promise<void> {
                   actions.push(`setColorScheme(${scheme})`);
+                  uiActionCount += 1;
                   await driver.setColorScheme?.(scheme);
                   await driver.waitForSettled?.();
                 },
@@ -1284,6 +1335,7 @@ export function createBrowserVerificationSession(
                   actions.push(
                     redactSensitiveText(`clickByRole(${formatQueryTarget(role, queryOpts)})`),
                   );
+                  uiActionCount += 1;
                   await driver.clickByRole(role, queryOpts);
                   await driver.waitForSettled?.();
                 },
@@ -1296,6 +1348,7 @@ export function createBrowserVerificationSession(
                   actions.push(
                     redactSensitiveText(`fillByRole(${formatQueryTarget(role, queryOpts)})`),
                   );
+                  uiActionCount += 1;
                   await driver.fillByRole(role, value, queryOpts);
                   await driver.waitForSettled?.();
                 },
@@ -1306,6 +1359,7 @@ export function createBrowserVerificationSession(
                 ): Promise<void> {
                   ensureNotThenMutation('fillByLabel');
                   actions.push(redactSensitiveText(`fillByLabel(${formatQueryTarget(label)})`));
+                  uiActionCount += 1;
                   await driver.fillByLabel(label, value, queryOpts);
                   await driver.waitForSettled?.();
                 },
@@ -1320,19 +1374,38 @@ export function createBrowserVerificationSession(
                       `selectByLabel(${formatQueryTarget(label)}, '${optionLabelOrValue}')`,
                     ),
                   );
+                  uiActionCount += 1;
                   await driver.selectByLabel(label, optionLabelOrValue, queryOpts);
                   await driver.waitForSettled?.();
                 },
                 async pressKey(key: string): Promise<void> {
                   ensureNotThenMutation('pressKey');
                   actions.push(`pressKey(${key})`);
+                  uiActionCount += 1;
                   await driver.pressKey(key);
                   await driver.waitForSettled?.();
                 },
                 allowHttpStatus(status: number, urlSubstring?: string): void {
+                  ensureNotThenMutation('allowHttpStatus');
+                  validateAllowedHttpStatus(status);
+                  actions.push(
+                    redactSensitiveText(
+                      urlSubstring !== undefined
+                        ? `allowHttpStatus(${String(status)}, '${redactSensitiveUrl(urlSubstring)}')`
+                        : `allowHttpStatus(${String(status)})`,
+                    ),
+                  );
                   driver.allowHttpStatus(status, urlSubstring);
                 },
                 allowRequestFailure(urlSubstring?: string): void {
+                  ensureNotThenMutation('allowRequestFailure');
+                  actions.push(
+                    redactSensitiveText(
+                      urlSubstring !== undefined
+                        ? `allowRequestFailure('${redactSensitiveUrl(urlSubstring)}')`
+                        : 'allowRequestFailure(*)',
+                    ),
+                  );
                   driver.allowRequestFailure?.(urlSubstring);
                 },
                 async expectVisibleByRole(
@@ -1379,8 +1452,7 @@ export function createBrowserVerificationSession(
                   queryOpts?: { exact?: boolean },
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectHidden');
-                  await driver.waitForSettled?.();
-                  const { observed, passed } = await pollAssertion(async () => {
+                  const { observed, passed } = await verifyNegativeAssertion(driver, async () => {
                     const obs = await driver.observeText(text, queryOpts);
                     return { observed: obs, passed: !obs.visible };
                   });
@@ -1398,13 +1470,14 @@ export function createBrowserVerificationSession(
                   queryOpts?: AccessibleQueryOptions,
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectElementCount');
-                  if (expectedCount === 0) {
-                    await driver.waitForSettled?.();
-                  }
-                  const { observed, passed } = await pollAssertion(async () => {
+                  const evaluateCount = async (): Promise<{ observed: number; passed: boolean }> => {
                     const obs = await driver.observeByRole(role, queryOpts);
                     return { observed: obs.count, passed: obs.count === expectedCount };
-                  });
+                  };
+                  const { observed, passed } =
+                    expectedCount === 0
+                      ? await verifyNegativeAssertion(driver, evaluateCount)
+                      : await pollAssertion(evaluateCount);
                   recordAndEnforceAssertion(
                     'expectElementCount',
                     expectedCount,
@@ -1420,16 +1493,20 @@ export function createBrowserVerificationSession(
                 ): Promise<void> {
                   ensureThenAssertionPhase('expectOrderedTexts');
                   const expectedArr = [...expectedTexts];
-                  if (expectedArr.length === 0) {
-                    await driver.waitForSettled?.();
-                  }
-                  const { observed, passed } = await pollAssertion(async () => {
+                  const evaluateOrdered = async (): Promise<{
+                    observed: ReadonlyArray<string>;
+                    passed: boolean;
+                  }> => {
                     const obs = await driver.observeByRole(role, queryOpts);
                     const ok =
                       obs.texts.length === expectedArr.length &&
                       expectedArr.every((item, idx) => obs.texts[idx] === item);
                     return { observed: obs.texts, passed: ok };
-                  });
+                  };
+                  const { observed, passed } =
+                    expectedArr.length === 0
+                      ? await verifyNegativeAssertion(driver, evaluateOrdered)
+                      : await pollAssertion(evaluateOrdered);
                   recordAndEnforceAssertion(
                     'expectOrderedTexts',
                     expectedArr,
@@ -1497,7 +1574,11 @@ export function createBrowserVerificationSession(
               let stepStatus: VerificationStepStatus = 'PASS';
               try {
                 await interpretStep(stepCtx);
-                if (options.mode === 'portal-browser' && step.phase === 'When' && actions.length === 0) {
+                if (
+                  options.mode === 'portal-browser' &&
+                  step.phase === 'When' &&
+                  uiActionCount === 0
+                ) {
                   stepStatus = 'INCONCLUSIVE';
                   scenarioStopStatus = 'INCONCLUSIVE';
                   scenarioDiagnostic = `When-phase step "${step.keyword} ${step.text}" (line ${String(step.line)}) recorded 0 browser UI actions and was downgraded to INCONCLUSIVE.`;
