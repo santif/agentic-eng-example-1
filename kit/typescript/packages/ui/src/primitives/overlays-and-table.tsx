@@ -7,6 +7,7 @@ import {
   type ThHTMLAttributes,
 } from 'react';
 
+import { useDesignSystem } from '@kit/design-systems';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { X } from 'lucide-react';
@@ -37,7 +38,7 @@ export const TabsTrigger = forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      'inline-flex min-h-[var(--ds-control-height-sm)] items-center justify-center whitespace-nowrap rounded-control px-3 py-1 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-surface data-[state=active]:text-surface-foreground data-[state=active]:shadow-surface',
+      'inline-flex min-h-[var(--ds-control-height-sm)] items-center justify-center whitespace-nowrap rounded-control px-3 py-1 text-sm font-medium transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-surface data-[state=active]:text-surface-foreground data-[state=active]:shadow-surface',
       className,
     )}
     {...props}
@@ -80,32 +81,36 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 export interface DialogContentProps
   extends ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
   readonly closeLabel?: string;
+  readonly container?: HTMLElement | null;
 }
 
 export const DialogContent = forwardRef<
   ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, closeLabel = 'Close dialog', ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-surface border border-border bg-surface-raised p-6 text-surface-raised-foreground shadow-raised focus:outline-none',
-        className,
-      )}
-      {...props}
-    >
-      {children}
-      <DialogPrimitive.Close
-        aria-label={closeLabel}
-        className="absolute right-4 top-4 rounded-control p-1 text-muted-foreground transition-opacity hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+>(({ className, children, closeLabel = 'Close dialog', container, ...props }, ref) => {
+  const { portalContainer } = useDesignSystem();
+  return (
+    <DialogPortal container={container ?? portalContainer ?? undefined}>
+      <DialogOverlay />
+      <DialogPrimitive.Content
+        ref={ref}
+        className={cn(
+          'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-surface border border-border bg-surface-raised p-6 text-surface-raised-foreground shadow-raised focus:outline-none',
+          className,
+        )}
+        {...props}
       >
-        <X className="h-4 w-4" aria-hidden="true" />
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </DialogPortal>
-));
+        {children}
+        <DialogPrimitive.Close
+          aria-label={closeLabel}
+          className="absolute right-4 top-4 rounded-control p-1 text-muted-foreground transition-opacity motion-reduce:transition-none hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </DialogPortal>
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 export function DialogHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {

@@ -35,6 +35,7 @@ export interface HttpClient {
 }
 
 const MUTATING_METHODS = new Set<HttpMethod>(['POST', 'PUT', 'PATCH', 'DELETE']);
+const HAS_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+\-.]*:/;
 
 export function buildRequestUrl(
   baseUrl: string | undefined,
@@ -42,8 +43,9 @@ export function buildRequestUrl(
   query?: Readonly<Record<string, QueryValue>>,
 ): string {
   const trimmedBase = (baseUrl ?? '').replace(/\/+$/, '');
+  const isExternalOrAbsoluteUrl = path.startsWith('//') || HAS_SCHEME_RE.test(path);
   const normalizedPath =
-    /^https?:\/\//i.test(path) || trimmedBase.length === 0
+    isExternalOrAbsoluteUrl || trimmedBase.length === 0
       ? path
       : `${trimmedBase}${path.startsWith('/') ? path : `/${path}`}`;
 
@@ -64,10 +66,81 @@ export function buildRequestUrl(
   return normalizedPath.includes('?') ? `${normalizedPath}&${qs}` : `${normalizedPath}?${qs}`;
 }
 
+export function isSameOriginRequestUrl(
+  requestUrl: string,
+  baseUrl?: string,
+  locationOrigin?: string,
+): boolean {
+  const effectiveLocationOrigin =
+    locationOrigin ??
+    (typeof globalThis.location === 'object' &&
+    globalThis.location !== null &&
+    typeof globalThis.location.origin === 'string' &&
+    globalThis.location.origin !== 'null'
+      ? globalThis.location.origin
+      : undefined);
+
+  let referenceOrigin: string | undefined = effectiveLocationOrigin;
+  if (baseUrl && HAS_SCHEME_RE.test(baseUrl)) {
+    try {
+      referenceOrigin = new URL(baseUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+
+  if (requestUrl.startsWith('//')) {
+    if (!referenceOrigin) {
+      return false;
+    }
+    try {
+      return new URL(requestUrl, referenceOrigin).origin === referenceOrigin;
+    } catch {
+      return false;
+    }
+  }
+
+  if (HAS_SCHEME_RE.test(requestUrl)) {
+    if (!referenceOrigin) {
+      return false;
+    }
+    try {
+      return new URL(requestUrl).origin === referenceOrigin;
+    } catch {
+      return false;
+    }
+  }
+
+  // Relative path (`/api/...` or `items`) without `//` or scheme always resolves against the active origin
+  return true;
+}
+
+function isPassThroughBodyInit(value: unknown): value is BodyInit {
+  if (typeof value === 'string') {
+    return true;
+  }
+  if (typeof FormData !== 'undefined' && value instanceof FormData) {
+    return true;
+  }
+  if (typeof Blob !== 'undefined' && value instanceof Blob) {
+    return true;
+  }
+  if (typeof URLSearchParams !== 'undefined' && value instanceof URLSearchParams) {
+    return true;
+  }
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    return true;
+  }
+  if (typeof ReadableStream !== 'undefined' && value instanceof ReadableStream) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Creates a cookie-session & CSRF-aware JSON HTTP client that resolves `globalThis.fetch` lazily
- * at call time (ensuring MSW interception always takes effect) and normalizes non-2xx responses
- * into `ProblemError`.
+ * Creates a cookie-session & same-origin-CSRF-aware JSON HTTP client that resolves `globalThis.fetch`
+ * lazily at call time (ensuring MSW interception always takes effect) and normalizes non-2xx or
+ * malformed-JSON responses into `ProblemError`.
  */
 export function createHttpClient(config: HttpClientConfig = {}): HttpClient {
   const csrfHeader = config.csrfHeaderName ?? 'X-CSRF-Token';
@@ -90,9 +163,11 @@ export function createHttpClient(config: HttpClientConfig = {}): HttpClient {
     }
 
     if (MUTATING_METHODS.has(method)) {
-      const csrfToken = config.getCsrfToken?.();
-      if (csrfToken && csrfToken.trim().length > 0 && !headers.has(csrfHeader)) {
-        headers.set(csrfHeader, csrfToken.trim());
+      if (isSameOriginRequestUrl(url, config.baseUrl)) {
+        const csrfToken = config.getCsrfToken?.();
+        if (csrfToken && csrfToken.trim().length > 0 && !headers.has(csrfHeader)) {
+          headers.set(csrfHeader, csrfToken.trim());
+        }
       }
       if (options?.idempotencyKey && options.idempotencyKey.trim().length > 0) {
         headers.set('Idempotency-Key', options.idempotencyKey.trim());
@@ -101,10 +176,14 @@ export function createHttpClient(config: HttpClientConfig = {}): HttpClient {
 
     let serializedBody: BodyInit | undefined;
     if (body !== undefined) {
-      if (!headers.has('Content-Type')) {
-        headers.set('Content-Type', 'application/json');
+      if (isPassThroughBodyInit(body)) {
+        serializedBody = body;
+      } else {
+        if (!headers.has('Content-Type')) {
+          headers.set('Content-Type', 'application/json');
+        }
+        serializedBody = JSON.stringify(body);
       }
-      serializedBody = typeof body === 'string' ? body : JSON.stringify(body);
     }
 
     const activeFetch = config.fetchImpl ?? globalThis.fetch;
@@ -118,21 +197,25 @@ export function createHttpClient(config: HttpClientConfig = {}): HttpClient {
 
     if (response.status === 204 || method === 'HEAD') {
       if (!response.ok) {
-        throw new ProblemError(normalizeProblemPayload(response.status, undefined, response.headers));
+        throw new ProblemError(
+          normalizeProblemPayload(response.status, undefined, response.headers),
+        );
       }
       return undefined as TResponse;
     }
 
     const contentType = response.headers.get('content-type') ?? '';
-    const isJson =
-      contentType.includes('application/json') || contentType.includes('+json');
+    const isJson = contentType.includes('application/json') || contentType.includes('+json');
     const rawText = await response.text();
     let parsedPayload: unknown = rawText;
+    let jsonParseFailed = false;
+
     if (rawText.trim().length > 0 && isJson) {
       try {
         parsedPayload = JSON.parse(rawText);
       } catch {
         parsedPayload = rawText;
+        jsonParseFailed = true;
       }
     } else if (rawText.trim().length === 0) {
       parsedPayload = undefined;
@@ -141,6 +224,20 @@ export function createHttpClient(config: HttpClientConfig = {}): HttpClient {
     if (!response.ok) {
       throw new ProblemError(
         normalizeProblemPayload(response.status, parsedPayload, response.headers),
+      );
+    }
+
+    if (jsonParseFailed) {
+      throw new ProblemError(
+        normalizeProblemPayload(
+          response.status,
+          {
+            code: 'invalid-json-response',
+            title: 'Invalid JSON response',
+            detail: 'Expected valid JSON payload on 2xx response.',
+          },
+          response.headers,
+        ),
       );
     }
 

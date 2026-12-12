@@ -5,25 +5,43 @@ import { fileURLToPath } from 'node:url';
 import { cleanup } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { ContractAntiDriftError, type ContractTestServer } from './msw.js';
+import {
+  ContractAntiDriftError,
+  isVerifiedContractTestServer,
+  type ContractTestServer,
+} from './msw.js';
 
 export type GherkinStepKeyword = 'Given' | 'When' | 'Then' | 'And' | 'But' | '*';
+
+export interface StepDataTable {
+  readonly rows: ReadonlyArray<ReadonlyArray<string>>;
+  readonly records: ReadonlyArray<Readonly<Record<string, string>>>;
+}
 
 export interface ParsedGherkinStep {
   readonly keyword: GherkinStepKeyword;
   readonly text: string;
   readonly line: number;
-  readonly dataTable?: ReadonlyArray<Readonly<Record<string, string>>>;
+  readonly dataTable?: StepDataTable;
   readonly docString?: string;
 }
 
 export interface ParsedGherkinScenario {
   readonly title: string;
   readonly line: number;
+  readonly rule?: string;
   readonly tags: ReadonlyArray<string>;
   readonly isNoHttp: boolean;
   readonly noHttpReason?: string;
+  readonly featureBackgroundSteps: ReadonlyArray<ParsedGherkinStep>;
+  readonly ruleBackgroundSteps: ReadonlyArray<ParsedGherkinStep>;
   readonly steps: ReadonlyArray<ParsedGherkinStep>;
+}
+
+export interface ParsedGherkinRule {
+  readonly title: string;
+  readonly line: number;
+  readonly backgroundSteps: ReadonlyArray<ParsedGherkinStep>;
 }
 
 export interface ParsedGherkinFeature {
@@ -32,36 +50,150 @@ export interface ParsedGherkinFeature {
   readonly designIds: ReadonlyArray<string>;
   readonly tags: ReadonlyArray<string>;
   readonly backgroundSteps: ReadonlyArray<ParsedGherkinStep>;
+  readonly rules: ReadonlyArray<ParsedGherkinRule>;
   readonly scenarios: ReadonlyArray<ParsedGherkinScenario>;
+}
+
+interface OutlineExamplesBlock {
+  readonly line: number;
+  readonly tags: ReadonlyArray<string>;
+  readonly noHttpReason?: string;
+  readonly headers: string[];
+  readonly rows: Array<{ readonly line: number; readonly cells: string[] }>;
 }
 
 interface RawOutlineDraft {
   readonly title: string;
   readonly line: number;
+  readonly rule?: string;
+  readonly ruleBackgroundSteps: ReadonlyArray<ParsedGherkinStep>;
   readonly tags: ReadonlyArray<string>;
   readonly isNoHttp: boolean;
   readonly noHttpReason?: string;
-  readonly steps: ParsedGherkinStep[];
-  readonly exampleHeaders: string[];
-  readonly exampleRows: string[][];
+  readonly steps: MutableStep[];
+  readonly exampleBlocks: OutlineExamplesBlock[];
 }
 
-function splitTableRow(rawRow: string): string[] {
+interface MutableStep {
+  keyword: GherkinStepKeyword;
+  text: string;
+  line: number;
+  dataTable?: StepDataTable;
+  docString?: string;
+}
+
+function hasUnescapedPipeEnd(trimmed: string): boolean {
+  if (!trimmed.endsWith('|') || trimmed.length < 2) {
+    return false;
+  }
+  let backslashes = 0;
+  for (let i = trimmed.length - 2; i >= 0 && trimmed[i] === '\\'; i -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 0;
+}
+
+function unescapeCell(rawCell: string): string {
+  const trimmed = rawCell.trim();
+  let out = '';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (ch === '\\' && i + 1 < trimmed.length) {
+      const next = trimmed[i + 1]!;
+      if (next === '|') {
+        out += '|';
+        i += 1;
+        continue;
+      }
+      if (next === 'n') {
+        out += '\n';
+        i += 1;
+        continue;
+      }
+      if (next === '\\') {
+        out += '\\';
+        i += 1;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function splitTableRow(rawRow: string, filePath: string, lineNo: number): string[] {
   const trimmed = rawRow.trim();
-  const inner = trimmed.replace(/^\|/, '').replace(/\|$/, '');
-  return inner.split('|').map((cell) => cell.trim());
+  if (!trimmed.startsWith('|') || !hasUnescapedPipeEnd(trimmed)) {
+    throw new Error(`${filePath}:${lineNo}: Malformed Gherkin table row "${trimmed}".`);
+  }
+  const inner = trimmed.slice(1, -1);
+  const rawCells: string[] = [];
+  let current = '';
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]!;
+    if (ch === '\\' && i + 1 < inner.length) {
+      current += ch + inner[i + 1]!;
+      i += 1;
+      continue;
+    }
+    if (ch === '|') {
+      rawCells.push(unescapeCell(current));
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  rawCells.push(unescapeCell(current));
+  return rawCells;
 }
 
-function interpolatePlaceholders(template: string, rowMap: Readonly<Record<string, string>>): string {
+function buildStepDataTable(rows: ReadonlyArray<ReadonlyArray<string>>): StepDataTable {
+  const frozenRows = Object.freeze(rows.map((r) => Object.freeze([...r])));
+  if (rows.length < 2) {
+    return Object.freeze({
+      rows: frozenRows,
+      records: Object.freeze([]),
+    });
+  }
+  const headers = rows[0]!;
+  const records = rows.slice(1).map((cells) => {
+    const rec: Record<string, string> = {};
+    headers.forEach((h, idx) => {
+      rec[h] = cells[idx] ?? '';
+    });
+    return Object.freeze(rec);
+  });
+  return Object.freeze({
+    rows: frozenRows,
+    records: Object.freeze(records),
+  });
+}
+
+function interpolatePlaceholders(
+  template: string,
+  rowMap: Readonly<Record<string, string>>,
+): string {
   return template.replace(/<([^<>]+)>/g, (full, key: string) => {
     const cleanKey = key.trim();
     return Object.prototype.hasOwnProperty.call(rowMap, cleanKey) ? (rowMap[cleanKey] ?? '') : full;
   });
 }
 
+function interpolateDataTable(
+  table: StepDataTable,
+  rowMap: Readonly<Record<string, string>>,
+): StepDataTable {
+  const interpolatedRows = table.rows.map((row) =>
+    row.map((cell) => interpolatePlaceholders(cell, rowMap)),
+  );
+  return buildStepDataTable(interpolatedRows);
+}
+
 /**
- * Parses a Gherkin `.feature` specification, extracting `# Design:` IDs, `@no-http` + `# no-http: <reason>`
- * justifications, `Background:`, `Scenario:` / `Example:`, `Scenario Outline:` + `Examples:`, DataTables, and DocStrings.
+ * Strictly parses a Gherkin `.feature` specification, validating unrecognized lines (`filePath:lineNo`),
+ * `# Design:` IDs, adjacent `@no-http` + `# no-http: <reason>` justifications, `Rule:`-scoped `Background:`,
+ * `Scenario:` / `Example:`, `Scenario Outline:` with multiple `Examples:`, 1+-row DataTables (`\|`, `\n`, `\\`),
+ * and delimiter-matched dedented DocStrings (`"""` / `` ``` ``).
  */
 export function parseFeature(source: string, filePath = 'inline.feature'): ParsedGherkinFeature {
   const lines = source.split(/\r?\n/);
@@ -69,38 +201,58 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
   let featureTitle = '';
   let featureTags: string[] = [];
   let featureNoHttpReason: string | undefined;
-  const backgroundSteps: ParsedGherkinStep[] = [];
+  const featureBackgroundSteps: MutableStep[] = [];
+  const rules: Array<{ title: string; line: number; backgroundSteps: MutableStep[] }> = [];
   const scenarios: ParsedGherkinScenario[] = [];
 
   let seenFeature = false;
-  let pendingTags: string[] = [];
+  let currentRule: { title: string; line: number; backgroundSteps: MutableStep[] } | null = null;
+  let pendingTags: Array<{ tag: string; line: number }> = [];
   let pendingNoHttpComment: string | undefined;
 
   type SectionMode =
-    | { kind: 'none' }
-    | { kind: 'background' }
-    | { kind: 'scenario'; steps: ParsedGherkinStep[] }
-    | { kind: 'outline'; draft: RawOutlineDraft; inExamples: boolean };
+    | { kind: 'before-feature' }
+    | { kind: 'feature-header' }
+    | { kind: 'rule-header' }
+    | { kind: 'background'; steps: MutableStep[]; seenFirstStep: boolean }
+    | { kind: 'scenario'; title: string; steps: MutableStep[]; seenFirstStep: boolean }
+    | {
+        kind: 'outline';
+        draft: RawOutlineDraft;
+        seenFirstStep: boolean;
+        activeExamples: OutlineExamplesBlock | null;
+      };
 
-  let section: SectionMode = { kind: 'none' };
-  let activeTableRows: string[][] | null = null;
-  let activeTargetStep: { dataTable?: ReadonlyArray<Readonly<Record<string, string>>>; docString?: string } | null =
-    null;
-  let activeDocStringLines: string[] | null = null;
+  let section: SectionMode = { kind: 'before-feature' };
+  let activeTable: Array<{ line: number; cells: string[] }> | null = null;
+  let activeTargetStep: MutableStep | null = null;
+  let activeDocString: {
+    delimiter: '"""' | '```';
+    indent: number;
+    line: number;
+    lines: string[];
+  } | null = null;
 
   function flushPendingDataTable(): void {
-    if (activeTableRows && activeTableRows.length >= 2 && activeTargetStep) {
-      const headers = activeTableRows[0]!;
-      const records = activeTableRows.slice(1).map((cells) => {
-        const rec: Record<string, string> = {};
-        headers.forEach((header, idx) => {
-          rec[header] = cells[idx] ?? '';
-        });
-        return Object.freeze(rec);
-      });
-      activeTargetStep.dataTable = Object.freeze(records);
+    if (!activeTable) {
+      return;
     }
-    activeTableRows = null;
+    if (!activeTargetStep || activeTable.length === 0) {
+      const firstLine = activeTable[0]?.line ?? 1;
+      throw new Error(
+        `${filePath}:${firstLine}: Unexpected table row without an owning step or Examples: block.`,
+      );
+    }
+    const expectedCols = activeTable[0]!.cells.length;
+    for (const row of activeTable) {
+      if (row.cells.length !== expectedCols) {
+        throw new Error(
+          `${filePath}:${row.line}: Inconsistent DataTable column count: expected ${expectedCols}, got ${row.cells.length}.`,
+        );
+      }
+    }
+    activeTargetStep.dataTable = buildStepDataTable(activeTable.map((r) => r.cells));
+    activeTable = null;
   }
 
   function finalizeOutlineIfOpen(): void {
@@ -108,77 +260,159 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
       return;
     }
     const { draft } = section;
-    if (draft.exampleHeaders.length === 0 || draft.exampleRows.length === 0) {
+    if (draft.steps.length === 0) {
       throw new Error(
-        `${filePath}:${draft.line}: Scenario Outline "${draft.title}" must define an Examples table with at least one data row.`,
+        `${filePath}:${draft.line}: Scenario Outline "${draft.title}" defines no Gherkin steps.`,
       );
     }
-    for (const rowCells of draft.exampleRows) {
-      const rowMap: Record<string, string> = {};
-      draft.exampleHeaders.forEach((h, idx) => {
-        rowMap[h] = rowCells[idx] ?? '';
-      });
-      const summary = draft.exampleHeaders.map((h) => `${h}=${rowMap[h] ?? ''}`).join(', ');
-      const expandedTitle = summary ? `${draft.title} [${summary}]` : draft.title;
-      const expandedSteps: ParsedGherkinStep[] = draft.steps.map((s) => ({
-        ...s,
-        text: interpolatePlaceholders(s.text, rowMap),
-        ...(s.docString !== undefined
-          ? { docString: interpolatePlaceholders(s.docString, rowMap) }
-          : {}),
-      }));
-      scenarios.push(
-        Object.freeze({
-          title: expandedTitle,
-          line: draft.line,
-          tags: Object.freeze([...draft.tags]),
-          isNoHttp: draft.isNoHttp,
-          ...(draft.noHttpReason !== undefined ? { noHttpReason: draft.noHttpReason } : {}),
-          steps: Object.freeze(expandedSteps),
-        }),
+    if (draft.exampleBlocks.length === 0) {
+      throw new Error(
+        `${filePath}:${draft.line}: Scenario Outline "${draft.title}" must define at least one Examples: block.`,
+      );
+    }
+
+    for (const block of draft.exampleBlocks) {
+      if (block.headers.length === 0 || block.rows.length === 0) {
+        throw new Error(
+          `${filePath}:${block.line}: Examples: block in Scenario Outline "${draft.title}" must define headers and at least one data row.`,
+        );
+      }
+      const mergedTags = [...draft.tags, ...block.tags];
+      const isNoHttp = mergedTags.some((t) => t.toLowerCase() === '@no-http');
+      const effectiveNoHttpReason = block.noHttpReason ?? draft.noHttpReason;
+      if (isNoHttp && (!effectiveNoHttpReason || effectiveNoHttpReason.trim().length === 0)) {
+        throw new ContractAntiDriftError(
+          `${filePath}:${block.line}: Examples: block in Scenario Outline "${draft.title}" carries @no-http without an adjacent "# no-http: <reason>" justification comment.`,
+        );
+      }
+
+      for (const row of block.rows) {
+        const rowMap: Record<string, string> = {};
+        block.headers.forEach((h, idx) => {
+          rowMap[h] = row.cells[idx] ?? '';
+        });
+        const summary = block.headers.map((h) => `${h}=${rowMap[h] ?? ''}`).join(', ');
+        const expandedTitle = summary ? `${draft.title} [${summary}]` : draft.title;
+        const expandedSteps: ParsedGherkinStep[] = draft.steps.map((s) =>
+          Object.freeze({
+            keyword: s.keyword,
+            text: interpolatePlaceholders(s.text, rowMap),
+            line: s.line,
+            ...(s.dataTable !== undefined
+              ? { dataTable: interpolateDataTable(s.dataTable, rowMap) }
+              : {}),
+            ...(s.docString !== undefined
+              ? { docString: interpolatePlaceholders(s.docString, rowMap) }
+              : {}),
+          }),
+        );
+        scenarios.push(
+          Object.freeze({
+            title: expandedTitle,
+            line: row.line,
+            ...(draft.rule !== undefined ? { rule: draft.rule } : {}),
+            tags: Object.freeze(mergedTags),
+            isNoHttp,
+            ...(isNoHttp && effectiveNoHttpReason ? { noHttpReason: effectiveNoHttpReason } : {}),
+            featureBackgroundSteps: Object.freeze(
+              featureBackgroundSteps.map((s) => Object.freeze({ ...s })),
+            ),
+            ruleBackgroundSteps: Object.freeze(
+              draft.ruleBackgroundSteps.map((s) => Object.freeze({ ...s })),
+            ),
+            steps: Object.freeze(expandedSteps),
+          }),
+        );
+      }
+    }
+  }
+
+  function ensureNoDanglingTags(beforeLine: number): void {
+    if (pendingTags.length > 0) {
+      throw new Error(
+        `${filePath}:${pendingTags[0]!.line}: Tag "${pendingTags[0]!.tag}" is not attached to a Feature, Rule, Scenario, Scenario Outline, or Examples block (at line ${beforeLine}).`,
       );
     }
   }
 
   const noHttpCommentRe = /^#\s*no-http\s*:\s*(.+)$/i;
+  const docStringOpenRe = /^(\s*)("""|```)(.*)$/;
   const stepLineRe = /^(Given|When|Then|And|But|\*)\s+(.+)$/;
+  const lowercaseStepKeywordRe = /^(given|when|then|and|but)\s+/;
 
   for (let i = 0; i < lines.length; i += 1) {
     const lineNo = i + 1;
     const rawLine = lines[i]!;
     const trimmed = rawLine.trim();
 
-    if (activeDocStringLines !== null) {
-      if (trimmed.startsWith('"""') || trimmed.startsWith("'''")) {
-        if (activeTargetStep) {
-          activeTargetStep.docString = activeDocStringLines.join('\n');
+    if (activeDocString !== null) {
+      if (trimmed.startsWith(activeDocString.delimiter)) {
+        const rest = trimmed.slice(activeDocString.delimiter.length).trim();
+        if (rest.length === 0) {
+          activeTargetStep!.docString = activeDocString.lines.join('\n');
+          activeDocString = null;
+          continue;
         }
-        activeDocStringLines = null;
-      } else {
-        activeDocStringLines.push(rawLine);
       }
+      let stripped = rawLine;
+      let removed = 0;
+      while (
+        removed < activeDocString.indent &&
+        removed < stripped.length &&
+        (stripped[removed] === ' ' || stripped[removed] === '\t')
+      ) {
+        removed += 1;
+      }
+      stripped = stripped.slice(removed);
+      activeDocString.lines.push(stripped);
       continue;
     }
 
-    if (trimmed.startsWith('"""') || trimmed.startsWith("'''")) {
+    const docOpenMatch = docStringOpenRe.exec(rawLine);
+    if (docOpenMatch) {
       flushPendingDataTable();
-      activeDocStringLines = [];
+      ensureNoDanglingTags(lineNo);
+      pendingNoHttpComment = undefined;
+      if (!activeTargetStep) {
+        throw new Error(
+          `${filePath}:${lineNo}: Unexpected DocString without an owning Gherkin step.`,
+        );
+      }
+      activeDocString = {
+        delimiter: docOpenMatch[2] as '"""' | '```',
+        indent: docOpenMatch[1]!.length,
+        line: lineNo,
+        lines: [],
+      };
       continue;
     }
 
     if (trimmed.startsWith('|')) {
-      const cells = splitTableRow(trimmed);
-      if (section.kind === 'outline' && section.inExamples) {
-        if (section.draft.exampleHeaders.length === 0) {
-          section.draft.exampleHeaders.push(...cells);
+      ensureNoDanglingTags(lineNo);
+      pendingNoHttpComment = undefined;
+      const cells = splitTableRow(trimmed, filePath, lineNo);
+      if (section.kind === 'outline' && section.activeExamples !== null) {
+        const block = section.activeExamples;
+        if (block.headers.length === 0) {
+          block.headers.push(...cells);
         } else {
-          section.draft.exampleRows.push(cells);
+          if (cells.length !== block.headers.length) {
+            throw new Error(
+              `${filePath}:${lineNo}: Inconsistent Examples column count: expected ${block.headers.length}, got ${cells.length}.`,
+            );
+          }
+          block.rows.push({ line: lineNo, cells });
         }
       } else {
-        if (!activeTableRows) {
-          activeTableRows = [];
+        if (!activeTargetStep) {
+          throw new Error(
+            `${filePath}:${lineNo}: Unexpected table row without an owning step or Examples: block.`,
+          );
         }
-        activeTableRows.push(cells);
+        if (!activeTable) {
+          activeTable = [];
+        }
+        activeTable.push({ line: lineNo, cells });
       }
       continue;
     }
@@ -217,15 +451,23 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
       const parsedTags = (tagPartRaw ?? '')
         .trim()
         .split(/\s+/)
-        .filter((t) => t.startsWith('@'));
-      pendingTags.push(...parsedTags);
+        .filter((t) => t.length > 0);
+      for (const tok of parsedTags) {
+        if (!tok.startsWith('@') || tok.length < 2) {
+          throw new Error(`${filePath}:${lineNo}: Invalid Gherkin tag "${tok}".`);
+        }
+        pendingTags.push({ tag: tok, line: lineNo });
+      }
       continue;
     }
 
     if (trimmed.startsWith('Feature:')) {
+      if (seenFeature) {
+        throw new Error(`${filePath}:${lineNo}: Multiple Feature: declarations in one file.`);
+      }
       seenFeature = true;
       featureTitle = trimmed.slice('Feature:'.length).trim();
-      featureTags = [...pendingTags];
+      featureTags = pendingTags.map((t) => t.tag);
       const featureIsNoHttp = featureTags.some((t) => t.toLowerCase() === '@no-http');
       if (featureIsNoHttp) {
         if (!pendingNoHttpComment || pendingNoHttpComment.trim().length === 0) {
@@ -237,32 +479,63 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
       }
       pendingTags = [];
       pendingNoHttpComment = undefined;
+      section = { kind: 'feature-header' };
+      activeTargetStep = null;
       continue;
+    }
+
+    if (!seenFeature) {
+      throw new Error(
+        `${filePath}:${lineNo}: Unexpected line before "Feature:" declaration: "${trimmed}".`,
+      );
     }
 
     if (trimmed.startsWith('Rule:')) {
       finalizeOutlineIfOpen();
-      section = { kind: 'none' };
-      activeTargetStep = null;
+      const ruleTitle = trimmed.slice('Rule:'.length).trim();
+      if (!ruleTitle) {
+        throw new Error(`${filePath}:${lineNo}: Rule: declaration requires a non-empty title.`);
+      }
+      currentRule = { title: ruleTitle, line: lineNo, backgroundSteps: [] };
+      rules.push(currentRule);
       pendingTags = [];
       pendingNoHttpComment = undefined;
+      section = { kind: 'rule-header' };
+      activeTargetStep = null;
       continue;
     }
 
     if (trimmed.startsWith('Background:')) {
-      finalizeOutlineIfOpen();
-      section = { kind: 'background' };
-      activeTargetStep = null;
-      pendingTags = [];
+      ensureNoDanglingTags(lineNo);
       pendingNoHttpComment = undefined;
+      finalizeOutlineIfOpen();
+      const targetBg = currentRule ? currentRule.backgroundSteps : featureBackgroundSteps;
+      if (targetBg.length > 0) {
+        throw new Error(`${filePath}:${lineNo}: Duplicate Background: declaration in same scope.`);
+      }
+      section = { kind: 'background', steps: targetBg, seenFirstStep: false };
+      activeTargetStep = null;
       continue;
     }
 
-    if (
-      (trimmed.startsWith('Examples:') || trimmed.startsWith('Scenarios:')) &&
-      section.kind === 'outline'
-    ) {
-      section.inExamples = true;
+    if (trimmed.startsWith('Examples:') || trimmed.startsWith('Scenarios:')) {
+      if (section.kind !== 'outline') {
+        throw new Error(
+          `${filePath}:${lineNo}: Examples: block is only valid inside a Scenario Outline.`,
+        );
+      }
+      const blockTags = pendingTags.map((t) => t.tag);
+      const block: OutlineExamplesBlock = {
+        line: lineNo,
+        tags: blockTags,
+        ...(pendingNoHttpComment !== undefined ? { noHttpReason: pendingNoHttpComment } : {}),
+        headers: [],
+        rows: [],
+      };
+      section.draft.exampleBlocks.push(block);
+      section.activeExamples = block;
+      pendingTags = [];
+      pendingNoHttpComment = undefined;
       activeTargetStep = null;
       continue;
     }
@@ -276,7 +549,10 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
     if (outlinePrefix) {
       finalizeOutlineIfOpen();
       const title = trimmed.slice(outlinePrefix.length).trim();
-      const mergedTags = [...featureTags, ...pendingTags];
+      if (!title) {
+        throw new Error(`${filePath}:${lineNo}: Scenario Outline requires a non-empty title.`);
+      }
+      const mergedTags = [...featureTags, ...pendingTags.map((t) => t.tag)];
       const isNoHttp = mergedTags.some((t) => t.toLowerCase() === '@no-http');
       const effectiveReason = pendingNoHttpComment ?? featureNoHttpReason;
       if (isNoHttp && (!effectiveReason || effectiveReason.trim().length === 0)) {
@@ -287,14 +563,15 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
       const draft: RawOutlineDraft = {
         title,
         line: lineNo,
+        ...(currentRule ? { rule: currentRule.title } : {}),
+        ruleBackgroundSteps: currentRule ? [...currentRule.backgroundSteps] : [],
         tags: mergedTags,
         isNoHttp,
         ...(isNoHttp && effectiveReason ? { noHttpReason: effectiveReason } : {}),
         steps: [],
-        exampleHeaders: [],
-        exampleRows: [],
+        exampleBlocks: [],
       };
-      section = { kind: 'outline', draft, inExamples: false };
+      section = { kind: 'outline', draft, seenFirstStep: false, activeExamples: null };
       pendingTags = [];
       pendingNoHttpComment = undefined;
       activeTargetStep = null;
@@ -310,7 +587,10 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
     if (scenarioPrefix) {
       finalizeOutlineIfOpen();
       const title = trimmed.slice(scenarioPrefix.length).trim();
-      const mergedTags = [...featureTags, ...pendingTags];
+      if (!title) {
+        throw new Error(`${filePath}:${lineNo}: Scenario requires a non-empty title.`);
+      }
+      const mergedTags = [...featureTags, ...pendingTags.map((t) => t.tag)];
       const isNoHttp = mergedTags.some((t) => t.toLowerCase() === '@no-http');
       const effectiveReason = pendingNoHttpComment ?? featureNoHttpReason;
       if (isNoHttp && (!effectiveReason || effectiveReason.trim().length === 0)) {
@@ -318,31 +598,55 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
           `${filePath}:${lineNo}: Scenario "${title}" carries @no-http without an adjacent "# no-http: <reason>" justification comment.`,
         );
       }
-      const steps: ParsedGherkinStep[] = [];
+      const steps: MutableStep[] = [];
       scenarios.push({
         title,
         line: lineNo,
+        ...(currentRule ? { rule: currentRule.title } : {}),
         tags: Object.freeze(mergedTags),
         isNoHttp,
         ...(isNoHttp && effectiveReason ? { noHttpReason: effectiveReason } : {}),
-        steps,
+        featureBackgroundSteps: featureBackgroundSteps as unknown as ReadonlyArray<ParsedGherkinStep>,
+        ruleBackgroundSteps: (currentRule
+          ? [...currentRule.backgroundSteps]
+          : []) as unknown as ReadonlyArray<ParsedGherkinStep>,
+        steps: steps as unknown as ReadonlyArray<ParsedGherkinStep>,
       });
-      section = { kind: 'scenario', steps };
+      section = { kind: 'scenario', title, steps, seenFirstStep: false };
       pendingTags = [];
       pendingNoHttpComment = undefined;
       activeTargetStep = null;
       continue;
     }
 
+    ensureNoDanglingTags(lineNo);
+    // Any non-comment, non-tag line breaks adjacency for `# no-http:`!
+    pendingNoHttpComment = undefined;
+
+    if (lowercaseStepKeywordRe.test(trimmed)) {
+      throw new Error(
+        `${filePath}:${lineNo}: Gherkin step keyword must be capitalized ("${trimmed}").`,
+      );
+    }
+
     const stepMatch = stepLineRe.exec(trimmed);
     if (stepMatch) {
-      const mutableStep: {
-        keyword: GherkinStepKeyword;
-        text: string;
-        line: number;
-        dataTable?: ReadonlyArray<Readonly<Record<string, string>>>;
-        docString?: string;
-      } = {
+      if (
+        section.kind === 'before-feature' ||
+        section.kind === 'feature-header' ||
+        section.kind === 'rule-header'
+      ) {
+        throw new Error(
+          `${filePath}:${lineNo}: Orphan Gherkin step "${trimmed}" outside Scenario or Background.`,
+        );
+      }
+      if (section.kind === 'outline' && section.activeExamples !== null) {
+        throw new Error(
+          `${filePath}:${lineNo}: Gherkin step "${trimmed}" cannot appear after Examples: in Scenario Outline "${section.draft.title}".`,
+        );
+      }
+
+      const mutableStep: MutableStep = {
         keyword: stepMatch[1] as GherkinStepKeyword,
         text: stepMatch[2]!.trim(),
         line: lineNo,
@@ -350,16 +654,47 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
       activeTargetStep = mutableStep;
 
       if (section.kind === 'background') {
-        backgroundSteps.push(mutableStep);
-      } else if (section.kind === 'scenario') {
+        section.seenFirstStep = true;
         section.steps.push(mutableStep);
-      } else if (section.kind === 'outline' && !section.inExamples) {
+      } else if (section.kind === 'scenario') {
+        section.seenFirstStep = true;
+        section.steps.push(mutableStep);
+      } else if (section.kind === 'outline') {
+        section.seenFirstStep = true;
         section.draft.steps.push(mutableStep);
       }
+      continue;
     }
+
+    // Non-step line: only allowed as free-form description right after Feature:/Rule: or before first step!
+    if (section.kind === 'feature-header' || section.kind === 'rule-header') {
+      continue;
+    }
+    if (section.kind === 'background' && !section.seenFirstStep) {
+      continue;
+    }
+    if (section.kind === 'scenario' && !section.seenFirstStep) {
+      continue;
+    }
+    if (
+      section.kind === 'outline' &&
+      section.activeExamples === null &&
+      !section.seenFirstStep
+    ) {
+      continue;
+    }
+
+    throw new Error(`${filePath}:${lineNo}: Unrecognized Gherkin line "${trimmed}".`);
+  }
+
+  if (activeDocString !== null) {
+    throw new Error(
+      `${filePath}:${activeDocString.line}: Unclosed DocString (${activeDocString.delimiter}).`,
+    );
   }
 
   flushPendingDataTable();
+  ensureNoDanglingTags(lines.length);
   finalizeOutlineIfOpen();
 
   if (!seenFeature || !featureTitle) {
@@ -368,21 +703,43 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
   if (scenarios.length === 0) {
     throw new Error(`${filePath}: Gherkin feature "${featureTitle}" defines no scenarios.`);
   }
-  for (const scen of scenarios) {
+
+  const frozenFeatureBg = Object.freeze(
+    featureBackgroundSteps.map((s) => Object.freeze({ ...s })),
+  );
+
+  const finalizedScenarios = scenarios.map((scen) => {
     if (scen.steps.length === 0) {
       throw new Error(
         `${filePath}:${scen.line}: Scenario "${scen.title}" defines no Gherkin steps.`,
       );
     }
-  }
+    return Object.freeze({
+      ...scen,
+      featureBackgroundSteps: frozenFeatureBg,
+      ruleBackgroundSteps: Object.freeze(
+        scen.ruleBackgroundSteps.map((s) => Object.freeze({ ...s })),
+      ),
+      steps: Object.freeze(scen.steps.map((s) => Object.freeze({ ...s }))),
+    });
+  });
+
+  const finalizedRules: ParsedGherkinRule[] = rules.map((r) =>
+    Object.freeze({
+      title: r.title,
+      line: r.line,
+      backgroundSteps: Object.freeze(r.backgroundSteps.map((s) => Object.freeze({ ...s }))),
+    }),
+  );
 
   return Object.freeze({
     title: featureTitle,
     filePath,
     designIds: Object.freeze(designIds),
     tags: Object.freeze(featureTags),
-    backgroundSteps: Object.freeze(backgroundSteps),
-    scenarios: Object.freeze(scenarios),
+    backgroundSteps: frozenFeatureBg,
+    rules: Object.freeze(finalizedRules),
+    scenarios: Object.freeze(finalizedScenarios),
   });
 }
 
@@ -423,7 +780,10 @@ function inferCallerDirectory(callerMetaUrl?: string): string {
  * Synchronously loads and parses a co-located Gherkin `.feature` file relative to the calling
  * `.steps.ts(x)` / `.test.ts(x)` module (`loadFeature('./slice.feature')`).
  */
-export function loadFeature(featureRelativeOrAbsPath: string, callerMetaUrl?: string): ParsedGherkinFeature {
+export function loadFeature(
+  featureRelativeOrAbsPath: string,
+  callerMetaUrl?: string,
+): ParsedGherkinFeature {
   const resolvedPath = isAbsolute(featureRelativeOrAbsPath)
     ? featureRelativeOrAbsPath
     : resolve(inferCallerDirectory(callerMetaUrl), featureRelativeOrAbsPath);
@@ -434,13 +794,13 @@ export function loadFeature(featureRelativeOrAbsPath: string, callerMetaUrl?: st
 export type StepPattern = string | RegExp;
 
 export interface StepExecutionExtras {
-  readonly dataTable?: ReadonlyArray<Readonly<Record<string, string>>>;
+  readonly dataTable?: StepDataTable;
   readonly docString?: string;
 }
 
 export type StepHandler = (...args: any[]) => void | Promise<void>;
 
-interface RegisteredStepDef {
+export interface RegisteredStepDef {
   readonly pattern: StepPattern;
   readonly handler: StepHandler;
 }
@@ -452,6 +812,10 @@ export interface StepRegistrar {
   readonly And: (pattern: StepPattern, handler: StepHandler) => void;
   readonly But: (pattern: StepPattern, handler: StepHandler) => void;
 }
+
+type CapturedConverter =
+  | { readonly groupCount: 1; readonly parse: (g1: string) => unknown }
+  | { readonly groupCount: 2; readonly parse: (g1: string | undefined, g2: string | undefined) => unknown };
 
 function matchStepPattern(
   pattern: StepPattern,
@@ -469,28 +833,39 @@ function matchStepPattern(
     return { matched: true, args: [] };
   }
 
-  // Support Cucumber expressions `{string}`, `{int}`, `{float}`, `{word}`
   if (!pattern.includes('{')) {
     return { matched: false };
   }
 
-  const converters: Array<(raw: string) => unknown> = [];
+  const converters: CapturedConverter[] = [];
   const escaped = pattern
     .replace(/[.*+?^$()|[\]\\]/g, '\\$&')
-    .replace(/\{string\}/g, () => {
-      converters.push((s) => s);
-      return '"([^"]*)"';
-    })
-    .replace(/\{int\}/g, () => {
-      converters.push((s) => Number.parseInt(s, 10));
-      return '(-?\\d+)';
-    })
-    .replace(/\{float\}/g, () => {
-      converters.push((s) => Number.parseFloat(s));
-      return '(-?\\d+(?:\\.\\d+)?)';
-    })
-    .replace(/\{word\}/g, () => {
-      converters.push((s) => s);
+    .replace(/\{string\}|\{int\}|\{float\}|\{word\}/g, (token) => {
+      if (token === '{string}') {
+        converters.push({
+          groupCount: 2,
+          parse: (dbl, sgl) => dbl ?? sgl ?? '',
+        });
+        return '(?:"([^"]*)"|\'([^\']*)\')';
+      }
+      if (token === '{int}') {
+        converters.push({
+          groupCount: 1,
+          parse: (s) => Number.parseInt(s, 10),
+        });
+        return '(-?\\d+)';
+      }
+      if (token === '{float}') {
+        converters.push({
+          groupCount: 1,
+          parse: (s) => Number.parseFloat(s),
+        });
+        return '(-?\\d+(?:\\.\\d+)?)';
+      }
+      converters.push({
+        groupCount: 1,
+        parse: (s) => s,
+      });
       return '([^\\s]+)';
     });
 
@@ -499,7 +874,17 @@ function matchStepPattern(
   if (!match) {
     return { matched: false };
   }
-  const args = match.slice(1).map((val, idx) => converters[idx]!(val));
+  const args: unknown[] = [];
+  let groupCursor = 1;
+  for (const conv of converters) {
+    if (conv.groupCount === 2) {
+      args.push(conv.parse(match[groupCursor], match[groupCursor + 1]));
+      groupCursor += 2;
+    } else {
+      args.push(conv.parse(match[groupCursor]!));
+      groupCursor += 1;
+    }
+  }
   return { matched: true, args };
 }
 
@@ -520,19 +905,29 @@ export interface ExecuteScenarioOptions {
   readonly scenario: ParsedGherkinScenario;
   readonly backgroundSteps?: ReadonlyArray<ParsedGherkinStep>;
   readonly registeredBackgroundSteps?: ReadonlyArray<RegisteredStepDef>;
+  readonly ruleBackgroundSteps?: ReadonlyArray<ParsedGherkinStep>;
+  readonly registeredRuleBackgroundSteps?: ReadonlyArray<RegisteredStepDef>;
   readonly registeredScenarioSteps: ReadonlyArray<RegisteredStepDef>;
   readonly contractServer: ContractTestServer;
 }
 
 /**
  * Executes a single parsed Gherkin scenario under full contract-sample MSW anti-drift enforcement
- * and React Testing Library DOM cleanup.
+ * (verifying authentic `ContractTestServer` identity via `WeakSet`) and React Testing Library DOM cleanup.
  */
 export async function executeScenarioWithGuards(options: ExecuteScenarioOptions): Promise<void> {
+  if (!options || !isVerifiedContractTestServer(options.contractServer)) {
+    throw new ContractAntiDriftError(
+      'executeScenarioWithGuards requires an authentic ContractTestServer created by createContractTestServer().',
+    );
+  }
+
   const {
     scenario,
-    backgroundSteps = [],
+    backgroundSteps = scenario.featureBackgroundSteps,
     registeredBackgroundSteps = [],
+    ruleBackgroundSteps = scenario.ruleBackgroundSteps,
+    registeredRuleBackgroundSteps = [],
     registeredScenarioSteps,
     contractServer,
   } = options;
@@ -546,9 +941,14 @@ export async function executeScenarioWithGuards(options: ExecuteScenarioOptions)
   let primaryError: unknown = null;
   try {
     await runOrderedStepSequence(
-      `${scenario.title} (Background)`,
+      `${scenario.title} (Feature Background)`,
       backgroundSteps,
       registeredBackgroundSteps,
+    );
+    await runOrderedStepSequence(
+      `${scenario.title} (Rule Background)`,
+      ruleBackgroundSteps,
+      registeredRuleBackgroundSteps,
     );
     await runOrderedStepSequence(scenario.title, scenario.steps, registeredScenarioSteps);
   } catch (err) {
@@ -574,7 +974,7 @@ async function runOrderedStepSequence(
   expectedSteps: ReadonlyArray<ParsedGherkinStep>,
   registeredDefs: ReadonlyArray<RegisteredStepDef>,
 ): Promise<void> {
-  if (expectedSteps.length === 0) {
+  if (expectedSteps.length === 0 && registeredDefs.length === 0) {
     return;
   }
   if (registeredDefs.length !== expectedSteps.length) {
@@ -603,8 +1003,14 @@ async function runOrderedStepSequence(
   }
 }
 
+export interface DescribeRuleContext {
+  readonly Background: (defineSteps: (steps: StepRegistrar) => void) => void;
+  readonly Scenario: (title: string, defineSteps: (steps: StepRegistrar) => void) => void;
+}
+
 export interface DescribeFeatureContext {
   readonly Background: (defineSteps: (steps: StepRegistrar) => void) => void;
+  readonly Rule: (ruleTitle: string, defineRule: (ctx: DescribeRuleContext) => void) => void;
   readonly Scenario: (title: string, defineSteps: (steps: StepRegistrar) => void) => void;
 }
 
@@ -615,28 +1021,59 @@ export interface FeatureRunnerOptions {
 /**
  * Binds every scenario in a `ParsedGherkinFeature` to Vitest `describe` / `it` blocks wrapped with
  * mandatory `ContractTestServer` golden-sample/refusal runtime verification.
- * Fails immediately if any scenario in the `.feature` file is omitted from the test suite.
+ * Rejects fake servers, unregistered or extra scenarios, and `Background(...)` without a `.feature` `Background:`.
  */
 export function describeFeature(
   feature: ParsedGherkinFeature,
   options: FeatureRunnerOptions,
   register: (ctx: DescribeFeatureContext) => void,
 ): void {
-  if (
-    !options ||
-    typeof options.contractServer?.beginScenario !== 'function' ||
-    typeof options.contractServer?.endScenarioVerification !== 'function'
-  ) {
+  if (!options || !isVerifiedContractTestServer(options.contractServer)) {
     throw new ContractAntiDriftError(
-      `describeFeature("${feature.title}") requires a valid ContractTestServer instance.`,
+      `describeFeature("${feature.title}") requires an authentic ContractTestServer created by createContractTestServer().`,
     );
   }
-  let backgroundBuilder: ((steps: StepRegistrar) => void) | null = null;
+
+  let featureBackgroundBuilder: ((steps: StepRegistrar) => void) | null = null;
+  const ruleBackgroundBuilders = new Map<string, (steps: StepRegistrar) => void>();
   const scenarioBuilders = new Map<string, (steps: StepRegistrar) => void>();
+  const registeredRuleNames = new Set<string>();
 
   register({
     Background(fn) {
-      backgroundBuilder = fn;
+      if (feature.backgroundSteps.length === 0) {
+        throw new Error(
+          `Feature "${feature.title}" registers Background(...), but the .feature file defines no Feature-level Background: steps.`,
+        );
+      }
+      featureBackgroundBuilder = fn;
+    },
+    Rule(ruleTitle, defineRule) {
+      const matchingRule = feature.rules.find((r) => r.title === ruleTitle);
+      if (!matchingRule) {
+        throw new Error(
+          `Feature "${feature.title}" registers unknown Rule "${ruleTitle}" not present in .feature.`,
+        );
+      }
+      registeredRuleNames.add(ruleTitle);
+      defineRule({
+        Background(fn) {
+          if (matchingRule.backgroundSteps.length === 0) {
+            throw new Error(
+              `Rule "${ruleTitle}" in feature "${feature.title}" registers Background(...), but defines no Rule-level Background: steps in .feature.`,
+            );
+          }
+          ruleBackgroundBuilders.set(ruleTitle, fn);
+        },
+        Scenario(title, fn) {
+          if (scenarioBuilders.has(title)) {
+            throw new Error(
+              `Duplicate Scenario registration "${title}" in feature "${feature.title}".`,
+            );
+          }
+          scenarioBuilders.set(title, fn);
+        },
+      });
     },
     Scenario(title, fn) {
       if (scenarioBuilders.has(title)) {
@@ -645,6 +1082,39 @@ export function describeFeature(
       scenarioBuilders.set(title, fn);
     },
   });
+
+  if (feature.backgroundSteps.length > 0 && !featureBackgroundBuilder) {
+    throw new Error(
+      `Feature "${feature.title}" defines Feature-level Background: steps in .feature, but no Background(...) handler was registered.`,
+    );
+  }
+
+  for (const r of feature.rules) {
+    if (r.backgroundSteps.length > 0 && !ruleBackgroundBuilders.has(r.title)) {
+      throw new Error(
+        `Rule "${r.title}" in feature "${feature.title}" defines Rule-level Background: steps in .feature, but no Rule("${r.title}", ({ Background }) => ...) handler was registered.`,
+      );
+    }
+  }
+
+  const featureTitleSet = new Set(feature.scenarios.map((s) => s.title));
+  const missingTitles = feature.scenarios
+    .map((s) => s.title)
+    .filter((t) => !scenarioBuilders.has(t));
+  const unknownTitles = [...scenarioBuilders.keys()].filter((t) => !featureTitleSet.has(t));
+
+  if (missingTitles.length > 0 || unknownTitles.length > 0) {
+    const parts: string[] = [];
+    if (missingTitles.length > 0) {
+      parts.push(`unbound scenario(s): ${missingTitles.join('; ')}`);
+    }
+    if (unknownTitles.length > 0) {
+      parts.push(`unknown scenario(s) not in .feature: ${unknownTitles.join('; ')}`);
+    }
+    throw new Error(`Feature "${feature.title}" scenario binding mismatch — ${parts.join(' | ')}`);
+  }
+
+  void registeredRuleNames;
 
   describe(`Feature: ${feature.title}`, () => {
     beforeAll(() => {
@@ -655,40 +1125,31 @@ export function describeFeature(
       options.contractServer.stop();
     });
 
-    const featureTitleSet = new Set(feature.scenarios.map((s) => s.title));
-    const missingTitles = feature.scenarios
-      .map((s) => s.title)
-      .filter((t) => !scenarioBuilders.has(t));
-    const unknownTitles = [...scenarioBuilders.keys()].filter((t) => !featureTitleSet.has(t));
-
-    if (missingTitles.length > 0 || unknownTitles.length > 0) {
-      it('verifies 100% 1-to-1 binding between .feature scenarios and step definitions', () => {
-        const parts: string[] = [];
-        if (missingTitles.length > 0) {
-          parts.push(`unbound scenario(s): ${missingTitles.join('; ')}`);
-        }
-        if (unknownTitles.length > 0) {
-          parts.push(`unknown scenario(s) not in .feature: ${unknownTitles.join('; ')}`);
-        }
-        throw new Error(`Feature "${feature.title}" mismatch — ${parts.join(' | ')}`);
-      });
-      return;
-    }
-
     for (const scenario of feature.scenarios) {
       const buildScenario = scenarioBuilders.get(scenario.title)!;
       it(scenario.title, async () => {
-        const bgDefs: RegisteredStepDef[] = [];
-        if (backgroundBuilder) {
-          backgroundBuilder(createStepCollector(bgDefs));
+        const featureBgDefs: RegisteredStepDef[] = [];
+        if (featureBackgroundBuilder) {
+          featureBackgroundBuilder(createStepCollector(featureBgDefs));
         }
+
+        const ruleBgDefs: RegisteredStepDef[] = [];
+        if (scenario.rule) {
+          const ruleBgBuilder = ruleBackgroundBuilders.get(scenario.rule);
+          if (ruleBgBuilder) {
+            ruleBgBuilder(createStepCollector(ruleBgDefs));
+          }
+        }
+
         const scenDefs: RegisteredStepDef[] = [];
         buildScenario(createStepCollector(scenDefs));
 
         await executeScenarioWithGuards({
           scenario,
-          backgroundSteps: feature.backgroundSteps,
-          registeredBackgroundSteps: bgDefs,
+          backgroundSteps: scenario.featureBackgroundSteps,
+          registeredBackgroundSteps: featureBgDefs,
+          ruleBackgroundSteps: scenario.ruleBackgroundSteps,
+          registeredRuleBackgroundSteps: ruleBgDefs,
           registeredScenarioSteps: scenDefs,
           contractServer: options.contractServer,
         });

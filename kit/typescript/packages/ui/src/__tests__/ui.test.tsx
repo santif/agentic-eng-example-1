@@ -9,9 +9,10 @@ import {
   expectNoAxeViolations,
   renderWithDesignSystem,
   screen,
+  setSimulatedReducedMotion,
   within,
 } from '@kit/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AmountInput,
@@ -45,6 +46,7 @@ import {
   SelectTrigger,
   SelectValue,
   Separator,
+  Skeleton,
   Switch,
   Tabs,
   TabsContent,
@@ -55,6 +57,10 @@ import {
   parseDecimalToMinorUnits,
   type DataTableColumn,
 } from '../index.js';
+
+afterEach(() => {
+  setSimulatedReducedMotion(false);
+});
 
 interface InventoryRow {
   readonly code: string;
@@ -91,14 +97,14 @@ const SAMPLE_COLUMNS: ReadonlyArray<DataTableColumn<InventoryRow>> = [
 
 describe('@kit/ui multi-design-system components, keyboard behavior, and axe accessibility', () => {
   it.each(allDesignSystemModes())(
-    'renders composite workspace with zero axe violations under $label',
+    'renders composite workspace with explicit ARIA landmarks and zero axe violations under $label',
     async ({ system, mode }) => {
       const refusal = normalizeProblemPayload(
         422,
         {
           refusal: 'entry-validation-failed',
           detail: 'One or more fields require attention.',
-          violations: [{ violation: 'amount-below-floor', field: 'amount' }],
+          violations: [{ violation: 'amount-below-floor', field: 'amount', floor_minor: 500 }],
         },
         new Headers({ 'Retry-After': '15' }),
       );
@@ -106,11 +112,16 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
       const { container } = renderWithDesignSystem(
         <AppShell
           brand="Toolkit Console"
+          navigationLabel="Primary navigation"
           navItems={[
             { id: 'overview', label: 'Overview', href: '/overview', active: true },
             { id: 'entries', label: 'Entries', href: '/entries' },
           ]}
-          headerActions={<Button variant="outline" size="sm">Sign out</Button>}
+          headerActions={
+            <Button variant="outline" size="sm">
+              Sign out
+            </Button>
+          }
           footer={<span>System ready</span>}
         >
           <PageHeader
@@ -155,14 +166,20 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
                     {...fieldProps}
                     valueMinor={1999}
                     onChangeMinor={() => {}}
-                    currencyCode="USD"
+                    currencyCode="EUR"
                   />
                 )}
               </FormField>
 
               <FormField label="Target measure">
                 {(fieldProps) => (
-                  <QuantityInput {...fieldProps} value={500} step={50} unit="g" onChange={() => {}} />
+                  <QuantityInput
+                    {...fieldProps}
+                    value={500}
+                    step={50}
+                    unit="g"
+                    onChange={() => {}}
+                  />
                 )}
               </FormField>
 
@@ -204,6 +221,10 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
       const scope = screen.getByTestId('ds-scope');
       expect(scope).toHaveAttribute('data-ds', system);
       expect(scope).toHaveAttribute('data-mode', mode);
+
+      // M4 explicit ARIA assertions on AppShell <nav>, ProblemBanner role="alert", and active link
+      const primaryNav = screen.getByRole('navigation', { name: 'Primary navigation' });
+      expect(primaryNav).toHaveAttribute('aria-label', 'Primary navigation');
       expect(screen.getByRole('link', { name: 'Overview' })).toHaveAttribute(
         'aria-current',
         'page',
@@ -212,40 +233,69 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
         'href',
         '#main-content',
       );
+      const alertBanner = screen.getByRole('alert');
+      expect(alertBanner).toHaveAttribute('role', 'alert');
+      expect(alertBanner).toHaveTextContent('entry-validation-failed');
 
       await expectNoAxeViolations(container);
     },
   );
 
-  it('supports keyboard Escape dismissal and focus management on Dialog with zero axe violations', async () => {
-    const { user } = renderWithDesignSystem(
-      <Dialog>
-        <DialogTrigger asChild>
-          <Button>Open Confirmation</Button>
-        </DialogTrigger>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Confirm archive action</DialogTitle>
-            <DialogDescription>
-              Archiving removes this record from the active queue.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="danger">Confirm Archive</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>,
-      { system: 'tactile', mode: 'dark' },
-    );
+  it.each(allDesignSystemModes())(
+    'H3: scopes Dialog and Select portals inside the active [data-ds] container under $label',
+    async ({ system, mode }) => {
+      const { user } = renderWithDesignSystem(
+        <div>
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button>Open Scoped Dialog</Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Confirm archive action</DialogTitle>
+                <DialogDescription>
+                  Archiving removes this record from the active queue.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="danger">Confirm Archive</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
-    await user.click(screen.getByRole('button', { name: 'Open Confirmation' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Confirm archive action' });
-    expect(dialog).toBeInTheDocument();
-    await expectNoAxeViolations(document.body);
+          <Select defaultValue="standard">
+            <SelectTrigger aria-label="Tier selection">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="standard">Standard</SelectItem>
+              <SelectItem value="expedited">Expedited</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>,
+        { system, mode },
+      );
 
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
+      await user.click(screen.getByRole('button', { name: 'Open Scoped Dialog' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Confirm archive action' });
+      const dialogScope = dialog.closest('[data-ds]');
+      expect(dialogScope).not.toBeNull();
+      expect(dialogScope).toHaveAttribute('data-ds', system);
+      expect(dialogScope).toHaveAttribute('data-mode', mode);
+      await expectNoAxeViolations(dialogScope!);
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('combobox', { name: 'Tier selection' }));
+      const listbox = await screen.findByRole('listbox');
+      const listboxScope = listbox.closest('[data-ds]');
+      expect(listboxScope).not.toBeNull();
+      expect(listboxScope).toHaveAttribute('data-ds', system);
+      expect(listboxScope).toHaveAttribute('data-mode', mode);
+      await user.click(screen.getByRole('option', { name: 'Expedited' }));
+    },
+  );
 
   it('supports keyboard roving focus on Tabs, Space toggling on Checkbox/Switch, and option selection on Select', async () => {
     function InteractiveControls() {
@@ -364,10 +414,10 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(screen.getByText('Nothing queued')).toBeInTheDocument();
   });
 
-  it('handles exact integer minor-unit math in AmountInput, bounds/Arrow keys in QuantityInput, FormField errors, ProblemBanner actions, and loading Button guard', async () => {
-    // 19.99 * 100 in IEEE-754 float is 1998.9999999999998; parseDecimalToMinorUnits MUST return exact 1999!
+  it('H4 + M4 + L9: supports non-destructive draft typing, blur clamping, ArrowUp/ArrowDown stepping, safe-integer minor-unit parsing, and explicit aria-describedby links', async () => {
     expect(parseDecimalToMinorUnits('19.99', 2)).toBe(1999);
     expect(parseDecimalToMinorUnits('0.05', 2)).toBe(5);
+    expect(parseDecimalToMinorUnits('99999999999999999999.99', 2)).toBeNull();
     expect(formatMinorUnitsToDecimal(1999, 2)).toBe('19.99');
     expect(formatMinorUnitsToDecimal(5, 2)).toBe('0.05');
 
@@ -377,7 +427,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
 
     function FormHarness() {
       const [minor, setMinor] = useState<number | null>(1500);
-      const [qty, setQty] = useState<number>(200);
+      const [qty, setQty] = useState<number>(10);
 
       return (
         <div>
@@ -391,18 +441,23 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
           />
 
           <FormField
-            label="Unit amount"
-            description="Enter decimal value."
-            error="Amount exceeds ceiling"
+            label="Validated title"
+            description="Public entry identifier."
+            error="Identifier already exists"
             required
           >
+            {(fieldProps) => <Input {...fieldProps} defaultValue="DUP-1" />}
+          </FormField>
+
+          <FormField label="Unit amount" description="Minimum 5.00 EUR.">
             {(fieldProps) => (
               <AmountInput
                 {...fieldProps}
                 valueMinor={minor}
                 onChangeMinor={setMinor}
-                minMinor={100}
+                minMinor={500}
                 maxMinor={5000}
+                currencyCode="EUR"
               />
             )}
           </FormField>
@@ -414,9 +469,9 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
                 {...fieldProps}
                 value={qty}
                 onChange={setQty}
-                min={100}
-                max={300}
-                step={100}
+                min={5}
+                max={50}
+                step={1}
                 unit="g"
               />
             )}
@@ -432,24 +487,74 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
 
     const { user, container } = renderWithDesignSystem(<FormHarness />);
 
-    const amountField = screen.getByLabelText(/Unit amount/);
-    expect(amountField).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByText('Amount exceeds ceiling')).toHaveAttribute('role', 'alert');
+    // M4: Explicit aria-describedby assertion linking BOTH description and role="alert" error
+    const validatedInput = screen.getByLabelText(/Validated title/);
+    expect(validatedInput).toHaveAttribute('aria-invalid', 'true');
+    const descEl = screen.getByText('Public entry identifier.');
+    const errEl = screen.getByText('Identifier already exists');
+    expect(errEl).toHaveAttribute('role', 'alert');
+    const describedByAttr = validatedInput.getAttribute('aria-describedby') ?? '';
+    expect(describedByAttr.split(/\s+/)).toContain(descEl.id);
+    expect(describedByAttr.split(/\s+/)).toContain(errEl.id);
 
+    // L9: AmountInput without currencySymbol does not render '$' and exposes Currency: EUR via aria-describedby
+    expect(container.textContent).not.toContain('$');
+    const amountField = screen.getByLabelText('Unit amount');
+    const amountDescIds = (amountField.getAttribute('aria-describedby') ?? '').split(/\s+/);
+    const amountDescTexts = amountDescIds
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' | ');
+    expect(amountDescTexts).toContain('Currency: EUR');
+
+    // H4: Typing "12.00" when minMinor=500 MUST NOT clamp intermediate "1" to "5.00" (must produce 1200!)
     await user.clear(amountField);
-    await user.type(amountField, '19.99');
-    expect(screen.getByTestId('minor-out')).toHaveTextContent('1999');
+    await user.type(amountField, '1');
+    expect(amountField).toHaveValue('1');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    await user.type(amountField, '2.00');
+    expect(amountField).toHaveValue('12.00');
+    expect(amountField).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('1200');
 
-    const qtyInput = screen.getByLabelText('Measure');
+    // H4: Out-of-range "2.00" (< minMinor=500) flags aria-invalid while typing and clamps to 500 ("5.00") on blur
+    await user.clear(amountField);
+    await user.type(amountField, '2.00');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    await user.tab();
+    expect(amountField).toHaveValue('5.00');
+    expect(amountField).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('500');
+
+    // H4 + L9: QuantityInput with min=5 allows user.clear + typing "12" -> 12 (NOT "52"!), clamps on blur, and steps via ArrowUp & ArrowDown
+    const qtyInput = screen.getByRole('spinbutton', { name: 'Measure' });
+    const qtyDescIds = (qtyInput.getAttribute('aria-describedby') ?? '').split(/\s+/);
+    const qtyDescTexts = qtyDescIds
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' | ');
+    expect(qtyDescTexts).toContain('Unit: g');
+
+    await user.clear(qtyInput);
+    expect(qtyInput).toHaveValue('');
+    expect(qtyInput).toHaveAttribute('aria-invalid', 'true');
+    await user.type(qtyInput, '12');
+    expect(qtyInput).toHaveValue('12');
+    expect(qtyInput).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByTestId('qty-out')).toHaveTextContent('12');
+
+    // Out-of-range draft "2" (< min=5) clamps to 5 on blur
+    await user.clear(qtyInput);
+    await user.type(qtyInput, '2');
+    expect(qtyInput).toHaveAttribute('aria-invalid', 'true');
+    await user.tab();
+    expect(qtyInput).toHaveValue('5');
+    expect(screen.getByTestId('qty-out')).toHaveTextContent('5');
+
+    // Keyboard ArrowUp and ArrowDown stepping (M4)
     qtyInput.focus();
-    await user.keyboard('{ArrowUp}');
-    expect(screen.getByTestId('qty-out')).toHaveTextContent('300');
-    expect(screen.getByRole('button', { name: 'Increase quantity' })).toBeDisabled();
-
-    await user.click(screen.getByRole('button', { name: 'Decrease quantity' }));
-    await user.click(screen.getByRole('button', { name: 'Decrease quantity' }));
-    expect(screen.getByTestId('qty-out')).toHaveTextContent('100');
-    expect(screen.getByRole('button', { name: 'Decrease quantity' })).toBeDisabled();
+    await user.keyboard('{ArrowUp}{ArrowUp}');
+    expect(screen.getByTestId('qty-out')).toHaveTextContent('7');
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByTestId('qty-out')).toHaveTextContent('6');
 
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
@@ -463,6 +568,27 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(onSave).not.toHaveBeenCalled();
 
     await expectNoAxeViolations(container);
+  });
+
+  it('M1: honors prefers-reduced-motion by zeroing --ds-duration-* tokens and attaching motion-reduce classes on animated primitives', () => {
+    setSimulatedReducedMotion(true);
+    const { container } = renderWithDesignSystem(
+      <div>
+        <Skeleton data-testid="skel" className="h-4 w-16" />
+        <Button loading>Processing</Button>
+        <Switch aria-label="Motion test toggle" />
+      </div>,
+    );
+
+    const scope = screen.getByTestId('ds-scope');
+    expect(scope.style.getPropertyValue('--ds-duration-fast')).toBe('0ms');
+    expect(scope.style.getPropertyValue('--ds-duration-normal')).toBe('0ms');
+    expect(screen.getByTestId('skel').className).toContain('motion-reduce:animate-none');
+    expect(screen.getByRole('switch', { name: 'Motion test toggle' }).className).toContain(
+      'motion-reduce:transition-none',
+    );
+    const spinnerSvg = container.querySelector('svg');
+    expect(spinnerSvg?.getAttribute('class') ?? '').toContain('motion-reduce:animate-none');
   });
 
   it('enforces semantic token purity across all @kit/ui source files (zero Tailwind default colors or raw hex/rgb literals)', () => {

@@ -1,16 +1,20 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { useState } from 'react';
 
 import { createHttpClient, isProblemError, type StructuredProblem } from '@kit/http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
+import * as TestingPublicApi from '../index.js';
 import {
   ContractAntiDriftError,
-  createContractSampleCatalog,
   createContractTestServer,
   describeFeature,
   executeScenarioWithGuards,
   expectNoAxeViolations,
   getLastSimulatedScroll,
+  loadContractSampleCatalog,
   loadFeature,
   parseFeature,
   renderWithDesignSystem,
@@ -18,23 +22,89 @@ import {
   setSimulatedColorScheme,
   setSimulatedReducedMotion,
   userEvent,
+  type ContractSampleCatalog,
+  type ContractTestServer,
+  type StepExecutionExtras,
 } from '../index.js';
 
-interface RecordItem {
+interface EntryItem {
   readonly id: string;
   readonly title: string;
   readonly status: string;
 }
 
-const TEST_CATALOG = createContractSampleCatalog({
-  manifest: {
+function writeJson(filePath: string, data: unknown): void {
+  writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+}
+
+function createSyntheticContractsDir(prefix = 'kit-contracts-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(join(dir, 'http'), { recursive: true });
+  mkdirSync(join(dir, 'events'), { recursive: true });
+  mkdirSync(join(dir, 'samples', 'http'), { recursive: true });
+  mkdirSync(join(dir, 'samples', 'events'), { recursive: true });
+
+  writeFileSync(
+    join(dir, 'http', 'entries.openapi.yaml'),
+    'openapi: "3.1.0"\ninfo:\n  title: Entries API\n  version: "1.0.0"\npaths: {}\n',
+    'utf8',
+  );
+  writeJson(join(dir, 'events', 'entry.created.schema.json'), {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'object',
+  });
+
+  writeFileSync(
+    join(dir, 'refusals.yaml'),
+    [
+      'version: "1.0"',
+      'refusals:',
+      '  submission-invalid:',
+      '    status: 422',
+      '    scope: "domain"',
+      '    description: "Submitted entry draft failed validation."',
+      '  rate-limited:',
+      '    status: 429',
+      '    scope: "edge"',
+      '    description: "Caller exceeded sliding request window."',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+
+  writeJson(join(dir, 'samples', 'http', 'entries-list.json'), {
+    items: [
+      { id: 'ENT-1', title: 'Alpha ledger', status: 'active' },
+      { id: 'ENT-2', title: 'Beta archive', status: 'archived' },
+    ],
+  });
+  writeJson(join(dir, 'samples', 'http', 'create-entry-payload.json'), {
+    title: 'Gamma entry',
+  });
+  writeJson(join(dir, 'samples', 'http', 'entry-created.json'), {
+    id: 'ENT-3',
+    title: 'Gamma entry',
+    status: 'active',
+  });
+  writeJson(join(dir, 'samples', 'http', 'refusal-submission-invalid.json'), {
+    refusal: 'submission-invalid',
+    violations: [{ violation: 'title-too-short', field: 'title' }],
+  });
+  writeJson(join(dir, 'samples', 'http', 'refusal-rate-limited.json'), {
+    refusal: 'rate-limited',
+  });
+  writeJson(join(dir, 'samples', 'events', 'entry.created.json'), {
+    event_id: 'evt-1',
+  });
+
+  writeJson(join(dir, 'samples', 'manifest.json'), {
     version: '1.0',
     samples: [
       {
-        file: 'http/records-list.json',
+        file: 'http/entries-list.json',
         kind: 'openapi',
-        spec: 'http/records.openapi.yaml',
-        schema: 'RecordListResponse',
+        spec: 'http/entries.openapi.yaml',
+        schema: 'EntryListResponse',
       },
       {
         file: 'http/create-entry-payload.json',
@@ -53,63 +123,37 @@ const TEST_CATALOG = createContractSampleCatalog({
         kind: 'refusal',
       },
       {
-        file: 'events/record.created.json',
+        file: 'http/refusal-rate-limited.json',
+        kind: 'refusal',
+      },
+      {
+        file: 'events/entry.created.json',
         kind: 'event',
-        schema: 'events/record.created.schema.json',
+        schema: 'events/entry.created.schema.json',
       },
     ],
-  },
-  samplePayloads: {
-    'http/records-list.json': {
-      items: [
-        { id: 'REC-1', title: 'Alpha ledger', status: 'active' },
-        { id: 'REC-2', title: 'Beta archive', status: 'archived' },
-      ],
-    },
-    'http/create-entry-payload.json': {
-      title: 'Gamma entry',
-    },
-    'http/entry-created.json': {
-      id: 'REC-3',
-      title: 'Gamma entry',
-      status: 'active',
-    },
-    'http/refusal-submission-invalid.json': {
-      refusal: 'submission-invalid',
-      violations: [{ violation: 'title-too-short', field: 'title' }],
-    },
-    'events/record.created.json': {
-      event_id: 'evt-1',
-    },
-  },
-  refusals: {
-    version: '1.0',
-    refusals: {
-      'submission-invalid': {
-        status: 422,
-        scope: 'domain',
-        description: 'Submitted record draft failed domain validation.',
-      },
-      'rate-limited': {
-        status: 429,
-        scope: 'edge',
-        description: 'Caller exceeded request window.',
-      },
-    },
-  },
-});
+  });
 
+  return dir;
+}
+
+const MAIN_CONTRACTS_DIR = createSyntheticContractsDir('kit-testing-main-');
+const TEST_CATALOG = loadContractSampleCatalog({ contractsRoot: MAIN_CONTRACTS_DIR });
 const featureServer = createContractTestServer({ catalog: TEST_CATALOG });
 const sampleFeature = loadFeature('./fixtures/sample-flow.feature');
 
-function RecordsProbeView() {
-  const [items, setItems] = useState<ReadonlyArray<RecordItem>>([]);
+afterAll(() => {
+  rmSync(MAIN_CONTRACTS_DIR, { recursive: true, force: true });
+});
+
+function EntriesProbeView() {
+  const [items, setItems] = useState<ReadonlyArray<EntryItem>>([]);
   const [problem, setProblem] = useState<StructuredProblem | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const client = createHttpClient();
 
   async function loadAll(filterStatus?: string) {
-    const res = await client.get<{ items: RecordItem[] }>('http://localhost/api/records');
+    const res = await client.get<{ items: EntryItem[] }>('http://localhost/api/entries');
     setItems(
       filterStatus ? res.items.filter((item) => item.status === filterStatus) : res.items,
     );
@@ -117,7 +161,7 @@ function RecordsProbeView() {
 
   async function submitInvalid() {
     try {
-      await client.post('http://localhost/api/records', { title: 'x' });
+      await client.post('http://localhost/api/entries', { title: 'x' });
     } catch (err) {
       if (isProblemError(err)) {
         setProblem(err.problem);
@@ -142,7 +186,7 @@ function RecordsProbeView() {
       <button type="button" onClick={() => setLocalError('Title is required')}>
         Validate Blank
       </button>
-      <ul aria-label="Records">
+      <ul aria-label="Entries">
         {items.map((it) => (
           <li key={it.id}>{it.title}</li>
         ))}
@@ -157,69 +201,38 @@ function RecordsProbeView() {
   );
 }
 
-describeFeature(sampleFeature, { contractServer: featureServer }, ({ Background, Scenario }) => {
+describeFeature(sampleFeature, { contractServer: featureServer }, ({ Background, Rule }) => {
   let shellReady = false;
+  let syncContextActive = false;
 
   Background(({ Given }) => {
     Given('the workspace shell is initialized', () => {
       shellReady = true;
+      syncContextActive = false;
       expect(shellReady).toBe(true);
     });
   });
 
-  Scenario('Load active records from golden sample', ({ Given, When, Then }) => {
-    Given(
-      'the {string} endpoint returns golden sample {string}',
-      (endpoint: string, samplePath: string) => {
-        featureServer.useSample({
-          method: 'get',
-          path: `http://localhost${endpoint}`,
-          sample: samplePath,
-        });
-      },
-    );
-    When('the operator loads the records view', async () => {
-      const { user } = renderWithDesignSystem(<RecordsProbeView />);
-      await user.click(screen.getByRole('button', { name: 'Load All' }));
+  Rule('Synchronized HTTP operations', ({ Background: RuleBg, Scenario }) => {
+    RuleBg(({ Given }) => {
+      Given('the synchronization context is active', () => {
+        syncContextActive = true;
+        expect(syncContextActive).toBe(true);
+      });
     });
-    Then('{int} records are displayed', async (expectedCount: number) => {
-      const rows = await screen.findAllByRole('listitem');
-      expect(rows).toHaveLength(expectedCount);
-    });
-  });
 
-  Scenario('Display refusal details when creation is rejected', ({ Given, When, Then }) => {
-    Given(
-      'the {string} mutation refuses with {string} using sample {string}',
-      (endpoint: string, refusalCode: string, samplePath: string) => {
-        featureServer.useRefusal({
-          method: 'post',
-          path: `http://localhost${endpoint}`,
-          refusal: refusalCode,
-          sample: samplePath,
-        });
-      },
-    );
-    When('the operator submits an invalid draft', async () => {
-      const { user } = renderWithDesignSystem(<RecordsProbeView />);
-      await user.click(screen.getByRole('button', { name: 'Submit Invalid' }));
-    });
-    Then(
-      'refusal code {string} with {int} violation is reported',
-      async (expectedCode: string, expectedCount: number) => {
-        const alert = await screen.findByRole('alert');
-        expect(alert).toHaveTextContent(`${expectedCode}:${expectedCount}`);
-      },
-    );
-  });
-
-  for (const statusValue of ['active', 'archived'] as const) {
     Scenario(
-      `Filter records by status tag [status=${statusValue}, count=1]`,
+      'Load active entries from golden sample with DataTable and DocString',
       ({ Given, When, Then }) => {
         Given(
           'the {string} endpoint returns golden sample {string}',
-          (endpoint: string, samplePath: string) => {
+          (endpoint: string, samplePath: string, extras: StepExecutionExtras) => {
+            // Verify single-quoted {string} + 1-row DataTable with \|, \n, \\ escapes (M2, L8)
+            expect(endpoint).toBe('/api/entries');
+            expect(extras.dataTable?.rows).toEqual([
+              ['header|pipe', 'line\nbreak', 'slash\\char'],
+            ]);
+            expect(extras.dataTable?.records).toEqual([]);
             featureServer.useSample({
               method: 'get',
               path: `http://localhost${endpoint}`,
@@ -227,33 +240,101 @@ describeFeature(sampleFeature, { contractServer: featureServer }, ({ Background,
             });
           },
         );
-        When('the operator filters by status {string}', async (statusArg: string) => {
-          const { user } = renderWithDesignSystem(<RecordsProbeView />);
-          await user.click(screen.getByRole('button', { name: `Filter ${statusArg}` }));
+        When('the operator loads the entries view with notes:', async (extras: StepExecutionExtras) => {
+          // Verify dedented DocString preserving nested ``` inside """ (L8)
+          expect(extras.docString).toBe(
+            ['First note line', '```', 'Fenced block inside docstring stays intact', '```'].join(
+              '\n',
+            ),
+          );
+          const { user } = renderWithDesignSystem(<EntriesProbeView />);
+          await user.click(screen.getByRole('button', { name: 'Load All' }));
         });
-        Then('{int} matching record row is shown', async (expectedCount: number) => {
+        Then('{int} entries are displayed', async (expectedCount: number) => {
           const rows = await screen.findAllByRole('listitem');
           expect(rows).toHaveLength(expectedCount);
         });
       },
     );
-  }
 
-  Scenario('Prevent submission when required title is blank', ({ When, Then }) => {
-    When('the operator leaves the title blank', async () => {
-      const { user } = renderWithDesignSystem(<RecordsProbeView />);
-      await user.click(screen.getByRole('button', { name: 'Validate Blank' }));
+    Scenario('Display refusal details when creation is rejected', ({ Given, When, Then }) => {
+      Given(
+        'the {string} mutation refuses with {string} using sample {string}',
+        (endpoint: string, refusalCode: string, samplePath: string) => {
+          featureServer.useRefusal({
+            method: 'post',
+            path: `http://localhost${endpoint}`,
+            refusal: refusalCode,
+            sample: samplePath,
+          });
+        },
+      );
+      When('the operator submits an invalid draft', async () => {
+        const { user } = renderWithDesignSystem(<EntriesProbeView />);
+        await user.click(screen.getByRole('button', { name: 'Submit Invalid' }));
+      });
+      Then(
+        'refusal code {string} with {int} violation is reported',
+        async (expectedCode: string, expectedCount: number) => {
+          const alert = await screen.findByRole('alert');
+          expect(alert).toHaveTextContent(`${expectedCode}:${expectedCount}`);
+        },
+      );
     });
-    Then(
-      'local validation message {string} is shown without network traffic',
-      (expectedMsg: string) => {
-        expect(screen.getByText(expectedMsg)).toBeInTheDocument();
-      },
-    );
+
+    for (const statusValue of ['active', 'archived'] as const) {
+      Scenario(
+        `Filter entries by status tag across multiple Examples blocks [status=${statusValue}, count=1]`,
+        ({ Given, When, Then }) => {
+          Given(
+            'the {string} endpoint returns golden sample {string}',
+            (endpoint: string, samplePath: string) => {
+              featureServer.useSample({
+                method: 'get',
+                path: `http://localhost${endpoint}`,
+                sample: samplePath,
+              });
+            },
+          );
+          When(
+            'the operator filters by status {string} expecting table:',
+            async (statusArg: string, extras: StepExecutionExtras) => {
+              // Verify <placeholder> interpolation inside DataTable cells & records (M2)
+              expect(extras.dataTable?.records).toEqual([
+                { expected_status: statusValue, expected_count: '1' },
+              ]);
+              const { user } = renderWithDesignSystem(<EntriesProbeView />);
+              await user.click(screen.getByRole('button', { name: `Filter ${statusArg}` }));
+            },
+          );
+          Then('{int} matching entry row is shown', async (expectedCount: number) => {
+            const rows = await screen.findAllByRole('listitem');
+            expect(rows).toHaveLength(expectedCount);
+          });
+        },
+      );
+    }
+  });
+
+  Rule('Local input guards', ({ Scenario }) => {
+    Scenario('Prevent submission when required title is blank', ({ When, Then }) => {
+      When('the operator leaves the title blank', async () => {
+        // Rule-scoped Background from Rule 1 MUST NOT leak into Rule 2!
+        expect(syncContextActive).toBe(false);
+        const { user } = renderWithDesignSystem(<EntriesProbeView />);
+        await user.click(screen.getByRole('button', { name: 'Validate Blank' }));
+      });
+      Then(
+        'local validation message {string} is shown without network traffic',
+        (expectedMsg: string) => {
+          expect(screen.getByText(expectedMsg)).toBeInTheDocument();
+        },
+      );
+    });
   });
 });
 
-describe('@kit/testing negative runtime anti-drift guards & polyfills', () => {
+describe('@kit/testing disk catalog sealing, strict Gherkin parser, negative guards, and polyfills', () => {
   const isolatedServer = createContractTestServer({ catalog: TEST_CATALOG });
 
   afterEach(() => {
@@ -262,15 +343,123 @@ describe('@kit/testing negative runtime anti-drift guards & polyfills', () => {
     setSimulatedReducedMotion(false);
   });
 
-  it('extracts # Design: traceability IDs from loaded .feature header', () => {
-    expect(sampleFeature.designIds).toEqual(['UC-101', 'BR-CAT-001']);
+  it('H1 + M3: hides createContractSampleCatalog from public exports and rejects forged catalogs and forged servers via WeakSet', async () => {
+    expect('createContractSampleCatalog' in TestingPublicApi).toBe(false);
+    expect('ContractSampleCatalogInput' in TestingPublicApi).toBe(false);
+
+    const forgedCatalog: ContractSampleCatalog = {
+      manifestVersion: '1.0',
+      contractsRoot: '/fake',
+      hasSample: () => true,
+      resolveOpenApiSample: () => ({ fake: true }),
+      resolveRefusal: () => ({ code: 'fake', status: 400, payload: { refusal: 'fake' } }),
+    };
+    expect(() => createContractTestServer({ catalog: forgedCatalog })).toThrow(
+      ContractAntiDriftError,
+    );
+
+    const forgedServer: ContractTestServer = {
+      catalog: TEST_CATALOG,
+      start: () => {},
+      stop: () => {},
+      reset: () => {},
+      useSample: () => {},
+      useRefusal: () => {},
+      beginScenario: () => {},
+      endScenarioVerification: () => {},
+      getConsumedHandlers: () => [],
+    };
+    const parsed = parseFeature(`# Design: UC-101
+Feature: Forged server probe
+  Scenario: Rejects duck-typed server
+    Given a step
+`);
+    await expect(
+      executeScenarioWithGuards({
+        scenario: parsed.scenarios[0]!,
+        contractServer: forgedServer,
+        registeredScenarioSteps: [{ pattern: 'a step', handler: () => {} }],
+      }),
+    ).rejects.toThrow(ContractAntiDriftError);
+    expect(() =>
+      describeFeature(parsed, { contractServer: forgedServer }, ({ Scenario }) => {
+        Scenario('Rejects duck-typed server', ({ Given }) => {
+          Given('a step', () => {});
+        });
+      }),
+    ).toThrow(ContractAntiDriftError);
   });
 
-  it('NEGATIVE GUARD 1: fails onUnhandledRequest when an unregistered HTTP endpoint is called (even if caught by UI code)', async () => {
+  it('H1: loadContractSampleCatalog rejects missing sample files, unlisted orphan JSON files, missing spec/schema files, and invalid refusal definitions on disk', () => {
+    // 1. Unlisted orphan JSON under samples/
+    const withOrphan = createSyntheticContractsDir('kit-orphan-');
+    try {
+      writeJson(join(withOrphan, 'samples', 'http', 'unlisted-extra.json'), { drifted: true });
+      expect(() => loadContractSampleCatalog({ contractsRoot: withOrphan })).toThrow(
+        /unlisted JSON file.*unlisted-extra\.json/i,
+      );
+    } finally {
+      rmSync(withOrphan, { recursive: true, force: true });
+    }
+
+    // 2. Missing declared sample file on disk
+    const withMissingSample = createSyntheticContractsDir('kit-missing-sample-');
+    try {
+      rmSync(join(withMissingSample, 'samples', 'http', 'entries-list.json'));
+      expect(() => loadContractSampleCatalog({ contractsRoot: withMissingSample })).toThrow(
+        /does not exist on disk/i,
+      );
+    } finally {
+      rmSync(withMissingSample, { recursive: true, force: true });
+    }
+
+    // 3. Missing OpenAPI spec file on disk
+    const withMissingSpec = createSyntheticContractsDir('kit-missing-spec-');
+    try {
+      rmSync(join(withMissingSpec, 'http', 'entries.openapi.yaml'));
+      expect(() => loadContractSampleCatalog({ contractsRoot: withMissingSpec })).toThrow(
+        /OpenAPI spec.*does not exist on disk/i,
+      );
+    } finally {
+      rmSync(withMissingSpec, { recursive: true, force: true });
+    }
+
+    // 4. Invalid refusal HTTP status (200) in refusals.yaml
+    const withBadRefusalStatus = createSyntheticContractsDir('kit-bad-refusal-');
+    try {
+      writeFileSync(
+        join(withBadRefusalStatus, 'refusals.yaml'),
+        'version: "1.0"\nrefusals:\n  submission-invalid:\n    status: 200\n',
+        'utf8',
+      );
+      expect(() => loadContractSampleCatalog({ contractsRoot: withBadRefusalStatus })).toThrow(
+        /HTTP 4xx\/5xx integer status/i,
+      );
+    } finally {
+      rmSync(withBadRefusalStatus, { recursive: true, force: true });
+    }
+  });
+
+  it('extracts # Design: traceability IDs and prevents Examples: tags from leaking into subsequent scenarios', () => {
+    expect(sampleFeature.designIds).toEqual(['UC-101', 'BR-CAT-001']);
+    const outlineFirst = sampleFeature.scenarios.find((s) => s.title.includes('status=active'))!;
+    const outlineSecond = sampleFeature.scenarios.find((s) =>
+      s.title.includes('status=archived'),
+    )!;
+    const trailingNoHttp = sampleFeature.scenarios.find((s) =>
+      s.title.includes('Prevent submission'),
+    )!;
+    expect(outlineFirst.tags).toContain('@primary-batch');
+    expect(outlineSecond.tags).toContain('@secondary-batch');
+    expect(outlineSecond.tags).not.toContain('@primary-batch');
+    expect(trailingNoHttp.tags).toEqual(['@no-http']);
+  });
+
+  it('NEGATIVE GUARD 1 (discriminating): fails when an unhandled request occurs EVEN AFTER consuming a valid golden sample', async () => {
     const parsed = parseFeature(`# Design: UC-101
-Feature: Unhandled request probe
-  Scenario: Swallowed unhandled request still fails scenario
-    When the view calls an unregistered endpoint
+Feature: Discriminating unhandled request probe
+  Scenario: Consumes valid sample then hits unregistered endpoint
+    When the view consumes a valid sample and also hits an unregistered path
 `);
 
     await expect(
@@ -279,19 +468,26 @@ Feature: Unhandled request probe
         contractServer: isolatedServer,
         registeredScenarioSteps: [
           {
-            pattern: 'the view calls an unregistered endpoint',
+            pattern: 'the view consumes a valid sample and also hits an unregistered path',
             handler: async () => {
-              // Simulate a component/query hook catching the rejected fetch promise
+              isolatedServer.useSample({
+                method: 'get',
+                path: 'http://localhost/api/entries',
+                sample: 'http/entries-list.json',
+              });
+              const okRes = await fetch('http://localhost/api/entries');
+              expect(okRes.status).toBe(200);
+
               try {
                 await fetch('http://localhost/api/unregistered-endpoint');
               } catch {
-                // Swallowed on purpose: endScenarioVerification MUST still catch it!
+                // Caught by UI code — endScenarioVerification MUST still fail specifically for the unhandled request!
               }
             },
           },
         ],
       }),
-    ).rejects.toThrow(ContractAntiDriftError);
+    ).rejects.toThrow(/unhandled HTTP request.*\/api\/unregistered-endpoint/i);
   });
 
   it('NEGATIVE GUARD 2: fails non-@no-http scenario that finishes without consuming any golden sample or refusal handler', async () => {
@@ -311,8 +507,8 @@ Feature: Zero sample consumption probe
             handler: () => {
               isolatedServer.useSample({
                 method: 'get',
-                path: 'http://localhost/api/records',
-                sample: 'http/records-list.json',
+                path: 'http://localhost/api/entries',
+                sample: 'http/entries-list.json',
               });
             },
           },
@@ -340,13 +536,13 @@ Feature: Illegal traffic in @no-http probe
             handler: async () => {
               isolatedServer.useSample({
                 method: 'get',
-                path: 'http://localhost/api/records',
-                sample: 'http/records-list.json',
+                path: 'http://localhost/api/entries',
+                sample: 'http/entries-list.json',
               });
               try {
-                await fetch('http://localhost/api/records');
+                await fetch('http://localhost/api/entries');
               } catch {
-                // Even if caught, @no-http guard must fail the scenario!
+                // Caught on purpose
               }
             },
           },
@@ -365,7 +561,7 @@ Feature: Illegal traffic in @no-http probe
               try {
                 await fetch('http://localhost/api/unregistered-under-no-http');
               } catch {
-                // Caught unregistered fetch under @no-http must also fail!
+                // Caught on purpose
               }
             },
           },
@@ -374,13 +570,27 @@ Feature: Illegal traffic in @no-http probe
     ).rejects.toThrow(/tagged @no-http.*attempted 1 HTTP request/i);
   });
 
-  it('NEGATIVE GUARD 3b: rejects @no-http scenarios lacking a "# no-http: <reason>" justification', () => {
+  it('NEGATIVE GUARD 3b + L8: rejects @no-http scenarios lacking an immediately adjacent "# no-http: <reason>" comment', () => {
     expect(() =>
       parseFeature(`# Design: UC-101
 Feature: Missing no-http reason
   @no-http
   Scenario: Unjustified tag
     Given a step
+`),
+    ).toThrow(ContractAntiDriftError);
+
+    // Non-adjacent `# no-http:` separated by an earlier scenario MUST NOT leak to a later @no-http scenario (L8)
+    expect(() =>
+      parseFeature(`# Design: UC-101
+Feature: Non-adjacent no-http comment
+  # no-http: stale comment above normal scenario
+  Scenario: Normal HTTP scenario
+    Given an HTTP step
+
+  @no-http
+  Scenario: Later scenario missing its own reason
+    Given a local step
 `),
     ).toThrow(ContractAntiDriftError);
 
@@ -392,16 +602,27 @@ Feature: Missing no-http reason
     ).toThrow(ContractAntiDriftError);
   });
 
-  it('NEGATIVE GUARD 4: rejects unregistered samples, non-HTTP event samples, unknown refusals, and drifted request bodies', async () => {
+  it('NEGATIVE GUARD 4 + M3: rejects non-2xx useSample status, unregistered samples, event samples, mismatched refusal codes, and drifted request bodies', async () => {
+    expect(() =>
+      isolatedServer.useSample({
+        method: 'get',
+        path: 'http://localhost/api/entries',
+        sample: 'http/entries-list.json',
+        status: 422,
+      }),
+    ).toThrow(/2xx HTTP status code/i);
+
     expect(() => TEST_CATALOG.resolveOpenApiSample('http/invented.json')).toThrow(
       ContractAntiDriftError,
     );
-    expect(() => TEST_CATALOG.resolveOpenApiSample('events/record.created.json')).toThrow(
+    expect(() => TEST_CATALOG.resolveOpenApiSample('events/entry.created.json')).toThrow(
       ContractAntiDriftError,
     );
     expect(() => TEST_CATALOG.resolveRefusal('invented-refusal')).toThrow(ContractAntiDriftError);
+    expect(() =>
+      TEST_CATALOG.resolveRefusal('rate-limited', 'http/refusal-submission-invalid.json'),
+    ).toThrow(/must declare refusal "rate-limited"/i);
 
-    // Golden sample payloads returned by resolveOpenApiSample must be cloned so in-place test edits never corrupt subsequent scenarios
     const firstCopy = TEST_CATALOG.resolveOpenApiSample('http/entry-created.json') as {
       title: string;
     };
@@ -427,12 +648,12 @@ Feature: Request body contract parity
             handler: async () => {
               isolatedServer.useSample({
                 method: 'post',
-                path: 'http://localhost/api/records',
+                path: 'http://localhost/api/entries',
                 sample: 'http/entry-created.json',
                 status: 201,
                 assertRequestSample: 'http/create-entry-payload.json',
               });
-              await fetch('http://localhost/api/records', {
+              await fetch('http://localhost/api/entries', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ title: 'DRIFTED_FROM_GOLDEN_REQUEST' }),
@@ -442,6 +663,107 @@ Feature: Request body contract parity
         ],
       }),
     ).rejects.toThrow(/diverged from golden request sample/i);
+  });
+
+  it('H2 + M2 + M3 + L8: enforces strict Gherkin syntax, table geometry, DocString closing delimiters, and Background/step bindings', async () => {
+    // 1. Typo step keyword after first step (`Thne`) -> error with filePath:lineNo
+    expect(() =>
+      parseFeature(
+        `Feature: Typo probe\n  Scenario: S\n    Given valid step\n    Thne typo assertion\n`,
+        'typo.feature',
+      ),
+    ).toThrow(/typo\.feature:4: Unrecognized Gherkin line/i);
+
+    // 2. Lowercase step keyword (`given`) -> error with filePath:lineNo
+    expect(() =>
+      parseFeature(
+        `Feature: Lowercase probe\n  Scenario: S\n    given lowercase step\n`,
+        'lower.feature',
+      ),
+    ).toThrow(/lower\.feature:3: Gherkin step keyword must be capitalized/i);
+
+    // 3. Orphan step before first Scenario/Background
+    expect(() =>
+      parseFeature(`Feature: Orphan probe\n  Given orphan step\n`, 'orphan.feature'),
+    ).toThrow(/orphan\.feature:2: Orphan Gherkin step/i);
+
+    // 4. Step after Examples: inside Scenario Outline
+    expect(() =>
+      parseFeature(
+        `Feature: Post-examples step\n  Scenario Outline: O\n    Given x <k>\n    Examples:\n      | k |\n      | 1 |\n    Then illegal trailing step\n`,
+        'after-ex.feature',
+      ),
+    ).toThrow(/after-ex\.feature:7: Gherkin step.*cannot appear after Examples/i);
+
+    // 5. Empty 0-step Scenario & empty Scenario Outline
+    expect(() =>
+      parseFeature(`Feature: Empty scenario\n  Scenario: Empty\n`, 'empty-scen.feature'),
+    ).toThrow(/empty-scen\.feature:2: Scenario "Empty" defines no Gherkin steps/i);
+
+    expect(() =>
+      parseFeature(
+        `Feature: Empty outline\n  Scenario Outline: Outline\n    Given <x>\n    Examples:\n      | x |\n`,
+        'empty-out.feature',
+      ),
+    ).toThrow(/empty-out\.feature:4: Examples: block.*must define headers and at least one data row/i);
+
+    // 6. Inconsistent DataTable column count
+    expect(() =>
+      parseFeature(
+        `Feature: Bad table\n  Scenario: S\n    Given rows:\n      | a | b |\n      | 1 |\n`,
+        'bad-table.feature',
+      ),
+    ).toThrow(/bad-table\.feature:5: Inconsistent DataTable column count/i);
+
+    // 7. Mismatched / unclosed DocString delimiter (""" not closed by ```)
+    expect(() =>
+      parseFeature(
+        `Feature: Bad doc\n  Scenario: S\n    Given body:\n      """\n      hello\n      \`\`\`\n`,
+        'unclosed-doc.feature',
+      ),
+    ).toThrow(/unclosed-doc\.feature:4: Unclosed DocString/i);
+
+    // 8. Registering Background(...) when .feature defines no Background:
+    const noBgFeature = parseFeature(`Feature: No background\n  Scenario: S\n    Given step\n`);
+    expect(() =>
+      describeFeature(noBgFeature, { contractServer: isolatedServer }, ({ Background, Scenario }) => {
+        Background(({ Given }) => {
+          Given('unexpected', () => {});
+        });
+        Scenario('S', ({ Given }) => {
+          Given('step', () => {});
+        });
+      }),
+    ).toThrow(/defines no Feature-level Background/i);
+
+    // 9. Scenario mismatch (missing or unknown Scenario registration)
+    expect(() =>
+      describeFeature(noBgFeature, { contractServer: isolatedServer }, ({ Scenario }) => {
+        Scenario('Typo Scenario Name', ({ Given }) => {
+          Given('step', () => {});
+        });
+      }),
+    ).toThrow(/scenario binding mismatch/i);
+
+    // 10. Step count mismatch & step pattern mismatch in executeScenarioWithGuards
+    const noHttpSimple = parseFeature(
+      `# no-http: step mismatch probe\n@no-http\nFeature: Step mismatch\n  Scenario: S\n    Given exact step\n`,
+    );
+    await expect(
+      executeScenarioWithGuards({
+        scenario: noHttpSimple.scenarios[0]!,
+        contractServer: isolatedServer,
+        registeredScenarioSteps: [],
+      }),
+    ).rejects.toThrow(/defines 1 Gherkin step.*0 step handler/i);
+
+    await expect(
+      executeScenarioWithGuards({
+        scenario: noHttpSimple.scenarios[0]!,
+        contractServer: isolatedServer,
+        registeredScenarioSteps: [{ pattern: 'different step', handler: () => {} }],
+      }),
+    ).rejects.toThrow(/did not match registered pattern/i);
   });
 
   it('installs deterministic ResizeObserver, IntersectionObserver, matchMedia, scrollTo, and pointer-capture polyfills and runs axe checks', async () => {
@@ -489,7 +811,6 @@ Feature: Request body contract parity
     await user.click(screen.getByRole('button', { name: 'Accessible Action' }));
     await expectNoAxeViolations(cleanView.container);
 
-    // Negative axe verification: an empty button with no accessible name MUST fail expectNoAxeViolations
     const brokenContainer = document.createElement('div');
     brokenContainer.innerHTML = '<button type="button"></button>';
     document.body.appendChild(brokenContainer);

@@ -70,6 +70,7 @@ export {
   SelectLabel,
   SelectTrigger,
   SelectValue,
+  type SelectContentProps,
 } from './primitives/select.js';
 export { Checkbox, Switch } from './primitives/toggles.js';
 export { cn } from './utils.js';

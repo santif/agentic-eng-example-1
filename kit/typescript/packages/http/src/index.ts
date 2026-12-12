@@ -1,6 +1,7 @@
 export {
   buildRequestUrl,
   createHttpClient,
+  isSameOriginRequestUrl,
   type HttpClient,
   type HttpClientConfig,
   type HttpMethod,

@@ -95,13 +95,27 @@ function extractProblemItems(record: Record<string, unknown>): StructuredProblem
   return items;
 }
 
-export function parseRetryAfterSeconds(headerValue: string | null | undefined): number | undefined {
+/**
+ * Parses `Retry-After` from either delta-seconds (`"30"`) or an RFC 9110 HTTP-date string.
+ */
+export function parseRetryAfterSeconds(
+  headerValue: string | null | undefined,
+  nowMs: number = Date.now(),
+): number | undefined {
   if (!headerValue) {
     return undefined;
   }
-  const parsed = Number.parseInt(headerValue.trim(), 10);
-  if (Number.isFinite(parsed) && parsed >= 0 && /^\d+$/.test(headerValue.trim())) {
-    return parsed;
+  const trimmed = headerValue.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isNaN(dateMs)) {
+    return Math.max(0, Math.ceil((dateMs - nowMs) / 1000));
   }
   return undefined;
 }
@@ -109,13 +123,15 @@ export function parseRetryAfterSeconds(headerValue: string | null | undefined): 
 /**
  * Normalizes either a structured refusal envelope (`{ refusal: "code", violations?: [...], problems?: [...] }`)
  * or an RFC 9457 Problem Details payload (`{ type, title, status, detail }`) into an immutable `StructuredProblem`.
+ * Always preserves the actual HTTP transport `status` so body fields cannot spoof a different status code.
  */
 export function normalizeProblemPayload(
   status: number,
   payload: unknown,
   headers?: Pick<Headers, 'get'> | null,
+  nowMs?: number,
 ): StructuredProblem {
-  const retryAfterSeconds = parseRetryAfterSeconds(headers?.get('retry-after'));
+  const retryAfterSeconds = parseRetryAfterSeconds(headers?.get('retry-after'), nowMs);
 
   if (!isPlainRecord(payload)) {
     const fallbackText =
@@ -142,11 +158,6 @@ export function normalizeProblemPayload(
           ? payload.type.trim()
           : `http-${status}`;
 
-  const resolvedStatus =
-    typeof payload.status === 'number' && Number.isInteger(payload.status)
-      ? payload.status
-      : status;
-
   const title =
     typeof payload.title === 'string' && payload.title.trim().length > 0
       ? payload.title.trim()
@@ -163,7 +174,7 @@ export function normalizeProblemPayload(
 
   return Object.freeze({
     code,
-    status: resolvedStatus,
+    status,
     title,
     ...(detail !== undefined ? { detail } : {}),
     items,

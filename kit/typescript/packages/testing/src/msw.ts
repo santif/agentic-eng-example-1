@@ -1,5 +1,9 @@
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+
 import { HttpResponse, http, type PathParams } from 'msw';
 import { setupServer } from 'msw/node';
+import YAML from 'yaml';
 
 export class ContractAntiDriftError extends Error {
   public constructor(message: string) {
@@ -33,10 +37,8 @@ export interface ContractRefusalCatalog {
   readonly refusals: Readonly<Record<string, RefusalCatalogEntry>>;
 }
 
-export interface ContractSampleCatalogInput {
-  readonly manifest: ContractSampleManifest;
-  readonly samplePayloads: Readonly<Record<string, unknown>>;
-  readonly refusals: ContractRefusalCatalog;
+export interface LoadContractSampleCatalogOptions {
+  readonly contractsRoot: string;
 }
 
 export interface ResolvedRefusalFixture {
@@ -48,9 +50,37 @@ export interface ResolvedRefusalFixture {
 
 export interface ContractSampleCatalog {
   readonly manifestVersion: string;
+  readonly contractsRoot: string;
   hasSample(sampleFile: string): boolean;
   resolveOpenApiSample(sampleFile: string): unknown;
   resolveRefusal(refusalCode: string, sampleFile?: string): ResolvedRefusalFixture;
+}
+
+const VERIFIED_CATALOGS = new WeakSet<ContractSampleCatalog>();
+const VERIFIED_SERVERS = new WeakSet<ContractTestServer>();
+
+export function isVerifiedContractSampleCatalog(
+  candidate: unknown,
+): candidate is ContractSampleCatalog {
+  return (
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    VERIFIED_CATALOGS.has(candidate as ContractSampleCatalog)
+  );
+}
+
+export function isVerifiedContractTestServer(
+  candidate: unknown,
+): candidate is ContractTestServer {
+  return (
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    VERIFIED_SERVERS.has(candidate as ContractTestServer)
+  );
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function deepFreezeClone<T>(value: T): T {
@@ -86,79 +116,77 @@ function deepEqualJson(left: unknown, right: unknown): boolean {
     }
     return left.every((item, idx) => deepEqualJson(item, right[idx]));
   }
-  if (typeof left === 'object' && typeof right === 'object' && !Array.isArray(left) && !Array.isArray(right)) {
-    const leftKeys = Object.keys(left as Record<string, unknown>).sort();
-    const rightKeys = Object.keys(right as Record<string, unknown>).sort();
+  if (isPlainObject(left) && isPlainObject(right)) {
+    const leftKeys = Object.keys(left).sort();
+    const rightKeys = Object.keys(right).sort();
     if (leftKeys.length !== rightKeys.length) {
       return false;
     }
     return leftKeys.every(
-      (key, idx) =>
-        key === rightKeys[idx] &&
-        deepEqualJson(
-          (left as Record<string, unknown>)[key],
-          (right as Record<string, unknown>)[key],
-        ),
+      (key, idx) => key === rightKeys[idx] && deepEqualJson(left[key], right[key]),
     );
   }
   return false;
 }
 
-/**
- * Builds an immutable, manifest-verified contract golden-sample and refusal catalog.
- * Rejects any attempt to resolve unregistered sample paths, non-HTTP event samples, or unknown refusal codes.
- */
-export function createContractSampleCatalog(
-  input: ContractSampleCatalogInput,
-): ContractSampleCatalog {
-  if (!input.manifest || !Array.isArray(input.manifest.samples) || input.manifest.samples.length === 0) {
+function resolveContainedFile(boundaryDir: string, relativePath: string, label: string): string {
+  const trimmed = relativePath.trim();
+  if (!trimmed || isAbsolute(trimmed)) {
     throw new ContractAntiDriftError(
-      'ContractSampleCatalog requires a non-empty manifest.samples list.',
+      `${label} "${relativePath}" must be a non-empty relative path inside "${boundaryDir}".`,
     );
   }
+  const resolved = resolve(boundaryDir, trimmed);
+  const rel = relative(boundaryDir, resolved);
+  const parentPrefix = ['..', sep].join('');
+  if (!rel || rel === '..' || rel.startsWith(parentPrefix) || isAbsolute(rel)) {
+    throw new ContractAntiDriftError(
+      `${label} "${relativePath}" escapes boundary directory "${boundaryDir}".`,
+    );
+  }
+  if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+    throw new ContractAntiDriftError(
+      `${label} "${relativePath}" does not exist on disk at "${resolved}".`,
+    );
+  }
+  return resolved;
+}
 
+function collectJsonFilesRecursive(rootDir: string, currentDir: string): string[] {
+  const found: string[] = [];
+  for (const entryName of readdirSync(currentDir)) {
+    const fullPath = join(currentDir, entryName);
+    const st = statSync(fullPath);
+    if (st.isDirectory()) {
+      found.push(...collectJsonFilesRecursive(rootDir, fullPath));
+    } else if (st.isFile() && entryName.endsWith('.json')) {
+      const relPosix = relative(rootDir, fullPath).split(sep).join('/');
+      if (relPosix !== 'manifest.json') {
+        found.push(relPosix);
+      }
+    }
+  }
+  return found.sort();
+}
+
+interface InternalCatalogBuildInput {
+  readonly contractsRoot: string;
+  readonly manifest: ContractSampleManifest;
+  readonly samplePayloads: ReadonlyMap<string, unknown>;
+  readonly refusalDefinitions: ReadonlyMap<string, RefusalCatalogEntry>;
+}
+
+function buildVerifiedCatalog(input: InternalCatalogBuildInput): ContractSampleCatalog {
   const entriesByFile = new Map<string, SampleManifestEntry>();
   for (const entry of input.manifest.samples) {
-    const cleanFile = entry.file.trim();
-    if (!cleanFile) {
-      throw new ContractAntiDriftError('Manifest contains an entry with an empty sample file path.');
-    }
-    if (
-      entry.kind === 'openapi' &&
-      (!entry.spec || entry.spec.trim().length === 0 || !entry.schema || entry.schema.trim().length === 0)
-    ) {
-      throw new ContractAntiDriftError(
-        `OpenAPI golden sample "${cleanFile}" must declare non-empty "spec" and "schema" fields in manifest.`,
-      );
-    }
-    entriesByFile.set(cleanFile, { ...entry, file: cleanFile });
+    entriesByFile.set(entry.file, Object.freeze({ ...entry }));
   }
 
-  const frozenPayloads = new Map<string, unknown>();
-  for (const [rawKey, payload] of Object.entries(input.samplePayloads)) {
-    const key = rawKey.trim();
-    if (!entriesByFile.has(key)) {
-      throw new ContractAntiDriftError(
-        `Sample payload "${key}" is not declared in contracts sample manifest.`,
-      );
-    }
-    frozenPayloads.set(key, deepFreezeClone(payload));
-  }
-
-  const refusalDefinitions = new Map<string, RefusalCatalogEntry>();
-  for (const [code, def] of Object.entries(input.refusals.refusals ?? {})) {
-    if (!Number.isInteger(def.status) || def.status < 400 || def.status > 599) {
-      throw new ContractAntiDriftError(
-        `Refusal "${code}" must declare an HTTP 4xx/5xx integer status (got ${String(def.status)}).`,
-      );
-    }
-    refusalDefinitions.set(code, { ...def });
-  }
-
-  return {
+  const catalog: ContractSampleCatalog = Object.freeze({
     manifestVersion: input.manifest.version,
+    contractsRoot: input.contractsRoot,
     hasSample(sampleFile: string): boolean {
-      return entriesByFile.has(sampleFile) && frozenPayloads.has(sampleFile);
+      return entriesByFile.has(sampleFile) && input.samplePayloads.has(sampleFile);
     },
     resolveOpenApiSample(sampleFile: string): unknown {
       const entry = entriesByFile.get(sampleFile);
@@ -172,26 +200,26 @@ export function createContractSampleCatalog(
           `Sample "${sampleFile}" has kind "${entry.kind}"; expected "openapi" for 2xx HTTP handlers.`,
         );
       }
-      if (!frozenPayloads.has(sampleFile)) {
+      if (!input.samplePayloads.has(sampleFile)) {
         throw new ContractAntiDriftError(
-          `Golden sample "${sampleFile}" is listed in manifest but its JSON payload was not loaded.`,
+          `Golden sample "${sampleFile}" is listed in manifest but missing from loaded payloads.`,
         );
       }
-      return structuredClone(frozenPayloads.get(sampleFile));
+      return structuredClone(input.samplePayloads.get(sampleFile));
     },
     resolveRefusal(refusalCode: string, sampleFile?: string): ResolvedRefusalFixture {
-      const def = refusalDefinitions.get(refusalCode);
+      const def = input.refusalDefinitions.get(refusalCode);
       if (!def) {
         throw new ContractAntiDriftError(
-          `Refusal code "${refusalCode}" is not defined in contracts refusals catalog.`,
+          `Refusal code "${refusalCode}" is not defined in contracts refusals.yaml.`,
         );
       }
       if (sampleFile === undefined) {
-        return {
+        return Object.freeze({
           code: refusalCode,
           status: def.status,
           payload: Object.freeze({ refusal: refusalCode }),
-        };
+        });
       }
       const entry = entriesByFile.get(sampleFile);
       if (!entry) {
@@ -204,31 +232,212 @@ export function createContractSampleCatalog(
           `Sample "${sampleFile}" has kind "${entry.kind}"; expected "refusal" for refusal HTTP handlers.`,
         );
       }
-      if (!frozenPayloads.has(sampleFile)) {
-        throw new ContractAntiDriftError(
-          `Refusal sample "${sampleFile}" is listed in manifest but its JSON payload was not loaded.`,
-        );
-      }
-      const payload = structuredClone(frozenPayloads.get(sampleFile));
+      const payload = structuredClone(input.samplePayloads.get(sampleFile));
       if (
-        typeof payload !== 'object' ||
-        payload === null ||
-        Array.isArray(payload) ||
-        typeof (payload as { refusal?: unknown }).refusal !== 'string' ||
-        (payload as { refusal: string }).refusal !== refusalCode
+        !isPlainObject(payload) ||
+        typeof payload.refusal !== 'string' ||
+        payload.refusal !== refusalCode
       ) {
         throw new ContractAntiDriftError(
           `Refusal sample "${sampleFile}" must declare refusal "${refusalCode}".`,
         );
       }
-      return {
+      return Object.freeze({
         code: refusalCode,
         status: def.status,
-        payload,
+        payload: deepFreezeClone(payload),
         sampleFile,
-      };
+      });
     },
-  };
+  });
+
+  VERIFIED_CATALOGS.add(catalog);
+  return catalog;
+}
+
+/**
+ * Loads and validates `samples/manifest.json`, `refusals.yaml`, every declared golden sample JSON file,
+ * and every referenced `spec`/`schema` path directly from `contractsRoot` on disk.
+ * Rejects unlisted `.json` files under `samples/`, missing files, invalid YAML/JSON, or forged catalogs.
+ */
+export function loadContractSampleCatalog(
+  options: LoadContractSampleCatalogOptions,
+): ContractSampleCatalog {
+  if (!options || typeof options.contractsRoot !== 'string' || !options.contractsRoot.trim()) {
+    throw new ContractAntiDriftError(
+      'loadContractSampleCatalog requires a non-empty contractsRoot directory path.',
+    );
+  }
+
+  const rootDir = resolve(options.contractsRoot);
+  if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) {
+    throw new ContractAntiDriftError(
+      `contractsRoot "${options.contractsRoot}" does not exist or is not a directory.`,
+    );
+  }
+
+  const samplesDir = join(rootDir, 'samples');
+  if (!existsSync(samplesDir) || !statSync(samplesDir).isDirectory()) {
+    throw new ContractAntiDriftError(
+      `contractsRoot "${rootDir}" is missing required "samples/" directory.`,
+    );
+  }
+
+  const manifestPath = resolveContainedFile(samplesDir, 'manifest.json', 'Sample manifest');
+  const refusalsPath = resolveContainedFile(rootDir, 'refusals.yaml', 'Refusals catalog');
+
+  let parsedManifestRaw: unknown;
+  try {
+    parsedManifestRaw = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (err) {
+    throw new ContractAntiDriftError(
+      `Failed to parse JSON in "${manifestPath}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  if (
+    !isPlainObject(parsedManifestRaw) ||
+    typeof parsedManifestRaw.version !== 'string' ||
+    !parsedManifestRaw.version.trim() ||
+    !Array.isArray(parsedManifestRaw.samples) ||
+    parsedManifestRaw.samples.length === 0
+  ) {
+    throw new ContractAntiDriftError(
+      `Sample manifest "${manifestPath}" must declare a non-empty string "version" and non-empty "samples" array.`,
+    );
+  }
+
+  let parsedRefusalsRaw: unknown;
+  try {
+    parsedRefusalsRaw = YAML.parse(readFileSync(refusalsPath, 'utf8'));
+  } catch (err) {
+    throw new ContractAntiDriftError(
+      `Failed to parse YAML in "${refusalsPath}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  if (!isPlainObject(parsedRefusalsRaw) || !isPlainObject(parsedRefusalsRaw.refusals)) {
+    throw new ContractAntiDriftError(
+      `Refusals catalog "${refusalsPath}" must declare a top-level "refusals" mapping.`,
+    );
+  }
+
+  const refusalDefinitions = new Map<string, RefusalCatalogEntry>();
+  for (const [code, rawDef] of Object.entries(parsedRefusalsRaw.refusals)) {
+    if (!isPlainObject(rawDef)) {
+      throw new ContractAntiDriftError(`Refusal "${code}" in "${refusalsPath}" must be an object.`);
+    }
+    const status = rawDef.status;
+    if (typeof status !== 'number' || !Number.isInteger(status) || status < 400 || status > 599) {
+      throw new ContractAntiDriftError(
+        `Refusal "${code}" in "${refusalsPath}" must declare an HTTP 4xx/5xx integer status (got ${String(status)}).`,
+      );
+    }
+    refusalDefinitions.set(
+      code,
+      Object.freeze({
+        status,
+        ...(typeof rawDef.scope === 'string' ? { scope: rawDef.scope } : {}),
+        ...(typeof rawDef.description === 'string' ? { description: rawDef.description } : {}),
+      }),
+    );
+  }
+
+  const normalizedEntries: SampleManifestEntry[] = [];
+  const seenSampleFiles = new Set<string>();
+  const samplePayloads = new Map<string, unknown>();
+
+  for (const rawEntry of parsedManifestRaw.samples) {
+    if (!isPlainObject(rawEntry) || typeof rawEntry.file !== 'string' || typeof rawEntry.kind !== 'string') {
+      throw new ContractAntiDriftError(
+        `Every entry in "${manifestPath}" must declare string "file" and "kind" fields.`,
+      );
+    }
+    const cleanFile = rawEntry.file.trim().replace(/\\/g, '/');
+    if (!cleanFile || !cleanFile.endsWith('.json')) {
+      throw new ContractAntiDriftError(
+        `Sample entry "${rawEntry.file}" in "${manifestPath}" must reference a ".json" file.`,
+      );
+    }
+    if (seenSampleFiles.has(cleanFile)) {
+      throw new ContractAntiDriftError(
+        `Duplicate sample entry "${cleanFile}" in "${manifestPath}".`,
+      );
+    }
+    if (rawEntry.kind !== 'openapi' && rawEntry.kind !== 'refusal' && rawEntry.kind !== 'event') {
+      throw new ContractAntiDriftError(
+        `Sample "${cleanFile}" declares unsupported kind "${rawEntry.kind}".`,
+      );
+    }
+
+    const sampleDiskPath = resolveContainedFile(samplesDir, cleanFile, 'Golden sample file');
+    let payload: unknown;
+    try {
+      payload = JSON.parse(readFileSync(sampleDiskPath, 'utf8'));
+    } catch (err) {
+      throw new ContractAntiDriftError(
+        `Failed to parse JSON in golden sample "${sampleDiskPath}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    const spec = typeof rawEntry.spec === 'string' ? rawEntry.spec.trim() : undefined;
+    const schema = typeof rawEntry.schema === 'string' ? rawEntry.schema.trim() : undefined;
+
+    if (rawEntry.kind === 'openapi') {
+      if (!spec || !schema) {
+        throw new ContractAntiDriftError(
+          `OpenAPI golden sample "${cleanFile}" must declare non-empty "spec" and "schema" fields.`,
+        );
+      }
+      resolveContainedFile(rootDir, spec, `OpenAPI spec for sample "${cleanFile}"`);
+    } else if (rawEntry.kind === 'event') {
+      if (!schema) {
+        throw new ContractAntiDriftError(
+          `Event golden sample "${cleanFile}" must declare a non-empty "schema" path.`,
+        );
+      }
+      resolveContainedFile(rootDir, schema, `Event schema for sample "${cleanFile}"`);
+    } else if (rawEntry.kind === 'refusal') {
+      if (
+        !isPlainObject(payload) ||
+        typeof payload.refusal !== 'string' ||
+        !refusalDefinitions.has(payload.refusal)
+      ) {
+        throw new ContractAntiDriftError(
+          `Refusal sample "${cleanFile}" must declare a "refusal" code registered in refusals.yaml.`,
+        );
+      }
+    }
+
+    seenSampleFiles.add(cleanFile);
+    samplePayloads.set(cleanFile, deepFreezeClone(payload));
+    normalizedEntries.push(
+      Object.freeze({
+        file: cleanFile,
+        kind: rawEntry.kind,
+        ...(spec !== undefined ? { spec } : {}),
+        ...(schema !== undefined ? { schema } : {}),
+      }),
+    );
+  }
+
+  const diskSampleJsonFiles = collectJsonFilesRecursive(samplesDir, samplesDir);
+  const unlistedFiles = diskSampleJsonFiles.filter((rel) => !seenSampleFiles.has(rel));
+  if (unlistedFiles.length > 0) {
+    throw new ContractAntiDriftError(
+      `Found unlisted JSON file(s) under "${samplesDir}" absent from manifest.json: ${unlistedFiles.join(', ')}.`,
+    );
+  }
+
+  return buildVerifiedCatalog({
+    contractsRoot: rootDir,
+    manifest: Object.freeze({
+      version: parsedManifestRaw.version.trim(),
+      samples: Object.freeze(normalizedEntries),
+    }),
+    samplePayloads,
+    refusalDefinitions,
+  });
 }
 
 export type MockHttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -285,13 +494,20 @@ export interface ContractTestServer {
 
 /**
  * Wraps MSW `setupServer()` with strict contract-sample/refusal enforcement:
- * 1. `onUnhandledRequest: 'error'` + unhandled-request failure propagation even if application code catches `fetch`.
+ * 0. Requires an authentic on-disk `ContractSampleCatalog` sealed in `VERIFIED_CATALOGS`.
+ * 1. `onUnhandledRequest: 'error'` + unhandled-request failure propagation even if UI code catches `fetch`.
  * 2. Every non-`@no-http` scenario MUST consume >= 1 registered golden sample or refusal handler.
  * 3. Every `@no-http` scenario MUST include a `# no-http: <reason>` justification and MUST perform 0 HTTP requests.
  */
 export function createContractTestServer(options: {
   readonly catalog: ContractSampleCatalog;
 }): ContractTestServer {
+  if (!options || !isVerifiedContractSampleCatalog(options.catalog)) {
+    throw new ContractAntiDriftError(
+      'createContractTestServer requires an authentic ContractSampleCatalog created by loadContractSampleCatalog({ contractsRoot }).',
+    );
+  }
+
   const { catalog } = options;
   const mswServer = setupServer();
 
@@ -318,7 +534,7 @@ export function createContractTestServer(options: {
     }
   }
 
-  return {
+  const server: ContractTestServer = Object.freeze({
     catalog,
     start(): void {
       if (!started) {
@@ -417,7 +633,7 @@ export function createContractTestServer(options: {
     },
     beginScenario(context: ScenarioGuardContext): void {
       if (!started) {
-        this.start();
+        server.start();
       }
       mswServer.resetHandlers();
       consumedHandlers = [];
@@ -479,5 +695,8 @@ export function createContractTestServer(options: {
     getConsumedHandlers(): ReadonlyArray<ConsumedContractHandlerRecord> {
       return [...consumedHandlers];
     },
-  };
+  });
+
+  VERIFIED_SERVERS.add(server);
+  return server;
 }
