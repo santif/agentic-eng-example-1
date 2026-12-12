@@ -100,6 +100,12 @@ describe('@kit/http structured refusal/problem client', () => {
     expect(
       isSameOriginRequestUrl('//evil.example/steal', '/bff', 'https://app.example'),
     ).toBe(false);
+    expect(
+      isSameOriginRequestUrl('/\\evil.example/c', undefined, 'https://app.example'),
+    ).toBe(false);
+    expect(
+      isSameOriginRequestUrl('/\\evil.example/c', '/bff', 'https://app.example'),
+    ).toBe(false);
   });
 
   it('injects CSRF only on same-origin mutations, preserves native FormData/Blob bodies, and rejects malformed 2xx JSON', async () => {
@@ -159,18 +165,20 @@ describe('@kit/http structured refusal/problem client', () => {
     expect(recorded[1]?.headers.get('Idempotency-Key')).toBe('idem-001');
     expect(recorded[1]?.headers.get('Content-Type')).toBe('application/json');
 
-    // Cross-origin absolute and protocol-relative mutations MUST NOT receive X-CSRF-Token (L1)
+    // Cross-origin absolute, protocol-relative, and backslash-smuggled mutations MUST NOT receive X-CSRF-Token (L1, L2)
     await client.post('https://external.example/webhook', { ping: true });
     expect(recorded[2]?.headers.get('X-CSRF-Token')).toBeNull();
     await client.post('//external.example/webhook', { ping: true });
     expect(recorded[3]?.headers.get('X-CSRF-Token')).toBeNull();
+    await client.post('/\\evil.example/c', { ping: true });
+    expect(recorded[4]?.headers.get('X-CSRF-Token')).toBeNull();
 
     // Native FormData / URLSearchParams bodies MUST pass through without JSON.stringify (L3)
     const form = new FormData();
     form.set('filename', 'report.csv');
     await client.post('/upload', form);
-    expect(recorded[4]?.rawBody).toBe(form);
-    expect(recorded[4]?.headers.get('Content-Type')).toBeNull();
+    expect(recorded[5]?.rawBody).toBe(form);
+    expect(recorded[5]?.headers.get('Content-Type')).toBeNull();
 
     const delRes = await client.delete<undefined>('/items/1');
     expect(delRes).toBeUndefined();

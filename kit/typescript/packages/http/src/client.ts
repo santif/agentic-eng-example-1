@@ -71,6 +71,12 @@ export function isSameOriginRequestUrl(
   baseUrl?: string,
   locationOrigin?: string,
 ): boolean {
+  // Reject any backslash so WHATWG URL normalization (`/\evil.example/c` -> `//evil.example/c`)
+  // can never redirect a relative-looking path to an external origin with X-CSRF-Token attached.
+  if (requestUrl.includes('\\')) {
+    return false;
+  }
+
   const effectiveLocationOrigin =
     locationOrigin ??
     (typeof globalThis.location === 'object' &&
@@ -89,7 +95,7 @@ export function isSameOriginRequestUrl(
     }
   }
 
-  if (requestUrl.startsWith('//')) {
+  if (requestUrl.startsWith('//') || HAS_SCHEME_RE.test(requestUrl)) {
     if (!referenceOrigin) {
       return false;
     }
@@ -100,19 +106,12 @@ export function isSameOriginRequestUrl(
     }
   }
 
-  if (HAS_SCHEME_RE.test(requestUrl)) {
-    if (!referenceOrigin) {
-      return false;
-    }
-    try {
-      return new URL(requestUrl).origin === referenceOrigin;
-    } catch {
-      return false;
-    }
+  const resolutionBase = referenceOrigin ?? 'http://same-origin.local';
+  try {
+    return new URL(requestUrl, resolutionBase).origin === resolutionBase;
+  } catch {
+    return false;
   }
-
-  // Relative path (`/api/...` or `items`) without `//` or scheme always resolves against the active origin
-  return true;
 }
 
 function isPassThroughBodyInit(value: unknown): value is BodyInit {

@@ -7,16 +7,18 @@ import { createHttpClient, isProblemError, type StructuredProblem } from '@kit/h
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 import * as TestingPublicApi from '../index.js';
+import { executeScenarioWithGuards, parseFeature } from '../gherkin.js';
 import {
   ContractAntiDriftError,
   createContractTestServer,
+  defineFeature,
   describeFeature,
-  executeScenarioWithGuards,
   expectNoAxeViolations,
   getLastSimulatedScroll,
+  isVerifiedGherkinFeature,
+  isVerifiedGherkinScenario,
   loadContractSampleCatalog,
   loadFeature,
-  parseFeature,
   renderWithDesignSystem,
   screen,
   setSimulatedColorScheme,
@@ -24,6 +26,8 @@ import {
   userEvent,
   type ContractSampleCatalog,
   type ContractTestServer,
+  type ParsedGherkinFeature,
+  type ParsedGherkinScenario,
   type StepExecutionExtras,
 } from '../index.js';
 
@@ -343,9 +347,11 @@ describe('@kit/testing disk catalog sealing, strict Gherkin parser, negative gua
     setSimulatedReducedMotion(false);
   });
 
-  it('H1 + M3: hides createContractSampleCatalog from public exports and rejects forged catalogs and forged servers via WeakSet', async () => {
+  it('H1 + M1 + M3: hides internal catalog/parser helpers from public exports and rejects forged catalogs, servers, features, and scenarios via WeakSet', async () => {
     expect('createContractSampleCatalog' in TestingPublicApi).toBe(false);
     expect('ContractSampleCatalogInput' in TestingPublicApi).toBe(false);
+    expect('parseFeature' in TestingPublicApi).toBe(false);
+    expect('executeScenarioWithGuards' in TestingPublicApi).toBe(false);
 
     const forgedCatalog: ContractSampleCatalog = {
       manifestVersion: '1.0',
@@ -387,6 +393,45 @@ Feature: Forged server probe
           Given('a step', () => {});
         });
       }),
+    ).toThrow(ContractAntiDriftError);
+
+    // M1: Cloned/filtered feature via object spread MUST be rejected by WeakSet in describeFeature & defineFeature
+    expect(isVerifiedGherkinFeature(sampleFeature)).toBe(true);
+    const forgedFeature: ParsedGherkinFeature = {
+      ...sampleFeature,
+      backgroundSteps: [],
+      scenarios: sampleFeature.scenarios.slice(0, 1),
+    };
+    expect(isVerifiedGherkinFeature(forgedFeature)).toBe(false);
+    expect(() =>
+      describeFeature(forgedFeature, { contractServer: isolatedServer }, () => {}),
+    ).toThrow(ContractAntiDriftError);
+    expect(() =>
+      defineFeature(forgedFeature, { contractServer: isolatedServer }, () => {}),
+    ).toThrow(ContractAntiDriftError);
+
+    // M1: Cloned scenario forging isNoHttp: true via object spread MUST be rejected by WeakSet
+    expect(isVerifiedGherkinScenario(parsed.scenarios[0]!)).toBe(true);
+    const forgedScenario: ParsedGherkinScenario = {
+      ...parsed.scenarios[0]!,
+      isNoHttp: true,
+      noHttpReason: 'forged bypass',
+    };
+    expect(isVerifiedGherkinScenario(forgedScenario)).toBe(false);
+    await expect(
+      executeScenarioWithGuards({
+        scenario: forgedScenario,
+        contractServer: isolatedServer,
+        registeredScenarioSteps: [{ pattern: 'a step', handler: () => {} }],
+      }),
+    ).rejects.toThrow(ContractAntiDriftError);
+
+    const featureWithForgedScenario: ParsedGherkinFeature = {
+      ...parsed,
+      scenarios: [forgedScenario],
+    };
+    expect(() =>
+      describeFeature(featureWithForgedScenario, { contractServer: isolatedServer }, () => {}),
     ).toThrow(ContractAntiDriftError);
   });
 
@@ -437,6 +482,19 @@ Feature: Forged server probe
       );
     } finally {
       rmSync(withBadRefusalStatus, { recursive: true, force: true });
+    }
+
+    // 5. Refusal sample JSON declaring a refusal code absent from refusals.yaml (L4)
+    const withUnknownRefusalSample = createSyntheticContractsDir('kit-unknown-refusal-sample-');
+    try {
+      writeJson(join(withUnknownRefusalSample, 'samples', 'http', 'refusal-rate-limited.json'), {
+        refusal: 'unregistered-refusal-code',
+      });
+      expect(() => loadContractSampleCatalog({ contractsRoot: withUnknownRefusalSample })).toThrow(
+        /must declare a "refusal" code registered in refusals\.yaml/i,
+      );
+    } finally {
+      rmSync(withUnknownRefusalSample, { recursive: true, force: true });
     }
   });
 
@@ -707,13 +765,78 @@ Feature: Request body contract parity
       ),
     ).toThrow(/empty-out\.feature:4: Examples: block.*must define headers and at least one data row/i);
 
-    // 6. Inconsistent DataTable column count
+    // 6. Inconsistent DataTable column count & inconsistent Examples: column count (L4)
     expect(() =>
       parseFeature(
         `Feature: Bad table\n  Scenario: S\n    Given rows:\n      | a | b |\n      | 1 |\n`,
         'bad-table.feature',
       ),
     ).toThrow(/bad-table\.feature:5: Inconsistent DataTable column count/i);
+
+    expect(() =>
+      parseFeature(
+        `Feature: Bad examples\n  Scenario Outline: O\n    Given <a > and <b>\n    Examples:\n      | a | b |\n      | 1 |\n`,
+        'bad-examples.feature',
+      ),
+    ).toThrow(/bad-examples\.feature:6: Inconsistent Examples column count/i);
+
+    // 6b. Rule: tag inheritance, Background: ordering within Feature/Rule, and duplicate Scenario titles (L3)
+    const ruleTagged = parseFeature(
+      [
+        'Feature: Rule tag inheritance',
+        '  # no-http: rule-level local validation',
+        '  @rule-only @no-http',
+        '  Rule: First rule',
+        '    Scenario: Inherits rule tags',
+        '      Given a local step',
+        '',
+        '  Rule: Second rule',
+        '    Scenario: Clean tags',
+        '      Given an HTTP step',
+        '',
+      ].join('\n'),
+      'rule-tags.feature',
+    );
+    expect(ruleTagged.scenarios[0]!.tags).toEqual(['@rule-only', '@no-http']);
+    expect(ruleTagged.scenarios[0]!.isNoHttp).toBe(true);
+    expect(ruleTagged.scenarios[0]!.noHttpReason).toBe('rule-level local validation');
+    expect(ruleTagged.scenarios[1]!.tags).toEqual([]);
+    expect(ruleTagged.scenarios[1]!.isNoHttp).toBe(false);
+
+    expect(() =>
+      parseFeature(
+        `Feature: Unjustified rule no-http\n  @no-http\n  Rule: R\n    Scenario: S\n      Given x\n`,
+        'bad-rule-nohttp.feature',
+      ),
+    ).toThrow(ContractAntiDriftError);
+
+    expect(() =>
+      parseFeature(
+        `Feature: Late feature background\n  Scenario: First\n    Given a\n  Background:\n    Given late\n`,
+        'late-fbg.feature',
+      ),
+    ).toThrow(/late-fbg\.feature:4: Background: must appear before any Scenario/i);
+
+    expect(() =>
+      parseFeature(
+        `Feature: Late rule background\n  Rule: R\n    Scenario: First\n      Given a\n    Background:\n      Given late\n`,
+        'late-rbg.feature',
+      ),
+    ).toThrow(/late-rbg\.feature:5: Background: must appear before any Scenario.*Rule "R"/i);
+
+    expect(() =>
+      parseFeature(
+        `Feature: Duplicate titles\n  Scenario: Same\n    Given a\n  Scenario: Same\n    Given b\n`,
+        'dup-title.feature',
+      ),
+    ).toThrow(/dup-title\.feature:4: Duplicate Scenario title "Same"/i);
+
+    expect(() =>
+      parseFeature(
+        `Feature: Duplicate outline rows\n  Scenario Outline: Row\n    Given <k>\n    Examples:\n      | k |\n      | 1 |\n      | 1 |\n`,
+        'dup-outline.feature',
+      ),
+    ).toThrow(/dup-outline\.feature:7: Duplicate Scenario title "Row \[k=1\]"/i);
 
     // 7. Mismatched / unclosed DocString delimiter (""" not closed by ```)
     expect(() =>

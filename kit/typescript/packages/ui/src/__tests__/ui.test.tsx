@@ -470,8 +470,8 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
                 value={qty}
                 onChange={setQty}
                 min={5}
-                max={50}
-                step={1}
+                max={100}
+                step={10}
                 unit="g"
               />
             )}
@@ -525,6 +525,15 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(amountField).not.toHaveAttribute('aria-invalid');
     expect(screen.getByTestId('minor-out')).toHaveTextContent('500');
 
+    // L4: Enter key commits & clamps an above-max draft ("99.00" > maxMinor=5000 -> "50.00" / 5000)
+    await user.clear(amountField);
+    await user.type(amountField, '99.00');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    await user.keyboard('{Enter}');
+    expect(amountField).toHaveValue('50.00');
+    expect(amountField).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('5000');
+
     // H4 + L9: QuantityInput with min=5 allows user.clear + typing "12" -> 12 (NOT "52"!), clamps on blur, and steps via ArrowUp & ArrowDown
     const qtyInput = screen.getByRole('spinbutton', { name: 'Measure' });
     const qtyDescIds = (qtyInput.getAttribute('aria-describedby') ?? '').split(/\s+/);
@@ -549,12 +558,20 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(qtyInput).toHaveValue('5');
     expect(screen.getByTestId('qty-out')).toHaveTextContent('5');
 
-    // Keyboard ArrowUp and ArrowDown stepping (M4)
+    // Keyboard ArrowUp and ArrowDown stepping (M4) with step=10 (5 -> 15 -> 25 -> 15)
     qtyInput.focus();
     await user.keyboard('{ArrowUp}{ArrowUp}');
-    expect(screen.getByTestId('qty-out')).toHaveTextContent('7');
+    expect(screen.getByTestId('qty-out')).toHaveTextContent('25');
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByTestId('qty-out')).toHaveTextContent('6');
+    expect(screen.getByTestId('qty-out')).toHaveTextContent('15');
+
+    // L4: Clicking "+" when value=95 and step=10 clamps cleanly to max=100
+    await user.clear(qtyInput);
+    await user.type(qtyInput, '95');
+    expect(screen.getByTestId('qty-out')).toHaveTextContent('95');
+    await user.click(screen.getByRole('button', { name: 'Increase quantity' }));
+    expect(qtyInput).toHaveValue('100');
+    expect(screen.getByTestId('qty-out')).toHaveTextContent('100');
 
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));

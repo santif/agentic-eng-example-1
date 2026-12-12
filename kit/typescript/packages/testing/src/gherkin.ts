@@ -41,6 +41,7 @@ export interface ParsedGherkinScenario {
 export interface ParsedGherkinRule {
   readonly title: string;
   readonly line: number;
+  readonly tags: ReadonlyArray<string>;
   readonly backgroundSteps: ReadonlyArray<ParsedGherkinStep>;
 }
 
@@ -52,6 +53,25 @@ export interface ParsedGherkinFeature {
   readonly backgroundSteps: ReadonlyArray<ParsedGherkinStep>;
   readonly rules: ReadonlyArray<ParsedGherkinRule>;
   readonly scenarios: ReadonlyArray<ParsedGherkinScenario>;
+}
+
+const VERIFIED_FEATURES = new WeakSet<ParsedGherkinFeature>();
+const VERIFIED_SCENARIOS = new WeakSet<ParsedGherkinScenario>();
+
+export function isVerifiedGherkinFeature(value: unknown): value is ParsedGherkinFeature {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    VERIFIED_FEATURES.has(value as ParsedGherkinFeature)
+  );
+}
+
+export function isVerifiedGherkinScenario(value: unknown): value is ParsedGherkinScenario {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    VERIFIED_SCENARIOS.has(value as ParsedGherkinScenario)
+  );
 }
 
 interface OutlineExamplesBlock {
@@ -202,11 +222,22 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
   let featureTags: string[] = [];
   let featureNoHttpReason: string | undefined;
   const featureBackgroundSteps: MutableStep[] = [];
-  const rules: Array<{ title: string; line: number; backgroundSteps: MutableStep[] }> = [];
+  interface MutableRuleDraft {
+    title: string;
+    line: number;
+    tags: string[];
+    noHttpReason?: string;
+    hasBackground: boolean;
+    seenScenario: boolean;
+    backgroundSteps: MutableStep[];
+  }
+  const rules: MutableRuleDraft[] = [];
   const scenarios: ParsedGherkinScenario[] = [];
 
   let seenFeature = false;
-  let currentRule: { title: string; line: number; backgroundSteps: MutableStep[] } | null = null;
+  let hasFeatureBackground = false;
+  let seenFeatureScenarioOrRule = false;
+  let currentRule: MutableRuleDraft | null = null;
   let pendingTags: Array<{ tag: string; line: number }> = [];
   let pendingNoHttpComment: string | undefined;
 
@@ -492,11 +523,28 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
 
     if (trimmed.startsWith('Rule:')) {
       finalizeOutlineIfOpen();
+      seenFeatureScenarioOrRule = true;
       const ruleTitle = trimmed.slice('Rule:'.length).trim();
       if (!ruleTitle) {
         throw new Error(`${filePath}:${lineNo}: Rule: declaration requires a non-empty title.`);
       }
-      currentRule = { title: ruleTitle, line: lineNo, backgroundSteps: [] };
+      const ruleTags = pendingTags.map((t) => t.tag);
+      const ruleIsNoHttp = ruleTags.some((t) => t.toLowerCase() === '@no-http');
+      const effectiveRuleReason = pendingNoHttpComment ?? featureNoHttpReason;
+      if (ruleIsNoHttp && (!effectiveRuleReason || effectiveRuleReason.trim().length === 0)) {
+        throw new ContractAntiDriftError(
+          `${filePath}:${lineNo}: Rule "${ruleTitle}" carries @no-http without an adjacent "# no-http: <reason>" justification comment.`,
+        );
+      }
+      currentRule = {
+        title: ruleTitle,
+        line: lineNo,
+        tags: ruleTags,
+        ...(ruleIsNoHttp && effectiveRuleReason ? { noHttpReason: effectiveRuleReason } : {}),
+        hasBackground: false,
+        seenScenario: false,
+        backgroundSteps: [],
+      };
       rules.push(currentRule);
       pendingTags = [];
       pendingNoHttpComment = undefined;
@@ -509,10 +557,30 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
       ensureNoDanglingTags(lineNo);
       pendingNoHttpComment = undefined;
       finalizeOutlineIfOpen();
-      const targetBg = currentRule ? currentRule.backgroundSteps : featureBackgroundSteps;
-      if (targetBg.length > 0) {
-        throw new Error(`${filePath}:${lineNo}: Duplicate Background: declaration in same scope.`);
+      if (currentRule) {
+        if (currentRule.hasBackground) {
+          throw new Error(
+            `${filePath}:${lineNo}: Duplicate Background: declaration in Rule "${currentRule.title}".`,
+          );
+        }
+        if (currentRule.seenScenario) {
+          throw new Error(
+            `${filePath}:${lineNo}: Background: must appear before any Scenario or Scenario Outline in Rule "${currentRule.title}".`,
+          );
+        }
+        currentRule.hasBackground = true;
+      } else {
+        if (hasFeatureBackground) {
+          throw new Error(`${filePath}:${lineNo}: Duplicate Background: declaration in same scope.`);
+        }
+        if (seenFeatureScenarioOrRule) {
+          throw new Error(
+            `${filePath}:${lineNo}: Background: must appear before any Scenario, Scenario Outline, or Rule in Feature scope.`,
+          );
+        }
+        hasFeatureBackground = true;
       }
+      const targetBg = currentRule ? currentRule.backgroundSteps : featureBackgroundSteps;
       section = { kind: 'background', steps: targetBg, seenFirstStep: false };
       activeTargetStep = null;
       continue;
@@ -548,13 +616,23 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
 
     if (outlinePrefix) {
       finalizeOutlineIfOpen();
+      if (currentRule) {
+        currentRule.seenScenario = true;
+      } else {
+        seenFeatureScenarioOrRule = true;
+      }
       const title = trimmed.slice(outlinePrefix.length).trim();
       if (!title) {
         throw new Error(`${filePath}:${lineNo}: Scenario Outline requires a non-empty title.`);
       }
-      const mergedTags = [...featureTags, ...pendingTags.map((t) => t.tag)];
+      const mergedTags = [
+        ...featureTags,
+        ...(currentRule ? currentRule.tags : []),
+        ...pendingTags.map((t) => t.tag),
+      ];
       const isNoHttp = mergedTags.some((t) => t.toLowerCase() === '@no-http');
-      const effectiveReason = pendingNoHttpComment ?? featureNoHttpReason;
+      const effectiveReason =
+        pendingNoHttpComment ?? currentRule?.noHttpReason ?? featureNoHttpReason;
       if (isNoHttp && (!effectiveReason || effectiveReason.trim().length === 0)) {
         throw new ContractAntiDriftError(
           `${filePath}:${lineNo}: Scenario Outline "${title}" carries @no-http without an adjacent "# no-http: <reason>" justification comment.`,
@@ -586,13 +664,23 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
 
     if (scenarioPrefix) {
       finalizeOutlineIfOpen();
+      if (currentRule) {
+        currentRule.seenScenario = true;
+      } else {
+        seenFeatureScenarioOrRule = true;
+      }
       const title = trimmed.slice(scenarioPrefix.length).trim();
       if (!title) {
         throw new Error(`${filePath}:${lineNo}: Scenario requires a non-empty title.`);
       }
-      const mergedTags = [...featureTags, ...pendingTags.map((t) => t.tag)];
+      const mergedTags = [
+        ...featureTags,
+        ...(currentRule ? currentRule.tags : []),
+        ...pendingTags.map((t) => t.tag),
+      ];
       const isNoHttp = mergedTags.some((t) => t.toLowerCase() === '@no-http');
-      const effectiveReason = pendingNoHttpComment ?? featureNoHttpReason;
+      const effectiveReason =
+        pendingNoHttpComment ?? currentRule?.noHttpReason ?? featureNoHttpReason;
       if (isNoHttp && (!effectiveReason || effectiveReason.trim().length === 0)) {
         throw new ContractAntiDriftError(
           `${filePath}:${lineNo}: Scenario "${title}" carries @no-http without an adjacent "# no-http: <reason>" justification comment.`,
@@ -708,31 +796,42 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
     featureBackgroundSteps.map((s) => Object.freeze({ ...s })),
   );
 
+  const seenScenarioTitles = new Set<string>();
   const finalizedScenarios = scenarios.map((scen) => {
     if (scen.steps.length === 0) {
       throw new Error(
         `${filePath}:${scen.line}: Scenario "${scen.title}" defines no Gherkin steps.`,
       );
     }
-    return Object.freeze({
+    if (seenScenarioTitles.has(scen.title)) {
+      throw new Error(
+        `${filePath}:${scen.line}: Duplicate Scenario title "${scen.title}" in feature "${featureTitle}".`,
+      );
+    }
+    seenScenarioTitles.add(scen.title);
+    const sealedScenario: ParsedGherkinScenario = Object.freeze({
       ...scen,
+      tags: Object.freeze([...scen.tags]),
       featureBackgroundSteps: frozenFeatureBg,
       ruleBackgroundSteps: Object.freeze(
         scen.ruleBackgroundSteps.map((s) => Object.freeze({ ...s })),
       ),
       steps: Object.freeze(scen.steps.map((s) => Object.freeze({ ...s }))),
     });
+    VERIFIED_SCENARIOS.add(sealedScenario);
+    return sealedScenario;
   });
 
   const finalizedRules: ParsedGherkinRule[] = rules.map((r) =>
     Object.freeze({
       title: r.title,
       line: r.line,
+      tags: Object.freeze([...r.tags]),
       backgroundSteps: Object.freeze(r.backgroundSteps.map((s) => Object.freeze({ ...s }))),
     }),
   );
 
-  return Object.freeze({
+  const sealedFeature: ParsedGherkinFeature = Object.freeze({
     title: featureTitle,
     filePath,
     designIds: Object.freeze(designIds),
@@ -741,6 +840,8 @@ export function parseFeature(source: string, filePath = 'inline.feature'): Parse
     rules: Object.freeze(finalizedRules),
     scenarios: Object.freeze(finalizedScenarios),
   });
+  VERIFIED_FEATURES.add(sealedFeature);
+  return sealedFeature;
 }
 
 function inferCallerDirectory(callerMetaUrl?: string): string {
@@ -903,17 +1004,16 @@ function createStepCollector(targetList: RegisteredStepDef[]): StepRegistrar {
 
 export interface ExecuteScenarioOptions {
   readonly scenario: ParsedGherkinScenario;
-  readonly backgroundSteps?: ReadonlyArray<ParsedGherkinStep>;
   readonly registeredBackgroundSteps?: ReadonlyArray<RegisteredStepDef>;
-  readonly ruleBackgroundSteps?: ReadonlyArray<ParsedGherkinStep>;
   readonly registeredRuleBackgroundSteps?: ReadonlyArray<RegisteredStepDef>;
   readonly registeredScenarioSteps: ReadonlyArray<RegisteredStepDef>;
   readonly contractServer: ContractTestServer;
 }
 
 /**
- * Executes a single parsed Gherkin scenario under full contract-sample MSW anti-drift enforcement
- * (verifying authentic `ContractTestServer` identity via `WeakSet`) and React Testing Library DOM cleanup.
+ * Executes a single sealed Gherkin scenario under full contract-sample MSW anti-drift enforcement
+ * (verifying authentic `ContractTestServer` and `ParsedGherkinScenario` identities via `WeakSet`)
+ * and React Testing Library DOM cleanup.
  */
 export async function executeScenarioWithGuards(options: ExecuteScenarioOptions): Promise<void> {
   if (!options || !isVerifiedContractTestServer(options.contractServer)) {
@@ -921,12 +1021,15 @@ export async function executeScenarioWithGuards(options: ExecuteScenarioOptions)
       'executeScenarioWithGuards requires an authentic ContractTestServer created by createContractTestServer().',
     );
   }
+  if (!isVerifiedGherkinScenario(options.scenario)) {
+    throw new ContractAntiDriftError(
+      'executeScenarioWithGuards requires an authentic, unmodified ParsedGherkinScenario produced by loadFeature().',
+    );
+  }
 
   const {
     scenario,
-    backgroundSteps = scenario.featureBackgroundSteps,
     registeredBackgroundSteps = [],
-    ruleBackgroundSteps = scenario.ruleBackgroundSteps,
     registeredRuleBackgroundSteps = [],
     registeredScenarioSteps,
     contractServer,
@@ -942,12 +1045,12 @@ export async function executeScenarioWithGuards(options: ExecuteScenarioOptions)
   try {
     await runOrderedStepSequence(
       `${scenario.title} (Feature Background)`,
-      backgroundSteps,
+      scenario.featureBackgroundSteps,
       registeredBackgroundSteps,
     );
     await runOrderedStepSequence(
       `${scenario.title} (Rule Background)`,
-      ruleBackgroundSteps,
+      scenario.ruleBackgroundSteps,
       registeredRuleBackgroundSteps,
     );
     await runOrderedStepSequence(scenario.title, scenario.steps, registeredScenarioSteps);
@@ -1028,6 +1131,15 @@ export function describeFeature(
   options: FeatureRunnerOptions,
   register: (ctx: DescribeFeatureContext) => void,
 ): void {
+  if (
+    !isVerifiedGherkinFeature(feature) ||
+    !Array.isArray(feature.scenarios) ||
+    feature.scenarios.some((s) => !isVerifiedGherkinScenario(s))
+  ) {
+    throw new ContractAntiDriftError(
+      'describeFeature requires an authentic, unmodified ParsedGherkinFeature loaded via loadFeature() with sealed scenarios.',
+    );
+  }
   if (!options || !isVerifiedContractTestServer(options.contractServer)) {
     throw new ContractAntiDriftError(
       `describeFeature("${feature.title}") requires an authentic ContractTestServer created by createContractTestServer().`,
@@ -1146,9 +1258,7 @@ export function describeFeature(
 
         await executeScenarioWithGuards({
           scenario,
-          backgroundSteps: scenario.featureBackgroundSteps,
           registeredBackgroundSteps: featureBgDefs,
-          ruleBackgroundSteps: scenario.ruleBackgroundSteps,
           registeredRuleBackgroundSteps: ruleBgDefs,
           registeredScenarioSteps: scenDefs,
           contractServer: options.contractServer,
