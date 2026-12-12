@@ -4,7 +4,7 @@ title: "Reference architecture"
 description: "This guide defines the unified Rust DMMF system architecture across pure domain/application crates, zero-container in-memory verification, and multi-process production deployment."
 tags: [ordering, billing, shipping, notifications, design, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T13:40:00Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T11:30:00Z" }
 ---
 
 # Overview

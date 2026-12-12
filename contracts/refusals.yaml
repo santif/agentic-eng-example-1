@@ -133,7 +133,7 @@ refusals:
   request-unreadable:
     status: 400
     scope: "shared"
-    description: "Request JSON body cannot be decoded into the route's structural schema."
+    description: "Request JSON body or URL query string cannot be decoded (malformed JSON, invalid percent-encoding, invalid UTF-8, or embedded NUL byte)."
   request-identifier-blank:
     status: 400
     scope: "shared"

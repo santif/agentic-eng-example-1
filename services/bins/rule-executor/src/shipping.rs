@@ -1521,6 +1521,7 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                     s.stage = stage;
                     s
                 };
+            let t_early = ts("2026-04-11T18:00:00Z");
             let t = ts("2026-04-11T19:00:00Z");
             r.row(
                 1,
@@ -1536,6 +1537,23 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                     let res = list_carrier_shipments(&ships, &q);
                     let nums: Vec<&str> = res.items.iter().map(|s| s.order_number.as_str()).collect();
                     ensure!(nums == ["O-1003", "O-1009", "O-1001"], "default delivery_date_asc");
+
+                    // Also exercise distinct same-day `order_cut_off` tie-breaking precedence over `order_number`.
+                    let mut o1009_early =
+                        mk_ship("O-1009", d("2026-04-12"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t });
+                    o1009_early.order_cut_off = t_early;
+                    let ships_cutoff = vec![
+                        mk_ship("O-1003", d("2026-04-12"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t }),
+                        o1009_early,
+                        mk_ship("O-1001", d("2026-04-13"), "SW1A 1AA", ShipmentStage::Picked { picked_at: t }),
+                    ];
+                    let res_cutoff = list_carrier_shipments(&ships_cutoff, &q);
+                    let nums_cutoff: Vec<&str> =
+                        res_cutoff.items.iter().map(|s| s.order_number.as_str()).collect();
+                    ensure!(
+                        nums_cutoff == ["O-1009", "O-1003", "O-1001"],
+                        "earlier same-day order_cut_off precedes lexicographical order_number"
+                    );
                     Ok(())
                 },
             );
@@ -1674,11 +1692,16 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                 6,
                 "| `O-1009` (`picked`, `2026-04-12`) | stage `\"awaiting picking\"` | `none` | refused (stage outside carrier-visible filter set) |",
                 || {
+                    let wire_stage = match "awaiting picking" {
+                        "awaiting picking" => "awaiting-picking",
+                        "delivery failed" => "delivery-failed",
+                        other => other,
+                    };
                     ensure!(
                         CarrierShipmentsQuery::validate(
                             "CARR-1",
                             None,
-                            Some("awaiting picking"),
+                            Some(wire_stage),
                             None,
                             None,
                             None,

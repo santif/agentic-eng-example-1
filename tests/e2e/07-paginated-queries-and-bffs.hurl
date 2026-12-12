@@ -110,7 +110,10 @@ Sec-Fetch-Site: same-origin
 HTTP 200
 [Captures]
 merch_csrf: jsonpath "$.csrf_token"
+merch_sid: cookie "bff_session"
 [Asserts]
+cookie "bff_session" isString
+cookie "bff_session" != ""
 header "Set-Cookie" contains "bff_session="
 header "Set-Cookie" contains "HttpOnly"
 header "Set-Cookie" contains "SameSite=Lax"
@@ -212,12 +215,30 @@ HTTP 422
 [Asserts]
 jsonpath "$.refusal" == "sort-order-unknown"
 
-# 3i. Deterministic server-side logout revokes Redis session immediately
+GET {{merchandising_bff}}/api/ordering/products?q=pear%00
+HTTP 400
+[Asserts]
+jsonpath "$.refusal" == "request-unreadable"
+
+GET {{merchandising_bff}}/api/ordering/products?cursor=YzE7MTg0NDY3NDQwNzM3MDk1NTE2MTU6Ow
+HTTP 422
+[Asserts]
+jsonpath "$.refusal" == "cursor-invalid"
+
+# 3i. Deterministic server-side logout revokes Redis session immediately (replaying the captured
+#     `bff_session` cookie explicitly after Max-Age=0 proves Redis DEL revocation, not just cookie-jar clearing)
 DELETE {{merchandising_bff}}/auth/session
 X-CSRF-Token: {{merch_csrf}}
 HTTP 204
 
 GET {{merchandising_bff}}/auth/session
+Cookie: bff_session={{merch_sid}}
+HTTP 401
+[Asserts]
+jsonpath "$.refusal" == "not-authenticated"
+
+GET {{merchandising_bff}}/api/ordering/products
+Cookie: bff_session={{merch_sid}}
 HTTP 401
 [Asserts]
 jsonpath "$.refusal" == "not-authenticated"

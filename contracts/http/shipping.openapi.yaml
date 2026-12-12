@@ -29,6 +29,7 @@ paths:
       x-spec-use-case: "UC-017"
       x-spec-refusals:
         - "requester-not-identified"
+        - "request-unreadable"
         - "page-limit-out-of-bounds"
         - "shipment-stage-unknown"
         - "delivery-date-invalid"
@@ -49,6 +50,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CarrierShipmentListResponse"
+        "400":
+          description: "Malformed or unreadable URL query string."
         "401":
           description: "Requester not identified."
         "422":

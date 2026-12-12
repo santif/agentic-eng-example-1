@@ -131,15 +131,27 @@ impl ShippingStore for PgShippingStore {
         &self,
         query: &CarrierShipmentsQuery,
     ) -> Result<PageResult<CarrierShipmentSummary>, CommitError> {
+        if query.search.as_deref().is_some_and(|s| s.contains('\0')) {
+            return Ok(PageResult {
+                items: Vec::new(),
+                next_cursor: None,
+            });
+        }
         let mut qb = QueryBuilder::<Postgres>::new(
             "SELECT s.order_number, s.stage, s.delivery_date, s.order_cut_off, \
                     s.recipient_name, s.street_and_number, s.city, s.postcode, s.delivery_note, \
                     (SELECT COUNT(*) FROM shipping.shipment_lines l WHERE l.order_number = s.order_number) AS line_count, \
                     s.carrier_id, s.tracking_number, s.handed_over_at, s.delivered_at, s.failure_reason \
-             FROM shipping.shipments s \
-             WHERE (s.stage = 'picked' OR (s.stage IN ('dispatched', 'delivered', 'delivery-failed') AND s.carrier_id = ",
+             FROM shipping.shipments s ",
         );
-        qb.push_bind(&query.carrier_id).push("))");
+        if query.carrier_id.contains('\0') {
+            qb.push("WHERE s.stage = 'picked'");
+        } else {
+            qb.push(
+                "WHERE (s.stage = 'picked' OR (s.stage IN ('dispatched', 'delivered', 'delivery-failed') AND s.carrier_id = ",
+            );
+            qb.push_bind(&query.carrier_id).push("))");
+        }
 
         if let Some(st) = query.stage {
             qb.push(" AND s.stage = ").push_bind(st.as_str());
@@ -808,4 +820,18 @@ fn req_field<T>(val: Option<T>, field: &'static str) -> Result<T, StoreError> {
         field,
         detail: "unexpected NULL".to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_like_substring;
+
+    #[test]
+    fn escape_like_substring_escapes_percent_underscore_and_backslash_literals() {
+        assert_eq!(escape_like_substring("sw1a"), "%sw1a%");
+        assert_eq!(escape_like_substring("100%"), "%100\\%%");
+        assert_eq!(escape_like_substring("trk_1"), "%trk\\_1%");
+        assert_eq!(escape_like_substring("a\\b"), "%a\\\\b%");
+        assert_eq!(escape_like_substring("x%_\\y"), "%x\\%\\_\\\\y%");
+    }
 }

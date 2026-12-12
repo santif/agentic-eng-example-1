@@ -136,6 +136,14 @@ impl OrderingStore for PgOrderingStore {
         query: &CustomerOrdersQuery,
         now: DateTime<Utc>,
     ) -> Result<PageResult<OrderSummary>, CommitError> {
+        if query.customer_id.contains('\0')
+            || query.search.as_deref().is_some_and(|s| s.contains('\0'))
+        {
+            return Ok(PageResult {
+                items: Vec::new(),
+                next_cursor: None,
+            });
+        }
         let mut qb = QueryBuilder::<Postgres>::new(
             "SELECT o.order_number, o.stage, o.placed_at, o.delivery_date, o.order_cut_off, \
                     (SELECT COUNT(*) FROM ordering.order_lines l WHERE l.order_number = o.order_number) AS line_count, \
@@ -314,6 +322,9 @@ async fn fetch_catalogue_page(
     after: Option<&CatalogueCursorBoundary>,
     page_len: usize,
 ) -> Result<Vec<Product>, CommitError> {
+    if search.is_some_and(|s| s.contains('\0')) {
+        return Ok(Vec::new());
+    }
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT code, version, name, selling_method, price_cents, offer_status \
          FROM ordering.products WHERE 1 = 1",
@@ -1327,4 +1338,21 @@ fn req_field<T>(val: Option<T>, field: &'static str) -> Result<T, StoreError> {
         field,
         detail: "unexpected NULL".to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_like_substring;
+
+    #[test]
+    fn escape_like_substring_escapes_percent_underscore_and_backslash_literals() {
+        assert_eq!(escape_like_substring("pear"), "%pear%");
+        assert_eq!(escape_like_substring("100%"), "%100\\%%");
+        assert_eq!(escape_like_substring("o_1001"), "%o\\_1001%");
+        assert_eq!(escape_like_substring("a\\b"), "%a\\\\b%");
+        assert_eq!(
+            escape_like_substring("50%_off\\deal"),
+            "%50\\%\\_off\\\\deal%"
+        );
+    }
 }

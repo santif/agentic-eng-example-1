@@ -215,6 +215,17 @@ impl RedisKvStore {
             .map_err(|e| KvStoreError::Unavailable(e.to_string()))
     }
 
+    /// Atomically fetches and deletes `key` in a single Redis `GETDEL` command so one-time
+    /// authentication handshakes cannot be consumed twice under concurrent requests.
+    pub async fn get_del(&self, key: &str) -> Result<Option<String>, KvStoreError> {
+        let mut c = self.conn.clone();
+        redis::cmd("GETDEL")
+            .arg(key)
+            .query_async(&mut c)
+            .await
+            .map_err(|e| KvStoreError::Unavailable(e.to_string()))
+    }
+
     pub async fn del(&self, key: &str) -> Result<bool, KvStoreError> {
         let mut c = self.conn.clone();
         let removed: usize = c

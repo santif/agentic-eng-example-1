@@ -10,6 +10,7 @@ paths:
       x-spec-use-case: "UC-014"
       x-spec-refusals:
         - "requester-not-identified"
+        - "request-unreadable"
         - "page-limit-out-of-bounds"
         - "selling-method-unknown"
         - "sort-order-unknown"
@@ -28,6 +29,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OfferedCatalogueResponse"
+        "400":
+          description: "Malformed or unreadable URL query string."
         "401":
           description: "Requester not identified."
         "422":
@@ -41,6 +44,7 @@ paths:
       x-spec-use-case: "UC-016"
       x-spec-refusals:
         - "requester-not-identified"
+        - "request-unreadable"
         - "page-limit-out-of-bounds"
         - "order-stage-unknown"
         - "sort-order-unknown"
@@ -59,6 +63,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CustomerOrderListResponse"
+        "400":
+          description: "Malformed or unreadable URL query string."
         "401":
           description: "Requester not identified."
         "422":
@@ -217,6 +223,7 @@ paths:
       x-spec-use-case: "UC-015"
       x-spec-refusals:
         - "requester-not-identified"
+        - "request-unreadable"
         - "page-limit-out-of-bounds"
         - "offer-status-unknown"
         - "selling-method-unknown"
@@ -237,6 +244,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CatalogueProductListResponse"
+        "400":
+          description: "Malformed or unreadable URL query string."
         "401":
           description: "Requester not identified."
         "422":

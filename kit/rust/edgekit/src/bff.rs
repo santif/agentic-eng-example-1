@@ -322,8 +322,7 @@ impl SessionBackend for RedisSessionBackend {
     }
 
     async fn consume_pkce(&self, key: &str) -> Result<Option<PkceHandshake>, SessionStoreError> {
-        let raw = self.kv.get(key).await?;
-        let _ = self.kv.del(key).await?;
+        let raw = self.kv.get_del(key).await?;
         Ok(raw.and_then(|s| serde_json::from_str::<PkceHandshake>(&s).ok()))
     }
 }
@@ -552,6 +551,20 @@ impl BffState {
         }
     }
 
+    fn pkce_cookie_name(&self) -> String {
+        let base = self
+            .portal
+            .session
+            .pkce_cookie_name
+            .strip_prefix("__Host-")
+            .unwrap_or(&self.portal.session.pkce_cookie_name);
+        if self.options.cookie_secure {
+            format!("__Host-{base}")
+        } else {
+            base.to_owned()
+        }
+    }
+
     fn session_redis_key(&self, session_id: &str) -> String {
         format!(
             "{}:{}:{session_id}",
@@ -685,8 +698,9 @@ async fn handle_auth_login(state: &BffState, req: Request) -> Response {
         percent_encode(&code_challenge),
     );
 
+    let pkce_cookie_name = state.pkce_cookie_name();
     let pkce_cookie = build_cookie(
-        &state.portal.session.pkce_cookie_name,
+        &pkce_cookie_name,
         &handshake_id,
         PKCE_TTL_SECS,
         state.options.cookie_secure,
@@ -723,8 +737,8 @@ async fn handle_auth_callback(state: &BffState, req: Request) -> Response {
         );
     };
 
-    let Some(handshake_id) = extract_cookie(req.headers(), &state.portal.session.pkce_cookie_name)
-    else {
+    let pkce_cookie_name = state.pkce_cookie_name();
+    let Some(handshake_id) = extract_cookie(req.headers(), &pkce_cookie_name) else {
         return httpkit::refusal(StatusCode::FORBIDDEN, "csrf-rejected");
     };
 
@@ -830,10 +844,7 @@ async fn handle_auth_callback(state: &BffState, req: Request) -> Response {
         ttl_secs,
         state.options.cookie_secure,
     );
-    let clear_pkce_cookie = build_clear_cookie(
-        &state.portal.session.pkce_cookie_name,
-        state.options.cookie_secure,
-    );
+    let clear_pkce_cookie = build_clear_cookie(&pkce_cookie_name, state.options.cookie_secure);
 
     let mut resp = StatusCode::FOUND.into_response();
     if let Ok(loc) = HeaderValue::from_str(&handshake.return_to) {
@@ -1229,6 +1240,8 @@ async fn handle_api_proxy(state: &BffState, req: Request, upstream_path: &str) -
     for (name, val) in &incoming_headers {
         let lower = name.as_str().to_ascii_lowercase();
         if state.strip_incoming_headers.contains(&lower)
+            || lower.starts_with("x-forwarded-")
+            || lower == "forwarded"
             || lower == "authorization"
             || lower == "cookie"
             || lower == csrf_header_lower
@@ -1311,8 +1324,10 @@ async fn handle_static_spa(canonical_root: &Path, req: Request) -> Response {
         canonical_root.join(&rel_path)
     };
 
-    if let Some((bytes, mime)) = read_confined_regular_file(canonical_root, &candidate).await {
-        return static_bytes_response(&method, bytes, mime);
+    if let Some((bytes, mime, is_index_html)) =
+        read_confined_regular_file(canonical_root, &candidate).await
+    {
+        return static_bytes_response(&method, bytes, mime, is_index_html);
     }
 
     // Extensionless client routes fall back to SPA `index.html`; missing asset files return 404.
@@ -1322,8 +1337,10 @@ async fn handle_static_spa(canonical_root: &Path, req: Request) -> Response {
         .is_some_and(|name| name.contains('.'));
     if !has_extension {
         let index_file = canonical_root.join("index.html");
-        if let Some((bytes, mime)) = read_confined_regular_file(canonical_root, &index_file).await {
-            return static_bytes_response(&method, bytes, mime);
+        if let Some((bytes, mime, _)) =
+            read_confined_regular_file(canonical_root, &index_file).await
+        {
+            return static_bytes_response(&method, bytes, mime, true);
         }
     }
 
@@ -1349,7 +1366,7 @@ fn sanitize_static_rel_path(uri_path: &str) -> Option<PathBuf> {
 async fn read_confined_regular_file(
     canonical_root: &Path,
     candidate: &Path,
-) -> Option<(Vec<u8>, &'static str)> {
+) -> Option<(Vec<u8>, &'static str, bool)> {
     let resolved = tokio::fs::canonicalize(candidate).await.ok()?;
     if !resolved.starts_with(canonical_root) {
         return None;
@@ -1360,10 +1377,19 @@ async fn read_confined_regular_file(
     }
     let bytes = tokio::fs::read(&resolved).await.ok()?;
     let mime = guess_mime(&resolved);
-    Some((bytes, mime))
+    let is_index_html = resolved
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("index.html"));
+    Some((bytes, mime, is_index_html))
 }
 
-fn static_bytes_response(method: &Method, bytes: Vec<u8>, mime: &'static str) -> Response {
+fn static_bytes_response(
+    method: &Method,
+    bytes: Vec<u8>,
+    mime: &'static str,
+    no_cache: bool,
+) -> Response {
     let body = if *method == Method::HEAD {
         Body::empty()
     } else {
@@ -1372,6 +1398,14 @@ fn static_bytes_response(method: &Method, bytes: Vec<u8>, mime: &'static str) ->
     let mut resp = (StatusCode::OK, body).into_response();
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    resp.headers_mut().insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    if no_cache {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
     resp
 }
 
@@ -1532,11 +1566,17 @@ fn extract_cookie(headers: &HeaderMap, target_name: &str) -> Option<String> {
 }
 
 fn is_safe_relative_return_to(target: &str) -> bool {
-    target.starts_with('/')
-        && !target.starts_with("//")
-        && !target.contains('\\')
-        && !target.contains('\r')
-        && !target.contains('\n')
+    let bytes = target.as_bytes();
+    if bytes.first() != Some(&b'/') {
+        return false;
+    }
+    if matches!(bytes.get(1), Some(b'/' | b'\\')) {
+        return false;
+    }
+    if bytes.iter().any(|&b| b < 0x20 || b == 0x7F || b == b'\\') {
+        return false;
+    }
+    !target.chars().any(char::is_control)
 }
 
 fn query_param(query: &str, key: &str) -> Option<String> {
@@ -1627,6 +1667,7 @@ strip_incoming_headers:
   - "x-operator-id"
 forwarded_headers:
   - "x-request-id"
+  - "x-forwarded-for"
 routes:
   - context: "alpha"
     method: "GET"
@@ -1738,11 +1779,26 @@ portals:
                         .get("x-buyer-id")
                         .and_then(|v| v.to_str().ok())
                         .unwrap_or("");
+                    let req_id = headers
+                        .get("x-request-id")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
                     let leaked_cookie = headers.contains_key(header::COOKIE);
+                    let leaked_xff = headers.contains_key("x-forwarded-for")
+                        || headers.contains_key("x-forwarded-proto")
+                        || headers.contains_key("x-forwarded-host")
+                        || headers.contains_key("forwarded");
                     let q = req.uri().query().unwrap_or("");
                     httpkit::json_value(
                         StatusCode::OK,
-                        &json!({"upstream": "alpha", "buyer": buyer, "query": q, "leaked_cookie": leaked_cookie}),
+                        &json!({
+                            "upstream": "alpha",
+                            "buyer": buyer,
+                            "request_id": req_id,
+                            "query": q,
+                            "leaked_cookie": leaked_cookie,
+                            "leaked_xff": leaked_xff
+                        }),
                     )
                 }),
             )
@@ -1873,6 +1929,27 @@ portals:
             .unwrap();
         assert_eq!(r_bad_origin.status(), StatusCode::FORBIDDEN);
 
+        // 3b. `Origin: null` on POST /auth/session -> 403 csrf-rejected (E11)
+        let r_null_login_origin = app
+            .clone()
+            .oneshot(
+                Request::post("/auth/session")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::ORIGIN, "null")
+                    .body(Body::from(json!({"token": buyer_jwt}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_null_login_origin.status(), StatusCode::FORBIDDEN);
+        let null_login_err: Value = serde_json::from_slice(
+            &to_bytes(r_null_login_origin.into_body(), 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(null_login_err["refusal"], "csrf-rejected");
+
         // 4. Wrong-role JWT on POST /auth/session -> 403 not-authorised
         let operator_jwt = sign_token(
             secret,
@@ -1930,13 +2007,18 @@ portals:
 
         let cookie_header = format!("__Host-bff_session={sess_id}");
 
-        // 6. GET /api/alpha/catalog proxies query string, strips cookie & spoofed headers, injects x-buyer-id
+        // 6. GET /api/alpha/catalog proxies query string, strips cookie, spoofed role & X-Forwarded-* headers, injects x-buyer-id
         let r_get = app
             .clone()
             .oneshot(
                 Request::get("/api/alpha/catalog?limit=20&q=fresh")
                     .header(header::COOKIE, &cookie_header)
                     .header("x-buyer-id", "SPOOFED")
+                    .header("x-request-id", "req-77")
+                    .header("x-forwarded-for", "198.51.100.9")
+                    .header("x-forwarded-proto", "http")
+                    .header("x-forwarded-host", "evil.example.test")
+                    .header("forwarded", "for=198.51.100.9")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1950,8 +2032,10 @@ portals:
             json!({
                 "upstream": "alpha",
                 "buyer": "B-42",
+                "request_id": "req-77",
                 "query": "limit=20&q=fresh",
-                "leaked_cookie": false
+                "leaked_cookie": false,
+                "leaked_xff": false
             })
         );
 
@@ -1972,6 +2056,60 @@ portals:
         let no_csrf_json: Value =
             serde_json::from_slice(&to_bytes(r_no_csrf.into_body(), 1024).await.unwrap()).unwrap();
         assert_eq!(no_csrf_json["refusal"], "csrf-rejected");
+
+        // 7b. POST /api/alpha/entries WITH present but WRONG x-csrf-token -> 403 csrf-rejected (E1)
+        let r_bad_csrf = app
+            .clone()
+            .oneshot(
+                Request::post("/api/alpha/entries")
+                    .header(header::COOKIE, &cookie_header)
+                    .header(header::ORIGIN, "https://portal.example.test")
+                    .header("sec-fetch-site", "same-origin")
+                    .header("x-csrf-token", "wrong-csrf-token-value")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_bad_csrf.status(), StatusCode::FORBIDDEN);
+        let bad_csrf_json: Value =
+            serde_json::from_slice(&to_bytes(r_bad_csrf.into_body(), 1024).await.unwrap()).unwrap();
+        assert_eq!(bad_csrf_json["refusal"], "csrf-rejected");
+
+        // 7c. POST /api/alpha/entries WITH valid cookie & valid x-csrf-token, but disallowed Origin,
+        //     `Origin: null`, or `Sec-Fetch-Site: cross-site` -> 403 csrf-rejected (E4, E11)
+        for bad_api_req in [
+            Request::post("/api/alpha/entries")
+                .header(header::COOKIE, &cookie_header)
+                .header(header::ORIGIN, "https://evil.example.test")
+                .header("x-csrf-token", &csrf_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+            Request::post("/api/alpha/entries")
+                .header(header::COOKIE, &cookie_header)
+                .header(header::ORIGIN, "https://portal.example.test")
+                .header("sec-fetch-site", "cross-site")
+                .header("x-csrf-token", &csrf_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+            Request::post("/api/alpha/entries")
+                .header(header::COOKIE, &cookie_header)
+                .header(header::ORIGIN, "null")
+                .header("x-csrf-token", &csrf_token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        ] {
+            let r_api_csrf = app.clone().oneshot(bad_api_req).await.unwrap();
+            assert_eq!(r_api_csrf.status(), StatusCode::FORBIDDEN);
+            let body_json: Value =
+                serde_json::from_slice(&to_bytes(r_api_csrf.into_body(), 1024).await.unwrap())
+                    .unwrap();
+            assert_eq!(body_json["refusal"], "csrf-rejected");
+        }
 
         // 8. POST /api/alpha/entries WITH valid x-csrf-token -> 201 Created (csrf header stripped upstream)
         let r_mut_alpha = app
@@ -2018,7 +2156,27 @@ portals:
             json!({"upstream": "beta", "path": "/beta/charges/E-99", "buyer": "B-42"})
         );
 
-        // 10. Non-cookie Bearer caller bypasses CSRF lookup cleanly
+        // 10. Non-cookie Bearer caller bypasses CSRF lookup cleanly, while wrong-role Bearer JWT
+        //     is rejected with 403 not-authorised (E6)
+        let r_bearer_wrong_role = app
+            .clone()
+            .oneshot(
+                Request::get("/api/alpha/catalog")
+                    .header(header::AUTHORIZATION, format!("Bearer {operator_jwt}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_bearer_wrong_role.status(), StatusCode::FORBIDDEN);
+        let bearer_role_err: Value = serde_json::from_slice(
+            &to_bytes(r_bearer_wrong_role.into_body(), 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bearer_role_err["refusal"], "not-authorised");
+
         let r_bearer = app
             .clone()
             .oneshot(
@@ -2031,19 +2189,61 @@ portals:
             .unwrap();
         assert_eq!(r_bearer.status(), StatusCode::OK);
 
-        // 11. DELETE /auth/session without x-csrf-token -> 403 csrf-rejected; with token -> 204 & revokes session
-        let r_logout_no_csrf = app
+        // 11. DELETE /auth/session rejects missing/wrong CSRF token, disallowed/null Origin, and
+        //     cross-site Sec-Fetch-Site without revoking the active session (E1, E5, E11)
+        for bad_logout_req in [
+            Request::delete("/auth/session")
+                .header(header::COOKIE, &cookie_header)
+                .header(header::ORIGIN, "https://portal.example.test")
+                .body(Body::empty())
+                .unwrap(),
+            Request::delete("/auth/session")
+                .header(header::COOKIE, &cookie_header)
+                .header(header::ORIGIN, "https://portal.example.test")
+                .header("sec-fetch-site", "same-origin")
+                .header("x-csrf-token", "wrong-csrf-token-value")
+                .body(Body::empty())
+                .unwrap(),
+            Request::delete("/auth/session")
+                .header(header::COOKIE, &cookie_header)
+                .header(header::ORIGIN, "https://evil.example.test")
+                .header("x-csrf-token", &csrf_token)
+                .body(Body::empty())
+                .unwrap(),
+            Request::delete("/auth/session")
+                .header(header::COOKIE, &cookie_header)
+                .header(header::ORIGIN, "https://portal.example.test")
+                .header("sec-fetch-site", "cross-site")
+                .header("x-csrf-token", &csrf_token)
+                .body(Body::empty())
+                .unwrap(),
+            Request::delete("/auth/session")
+                .header(header::COOKIE, &cookie_header)
+                .header(header::ORIGIN, "null")
+                .header("x-csrf-token", &csrf_token)
+                .body(Body::empty())
+                .unwrap(),
+        ] {
+            let r_bad_logout = app.clone().oneshot(bad_logout_req).await.unwrap();
+            assert_eq!(r_bad_logout.status(), StatusCode::FORBIDDEN);
+            let err_body: Value =
+                serde_json::from_slice(&to_bytes(r_bad_logout.into_body(), 1024).await.unwrap())
+                    .unwrap();
+            assert_eq!(err_body["refusal"], "csrf-rejected");
+        }
+
+        // Session remains active after all rejected logout CSRF attempts
+        let r_still_active = app
             .clone()
             .oneshot(
-                Request::delete("/auth/session")
+                Request::get("/auth/session")
                     .header(header::COOKIE, &cookie_header)
-                    .header(header::ORIGIN, "https://portal.example.test")
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(r_logout_no_csrf.status(), StatusCode::FORBIDDEN);
+        assert_eq!(r_still_active.status(), StatusCode::OK);
 
         let r_logout = app
             .clone()
@@ -2094,19 +2294,26 @@ portals:
                         Some("top-secret")
                     );
                     assert!(form.get("code_verifier").is_some_and(|v| v.len() >= 43));
-                    // Code encodes expected nonce in this test harness (`code::<nonce>`).
+                    // Code encodes expected nonce in this test harness (`code:<nonce>` or `omit-nonce`).
                     let code = form.get("code").cloned().unwrap_or_default();
-                    let nonce = code.strip_prefix("code:").unwrap_or("bad");
-                    let id_token = sign_token(
-                        &secret_copy,
+                    let payload = if code == "omit-nonce" {
+                        json!({
+                            "sub": "OIDC-7",
+                            "role": "buyer",
+                            "email": "oidc7@example.test",
+                            "exp": now_epoch_secs() + 1800,
+                        })
+                    } else {
+                        let nonce = code.strip_prefix("code:").unwrap_or("bad");
                         json!({
                             "sub": "OIDC-7",
                             "role": "buyer",
                             "email": "oidc7@example.test",
                             "nonce": nonce,
                             "exp": now_epoch_secs() + 1800,
-                        }),
-                    );
+                        })
+                    };
+                    let id_token = sign_token(&secret_copy, payload);
                     httpkit::json_value(StatusCode::OK, &json!({"id_token": id_token}))
                 }
             }),
@@ -2206,6 +2413,7 @@ portals:
 
         // Replaying the consumed PKCE cookie fails with 403 csrf-rejected!
         let r_replay = app
+            .clone()
             .oneshot(
                 Request::get(&cb_uri)
                     .header(header::COOKIE, format!("bff_oidc_pkce={pkce_cookie_val}"))
@@ -2215,6 +2423,257 @@ portals:
             .await
             .unwrap();
         assert_eq!(r_replay.status(), StatusCode::FORBIDDEN);
+
+        // E2 + E14: Callback with mismatched `state` returns 403 csrf-rejected AND atomically
+        // consumes the PKCE handle so a follow-up request with the original `state` also fails.
+        let r_start_e2 = app
+            .clone()
+            .oneshot(Request::get("/auth/login").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (pkce_e2, _) =
+            parse_set_cookie_pair(&r_start_e2, "bff_oidc_pkce").expect("missing pkce cookie");
+        let qs_e2 = r_start_e2
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split_once('?')
+            .unwrap()
+            .1;
+        let state_e2 = query_param(qs_e2, "state").unwrap();
+        let nonce_e2 = query_param(qs_e2, "nonce").unwrap();
+
+        let bad_state_uri = format!(
+            "/auth/callback?code={}&state=tampered-state",
+            percent_encode(&format!("code:{nonce_e2}"))
+        );
+        let r_bad_state = app
+            .clone()
+            .oneshot(
+                Request::get(&bad_state_uri)
+                    .header(header::COOKIE, format!("bff_oidc_pkce={pkce_e2}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_bad_state.status(), StatusCode::FORBIDDEN);
+        let bad_state_json: Value =
+            serde_json::from_slice(&to_bytes(r_bad_state.into_body(), 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(bad_state_json["refusal"], "csrf-rejected");
+
+        let valid_after_failed_uri = format!(
+            "/auth/callback?code={}&state={}",
+            percent_encode(&format!("code:{nonce_e2}")),
+            percent_encode(&state_e2),
+        );
+        let r_second_try = app
+            .clone()
+            .oneshot(
+                Request::get(&valid_after_failed_uri)
+                    .header(header::COOKIE, format!("bff_oidc_pkce={pkce_e2}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_second_try.status(), StatusCode::FORBIDDEN);
+
+        // E3: Callback where ID token has a mismatched `nonce` (or omits `nonce`) -> 401 not-authenticated
+        for bad_code in ["code:wrong-nonce", "omit-nonce"] {
+            let r_start_e3 = app
+                .clone()
+                .oneshot(Request::get("/auth/login").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let (pkce_e3, _) =
+                parse_set_cookie_pair(&r_start_e3, "bff_oidc_pkce").expect("missing pkce cookie");
+            let qs_e3 = r_start_e3
+                .headers()
+                .get(header::LOCATION)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .split_once('?')
+                .unwrap()
+                .1;
+            let state_e3 = query_param(qs_e3, "state").unwrap();
+
+            let bad_nonce_uri = format!(
+                "/auth/callback?code={}&state={}",
+                percent_encode(bad_code),
+                percent_encode(&state_e3),
+            );
+            let r_bad_nonce = app
+                .clone()
+                .oneshot(
+                    Request::get(&bad_nonce_uri)
+                        .header(header::COOKIE, format!("bff_oidc_pkce={pkce_e3}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r_bad_nonce.status(), StatusCode::UNAUTHORIZED);
+            let bad_nonce_json: Value =
+                serde_json::from_slice(&to_bytes(r_bad_nonce.into_body(), 1024).await.unwrap())
+                    .unwrap();
+            assert_eq!(bad_nonce_json["refusal"], "not-authenticated");
+        }
+
+        // M1 + L5: Secure OIDC flow uses `__Host-bff_oidc_pkce` cookie and sanitizes control-char
+        // open-redirect payloads (`/%09/evil.example`, `/%00/...`, `/%7F/...`, `/\...`) to `/`.
+        let resolved_secure = bff.resolve_portal("buyer-bff", &edge).unwrap();
+        let mut upstreams_secure = BTreeMap::new();
+        upstreams_secure.insert("alpha".to_owned(), "http://127.0.0.1:9".to_owned());
+        upstreams_secure.insert("beta".to_owned(), "http://127.0.0.1:9".to_owned());
+        let secure_app = bff_router(
+            BffState::new(
+                resolved_secure,
+                upstreams_secure,
+                Duration::from_secs(2),
+                &edge,
+                JwtVerifierConfig {
+                    algorithm: Algorithm::HS256,
+                    key_source: JwtKeySource::Static(DecodingKey::from_secret(secret.as_bytes())),
+                    issuer: None,
+                    audience: None,
+                    role_claim: "role".to_owned(),
+                },
+                Arc::new(InMemorySessionBackend::new()),
+                None,
+                BffRuntimeOptions {
+                    cookie_secure: true,
+                    session_max_ttl_secs: 1800,
+                    dev_auth_token_exchange: false,
+                    allowed_origins: Vec::new(),
+                    oidc: Some(OidcClientConfig {
+                        authorization_endpoint: format!("http://{idp_addr}/oauth/authorize"),
+                        token_endpoint: format!("http://{idp_addr}/oauth/token"),
+                        client_id: "portal-client".to_owned(),
+                        client_secret: "top-secret".to_owned(),
+                        redirect_uri: "https://portal.example.test/auth/callback".to_owned(),
+                        scopes: "openid email".to_owned(),
+                    }),
+                    static_dir: None,
+                },
+            )
+            .unwrap(),
+            httpkit::always_ready(),
+        );
+
+        for unsafe_return_to in [
+            "/%09/evil.example",
+            "/%00/evil.example",
+            "/%1F/evil.example",
+            "/%7F/evil.example",
+            "/%0D%0A/evil.example",
+            "/%5Cevil.example",
+            "//evil.example",
+            "https%3A%2F%2Fevil.example",
+        ] {
+            let r_login_m1 = secure_app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/auth/login?return_to={unsafe_return_to}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r_login_m1.status(), StatusCode::FOUND);
+            let (host_pkce_val, raw_pkce_cookie) =
+                parse_set_cookie_pair(&r_login_m1, "__Host-bff_oidc_pkce")
+                    .expect("missing __Host-bff_oidc_pkce cookie");
+            assert!(raw_pkce_cookie.contains("Secure"));
+            assert!(raw_pkce_cookie.contains("HttpOnly"));
+            assert!(raw_pkce_cookie.contains("Path=/"));
+
+            let qs_m1 = r_login_m1
+                .headers()
+                .get(header::LOCATION)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .split_once('?')
+                .unwrap()
+                .1;
+            let state_m1 = query_param(qs_m1, "state").unwrap();
+            let nonce_m1 = query_param(qs_m1, "nonce").unwrap();
+
+            let cb_m1 = format!(
+                "/auth/callback?code={}&state={}",
+                percent_encode(&format!("code:{nonce_m1}")),
+                percent_encode(&state_m1),
+            );
+            let r_cb_m1 = secure_app
+                .clone()
+                .oneshot(
+                    Request::get(&cb_m1)
+                        .header(
+                            header::COOKIE,
+                            format!("__Host-bff_oidc_pkce={host_pkce_val}"),
+                        )
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                r_cb_m1.status(),
+                StatusCode::FOUND,
+                "payload: {unsafe_return_to}"
+            );
+            assert_eq!(
+                r_cb_m1.headers().get(header::LOCATION).unwrap(),
+                "/",
+                "unsafe return_to must fall back to '/': {unsafe_return_to}"
+            );
+        }
+
+        // Valid relative path with query string is preserved cleanly across OIDC login -> callback
+        let r_login_valid = secure_app
+            .clone()
+            .oneshot(
+                Request::get("/auth/login?return_to=%2Fentries%2F42%3Ftab%3Dsummary")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let (valid_pkce, _) =
+            parse_set_cookie_pair(&r_login_valid, "__Host-bff_oidc_pkce").unwrap();
+        let qs_valid = r_login_valid
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split_once('?')
+            .unwrap()
+            .1;
+        let cb_valid = format!(
+            "/auth/callback?code={}&state={}",
+            percent_encode(&format!("code:{}", query_param(qs_valid, "nonce").unwrap())),
+            percent_encode(&query_param(qs_valid, "state").unwrap()),
+        );
+        let r_cb_valid = secure_app
+            .oneshot(
+                Request::get(&cb_valid)
+                    .header(header::COOKIE, format!("__Host-bff_oidc_pkce={valid_pkce}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_cb_valid.status(), StatusCode::FOUND);
+        assert_eq!(
+            r_cb_valid.headers().get(header::LOCATION).unwrap(),
+            "/entries/42?tab=summary"
+        );
     }
 
     #[tokio::test]
@@ -2259,7 +2718,7 @@ portals:
         .unwrap();
         let app = bff_router(state, httpkit::always_ready());
 
-        // Exact JS asset
+        // Exact JS asset -> nosniff, no forced no-cache
         let r_js = app
             .clone()
             .oneshot(Request::get("/assets/main.js").body(Body::empty()).unwrap())
@@ -2270,18 +2729,74 @@ portals:
             r_js.headers().get(header::CONTENT_TYPE).unwrap(),
             "text/javascript; charset=utf-8"
         );
-
-        // Extensionless client route -> index.html fallback
-        let r_spa = app
-            .clone()
-            .oneshot(Request::get("/entries/42").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(r_spa.status(), StatusCode::OK);
         assert_eq!(
-            r_spa.headers().get(header::CONTENT_TYPE).unwrap(),
-            "text/html; charset=utf-8"
+            r_js.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
         );
+        assert!(r_js.headers().get(header::CACHE_CONTROL).is_none());
+
+        // Direct `/` and extensionless client route -> index.html with nosniff + Cache-Control: no-cache
+        for spa_route in ["/", "/entries/42"] {
+            let r_spa = app
+                .clone()
+                .oneshot(Request::get(spa_route).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(r_spa.status(), StatusCode::OK);
+            assert_eq!(
+                r_spa.headers().get(header::CONTENT_TYPE).unwrap(),
+                "text/html; charset=utf-8"
+            );
+            assert_eq!(
+                r_spa.headers().get("x-content-type-options").unwrap(),
+                "nosniff"
+            );
+            assert_eq!(
+                r_spa.headers().get(header::CACHE_CONTROL).unwrap(),
+                "no-cache"
+            );
+        }
+
+        // E9: Symlink inside STATIC_DIR pointing to an external file -> 404 without leaking secret
+        #[cfg(unix)]
+        {
+            let outside_file = std::env::temp_dir().join(format!(
+                "edgekit-outside-secret-{}",
+                random_token_256().unwrap()
+            ));
+            std::fs::write(&outside_file, "EXTERNAL_SECRET_PAYLOAD").unwrap();
+            std::os::unix::fs::symlink(&outside_file, tmp_dir.join("assets/leak.txt")).unwrap();
+            std::os::unix::fs::symlink(&outside_file, tmp_dir.join("escape_link")).unwrap();
+
+            let r_symlink = app
+                .clone()
+                .oneshot(
+                    Request::get("/assets/leak.txt")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r_symlink.status(), StatusCode::NOT_FOUND);
+            let symlink_body = to_bytes(r_symlink.into_body(), 4096).await.unwrap();
+            assert!(
+                !String::from_utf8_lossy(&symlink_body).contains("EXTERNAL_SECRET_PAYLOAD"),
+                "symlink target outside STATIC_DIR must never be exposed"
+            );
+
+            let r_extless_symlink = app
+                .clone()
+                .oneshot(Request::get("/escape_link").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let extless_body = to_bytes(r_extless_symlink.into_body(), 4096).await.unwrap();
+            assert!(
+                !String::from_utf8_lossy(&extless_body).contains("EXTERNAL_SECRET_PAYLOAD"),
+                "extensionless symlink target outside STATIC_DIR must never be exposed"
+            );
+
+            let _ = std::fs::remove_file(&outside_file);
+        }
 
         // Missing asset with extension -> 404 (no HTML MIME confusion)
         let r_missing_js = app

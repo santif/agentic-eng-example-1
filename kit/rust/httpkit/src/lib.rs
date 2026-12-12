@@ -113,7 +113,8 @@ pub fn parse_json_body<T: DeserializeOwned>(
 }
 
 /// Decodes an optional URL query string (`a=1&b=hello%20world`) into a map of raw string values,
-/// returning uniform `400 {"refusal": "request-unreadable"}` JSON on invalid percent-encoding.
+/// returning uniform `400 {"refusal": "request-unreadable"}` JSON on invalid percent-encoding,
+/// invalid UTF-8, or embedded NUL (`0x00` / `%00`) bytes.
 #[allow(clippy::result_large_err)]
 pub fn parse_query_params(
     raw_query: Option<&str>,
@@ -162,6 +163,9 @@ fn percent_decode_query_component(input: &str) -> Option<String> {
                 idx += 1;
             }
         }
+    }
+    if out.contains(&0) {
+        return None;
     }
     String::from_utf8(out).ok()
 }
@@ -323,6 +327,31 @@ mod tests {
 
         let ok = parse_json_body::<Sample>(&h, &Bytes::from_static(b"{\"count\":3}")).unwrap();
         assert_eq!(ok, Sample { count: 3 });
+    }
+
+    #[tokio::test]
+    async fn parse_query_params_rejects_nul_bytes_and_malformed_percent_escapes() {
+        let ok = parse_query_params(Some("limit=10&q=fresh+fruit%20mix")).unwrap();
+        assert_eq!(ok.get("limit").map(String::as_str), Some("10"));
+        assert_eq!(ok.get("q").map(String::as_str), Some("fresh fruit mix"));
+
+        for bad in [
+            "q=abc%00def",
+            "q%00=abc",
+            "q=abc\0def",
+            "cursor=%FF%FE",
+            "q=%2",
+            "q=%ZZ",
+        ] {
+            let err_resp = parse_query_params(Some(bad)).expect_err(bad);
+            assert_eq!(err_resp.status(), StatusCode::BAD_REQUEST, "input: {bad}");
+            let bytes = to_bytes(err_resp.into_body(), 1024).await.unwrap();
+            assert_eq!(
+                bytes.as_ref(),
+                br#"{"refusal":"request-unreadable"}"#,
+                "input: {bad}"
+            );
+        }
     }
 
     #[tokio::test]

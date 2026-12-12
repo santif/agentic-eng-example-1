@@ -3427,6 +3427,65 @@ async fn paginated_read_queries_enforce_visibility_filters_sorts_cursor_continua
         .map(|s| s["order_number"].as_str().unwrap())
         .collect();
     assert_eq!(c2_nums, vec!["O-1002"]);
+
+    // Percent-encoded NUL (`%00`) in query string returns 400 request-unreadable on all 4 routes
+    // (after 401 requester-not-identified), and usize::MAX cursor returns 422 cursor-invalid.
+    for (route, role_hdr) in [
+        ("/ordering/catalogue", ("x-customer-id", "CUST-1")),
+        ("/ordering/products", ("x-merchandiser-id", "M-1")),
+        ("/ordering/orders", ("x-customer-id", "CUST-1")),
+        ("/shipping/shipments", ("x-carrier-id", "CARR-1")),
+    ] {
+        let (st_unauth, b_unauth) = shop
+            .http(Method::GET, &format!("{route}?q=bad%00"), &[], None)
+            .await;
+        assert_eq!(st_unauth, StatusCode::UNAUTHORIZED, "route: {route}");
+        assert_eq!(b_unauth["refusal"], "requester-not-identified");
+
+        let (st_nul, b_nul) = shop
+            .http(Method::GET, &format!("{route}?q=bad%00"), &[role_hdr], None)
+            .await;
+        assert_eq!(st_nul, StatusCode::BAD_REQUEST, "route: {route}");
+        assert_eq!(b_nul["refusal"], "request-unreadable");
+
+        let (st_ovf, b_ovf) = shop
+            .http(
+                Method::GET,
+                &format!("{route}?cursor=YzE7MTg0NDY3NDQwNzM3MDk1NTE2MTU6Ow"),
+                &[role_hdr],
+                None,
+            )
+            .await;
+        assert_eq!(st_ovf, StatusCode::UNPROCESSABLE_ENTITY, "route: {route}");
+        assert_eq!(b_ovf["refusal"], "cursor-invalid");
+    }
+
+    // Literal SQL LIKE wildcards (`%`, `_`, `\`) in `q` do not match unrelated records.
+    for (route, role_hdr, key) in [
+        (
+            "/ordering/catalogue?q=%25",
+            ("x-customer-id", "CUST-1"),
+            "products",
+        ),
+        (
+            "/ordering/orders?q=_",
+            ("x-customer-id", "CUST-1"),
+            "orders",
+        ),
+        (
+            "/shipping/shipments?q=%5C",
+            ("x-carrier-id", "CARR-1"),
+            "shipments",
+        ),
+    ] {
+        let (st_wild, b_wild) = shop.http(Method::GET, route, &[role_hdr], None).await;
+        assert_eq!(st_wild, StatusCode::OK, "route: {route}");
+        assert_eq!(
+            b_wild[key].as_array().unwrap().len(),
+            0,
+            "wildcard search must match literally on {route}"
+        );
+    }
 }
 
 #[tokio::test]

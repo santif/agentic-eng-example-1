@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering as CmpOrdering;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 
 use crate::order::{Order, OrderStage};
 use crate::types::{OfferStatus, PaymentDisplayStatus, Product, SellingMethod};
@@ -623,7 +623,8 @@ impl CustomerOrderCursorBoundary {
         match sort {
             CustomerOrderSort::PlacedAtDesc => {
                 let micros = sort_val.parse::<i64>().ok()?;
-                let placed_at = DateTime::from_timestamp_micros(micros)?;
+                let placed_at = DateTime::from_timestamp_micros(micros)
+                    .filter(|dt| (1..=9999).contains(&dt.year()))?;
                 Some(Self::PlacedAtDesc {
                     placed_at,
                     order_number: order_number.to_owned(),
@@ -888,7 +889,9 @@ fn parse_strict_iso_date(raw: &str) -> Option<NaiveDate> {
     {
         return None;
     }
-    NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()
+        .filter(|d| (1..=9999).contains(&d.year()))
 }
 
 /// Encodes netstring-framed cursor fields `"c1;<byte_len>:<utf8_val>;..."` as RFC 4648 §5
@@ -911,6 +914,9 @@ pub fn decode_cursor_fields(token: &str) -> Option<Vec<String>> {
     }
     let bytes = base64url_decode_nopad(token)?;
     let text = String::from_utf8(bytes).ok()?;
+    if text.contains('\0') {
+        return None;
+    }
     let mut rest = text.strip_prefix("c1;")?;
     let mut fields = Vec::new();
     while !rest.is_empty() {
@@ -922,18 +928,19 @@ pub fn decode_cursor_fields(token: &str) -> Option<Vec<String>> {
             return None;
         }
         let byte_len = len_str.parse::<usize>().ok()?;
-        if after_colon.len() < byte_len + 1 {
+        let end_with_sep = byte_len.checked_add(1)?;
+        if after_colon.len() < end_with_sep {
             return None;
         }
         if !after_colon.is_char_boundary(byte_len) {
             return None;
         }
-        let val = &after_colon[..byte_len];
-        if after_colon.as_bytes()[byte_len] != b';' {
+        let val = after_colon.get(..byte_len)?;
+        if after_colon.as_bytes().get(byte_len) != Some(&b';') {
             return None;
         }
         fields.push(val.to_owned());
-        rest = &after_colon[byte_len + 1..];
+        rest = after_colon.get(end_with_sep..)?;
     }
     if fields.is_empty() {
         return None;
@@ -1812,5 +1819,169 @@ mod tests {
             CustomerOrdersQuery::validate("C-1", None, None, Some("amount_desc"), None, None),
             Err(CustomerOrdersRefusal::SortOrderUnknown)
         );
+    }
+
+    #[test]
+    fn cursor_decoder_rejects_usize_max_overflow_nul_bytes_and_out_of_range_timestamps() {
+        // `c1;18446744073709551615:;` -> must return CursorInvalid without integer overflow panic.
+        let overflow_cursor = "YzE7MTg0NDY3NDQwNzM3MDk1NTE2MTU6Ow";
+        assert_eq!(decode_cursor_fields(overflow_cursor), None);
+        assert_eq!(
+            OfferedCatalogueQuery::validate(None, None, None, None, Some(overflow_cursor)),
+            Err(OfferedCatalogueRefusal::CursorInvalid)
+        );
+        assert_eq!(
+            CatalogueProductsQuery::validate(None, None, None, None, None, Some(overflow_cursor)),
+            Err(CatalogueProductsRefusal::CursorInvalid)
+        );
+        assert_eq!(
+            CustomerOrdersQuery::validate("C-1", None, None, None, None, Some(overflow_cursor)),
+            Err(CustomerOrdersRefusal::CursorInvalid)
+        );
+
+        // Embedded NUL byte inside cursor fields -> CursorInvalid.
+        let nul_cat_cursor =
+            encode_cursor_fields(&["uc014", "", "", "name_asc", "Pear\0X", "PEAR\0X"]);
+        assert_eq!(
+            OfferedCatalogueQuery::validate(None, None, None, None, Some(&nul_cat_cursor)),
+            Err(OfferedCatalogueRefusal::CursorInvalid)
+        );
+        let nul_ord_cursor = encode_cursor_fields(&[
+            "uc016",
+            "C-1",
+            "",
+            "",
+            "placed_at_desc",
+            "1775820000000000",
+            "O-1\0X",
+        ]);
+        assert_eq!(
+            CustomerOrdersQuery::validate("C-1", None, None, None, None, Some(&nul_ord_cursor)),
+            Err(CustomerOrdersRefusal::CursorInvalid)
+        );
+
+        // Year -5000 and year 0 timestamps / dates -> CursorInvalid (matches PostgreSQL year 1..=9999 bounds).
+        let neg_year_micros = Utc
+            .with_ymd_and_hms(-5000, 1, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp_micros()
+            .to_string();
+        let neg_year_cursor = encode_cursor_fields(&[
+            "uc016",
+            "C-1",
+            "",
+            "",
+            "placed_at_desc",
+            &neg_year_micros,
+            "O-1001",
+        ]);
+        assert_eq!(
+            CustomerOrdersQuery::validate("C-1", None, None, None, None, Some(&neg_year_cursor)),
+            Err(CustomerOrdersRefusal::CursorInvalid)
+        );
+
+        let zero_year_date_cursor = encode_cursor_fields(&[
+            "uc016",
+            "C-1",
+            "",
+            "",
+            "delivery_date_asc",
+            "0000-01-01",
+            "O-1001",
+        ]);
+        assert_eq!(
+            CustomerOrdersQuery::validate(
+                "C-1",
+                None,
+                None,
+                Some("delivery_date_asc"),
+                None,
+                Some(&zero_year_date_cursor),
+            ),
+            Err(CustomerOrdersRefusal::CursorInvalid)
+        );
+    }
+
+    #[test]
+    fn search_treats_percent_underscore_and_backslash_as_literals_in_catalogue_and_orders() {
+        let products = vec![
+            sample_product(
+                "OIL-100",
+                "100% Pure_Olive\\Oil",
+                SellingMethod::Unit,
+                750,
+                OfferStatus::OnOffer,
+            ),
+            sample_product(
+                "OIL-200",
+                "1000 PureXOlive/Oil",
+                SellingMethod::Unit,
+                750,
+                OfferStatus::OnOffer,
+            ),
+        ];
+
+        for literal in ["100%", "pure_olive", "olive\\oil"] {
+            let q14 =
+                OfferedCatalogueQuery::validate(Some(literal), None, None, None, None).unwrap();
+            let r14 = browse_offered_catalogue(&products, &q14);
+            assert_eq!(
+                r14.items
+                    .iter()
+                    .map(|p| p.code.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["OIL-100"],
+                "literal: {literal}"
+            );
+
+            let q15 = CatalogueProductsQuery::validate(Some(literal), None, None, None, None, None)
+                .unwrap();
+            let r15 = list_catalogue_products(&products, &q15);
+            assert_eq!(
+                r15.items
+                    .iter()
+                    .map(|p| p.code.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["OIL-100"],
+                "literal: {literal}"
+            );
+        }
+
+        let placed = Utc.with_ymd_and_hms(2026, 4, 10, 10, 0, 0).unwrap();
+        let cutoff = Utc.with_ymd_and_hms(2026, 4, 11, 19, 0, 0).unwrap();
+        let d = NaiveDate::from_ymd_opt(2026, 4, 12).unwrap();
+        let orders = vec![
+            sample_order(
+                "O-100_A%1\\Z",
+                "C-1",
+                OrderStage::AwaitingPayment,
+                placed,
+                d,
+                cutoff,
+                PaymentDisplayStatus::Open,
+            ),
+            sample_order(
+                "O-100XA99/Z",
+                "C-1",
+                OrderStage::AwaitingPayment,
+                placed,
+                d,
+                cutoff,
+                PaymentDisplayStatus::Open,
+            ),
+        ];
+        for literal in ["_a", "%1", "\\z"] {
+            let q16 = CustomerOrdersQuery::validate("C-1", Some(literal), None, None, None, None)
+                .unwrap();
+            let r16 = list_customer_orders(&orders, &q16, placed);
+            assert_eq!(
+                r16.items
+                    .iter()
+                    .map(|o| o.order_number.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["O-100_A%1\\Z"],
+                "literal: {literal}"
+            );
+        }
     }
 }

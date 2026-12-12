@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering as CmpOrdering;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 
 use crate::shipment::{DeliveryAddress, FailureReason, Shipment, ShipmentStage};
 
@@ -188,7 +188,8 @@ impl CarrierShipmentCursorBoundary {
             CarrierShipmentSort::DeliveryDateAsc => {
                 let delivery_date = parse_strict_iso_date(sort_val_1)?;
                 let cutoff_micros = sort_val_2.parse::<i64>().ok()?;
-                let order_cut_off = DateTime::from_timestamp_micros(cutoff_micros)?;
+                let order_cut_off = DateTime::from_timestamp_micros(cutoff_micros)
+                    .filter(|dt| (1..=9999).contains(&dt.year()))?;
                 Some(Self::DeliveryDateAsc {
                     delivery_date,
                     order_cut_off,
@@ -525,7 +526,9 @@ pub fn parse_strict_iso_date(raw: &str) -> Option<NaiveDate> {
     {
         return None;
     }
-    NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()
+        .filter(|d| (1..=9999).contains(&d.year()))
 }
 
 pub fn encode_cursor_fields(fields: &[&str]) -> String {
@@ -545,6 +548,9 @@ pub fn decode_cursor_fields(token: &str) -> Option<Vec<String>> {
     }
     let bytes = base64url_decode_nopad(token)?;
     let text = String::from_utf8(bytes).ok()?;
+    if text.contains('\0') {
+        return None;
+    }
     let mut rest = text.strip_prefix("c1;")?;
     let mut fields = Vec::new();
     while !rest.is_empty() {
@@ -556,18 +562,19 @@ pub fn decode_cursor_fields(token: &str) -> Option<Vec<String>> {
             return None;
         }
         let byte_len = len_str.parse::<usize>().ok()?;
-        if after_colon.len() < byte_len + 1 {
+        let end_with_sep = byte_len.checked_add(1)?;
+        if after_colon.len() < end_with_sep {
             return None;
         }
         if !after_colon.is_char_boundary(byte_len) {
             return None;
         }
-        let val = &after_colon[..byte_len];
-        if after_colon.as_bytes()[byte_len] != b';' {
+        let val = after_colon.get(..byte_len)?;
+        if after_colon.as_bytes().get(byte_len) != Some(&b';') {
             return None;
         }
         fields.push(val.to_owned());
-        rest = &after_colon[byte_len + 1..];
+        rest = after_colon.get(end_with_sep..)?;
     }
     if fields.is_empty() {
         return None;
@@ -1096,9 +1103,12 @@ mod tests {
     // --- BR-SHP-017 (8 rows) ---
     #[test]
     fn br_shp_017_row_1_default_delivery_date_asc_breaks_ties_by_cutoff_and_order_number() {
+        let t_early = Utc.with_ymd_and_hms(2026, 4, 11, 18, 0, 0).unwrap();
         let t = Utc.with_ymd_and_hms(2026, 4, 11, 19, 0, 0).unwrap();
         let d12 = NaiveDate::from_ymd_opt(2026, 4, 12).unwrap();
         let d13 = NaiveDate::from_ymd_opt(2026, 4, 13).unwrap();
+
+        // Equal cut-off on same delivery date -> tie broken by ascending lexicographical order_number.
         let shipments = vec![
             sample_shipment(
                 "O-1009",
@@ -1127,6 +1137,38 @@ mod tests {
         let res = list_carrier_shipments(&shipments, &q);
         let nums: Vec<&str> = res.items.iter().map(|s| s.order_number.as_str()).collect();
         assert_eq!(nums, vec!["O-1003", "O-1009", "O-1001"]);
+
+        // Distinct cut-offs on same delivery date -> earlier cut-off wins before order_number tie-break.
+        let shipments_by_cutoff = vec![
+            sample_shipment(
+                "O-1009",
+                d12,
+                t_early,
+                "SW1A 1AA",
+                ShipmentStage::Picked { picked_at: t },
+            ),
+            sample_shipment(
+                "O-1003",
+                d12,
+                t,
+                "SW1A 1AA",
+                ShipmentStage::Picked { picked_at: t },
+            ),
+            sample_shipment(
+                "O-1001",
+                d13,
+                t_early,
+                "SW1A 1AA",
+                ShipmentStage::Picked { picked_at: t },
+            ),
+        ];
+        let res_cutoff = list_carrier_shipments(&shipments_by_cutoff, &q);
+        let nums_cutoff: Vec<&str> = res_cutoff
+            .items
+            .iter()
+            .map(|s| s.order_number.as_str())
+            .collect();
+        assert_eq!(nums_cutoff, vec!["O-1009", "O-1003", "O-1001"]);
     }
 
     #[test]
@@ -1334,5 +1376,144 @@ mod tests {
             CarrierShipmentsQuery::validate("CARR-1", None, None, None, Some("latest"), None, None),
             Err(CarrierShipmentsRefusal::SortOrderUnknown)
         );
+    }
+
+    #[test]
+    fn cursor_decoder_rejects_usize_max_overflow_nul_bytes_and_out_of_range_timestamps() {
+        let overflow_cursor = "YzE7MTg0NDY3NDQwNzM3MDk1NTE2MTU6Ow";
+        assert_eq!(decode_cursor_fields(overflow_cursor), None);
+        assert_eq!(
+            CarrierShipmentsQuery::validate(
+                "CARR-1",
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(overflow_cursor),
+            ),
+            Err(CarrierShipmentsRefusal::CursorInvalid)
+        );
+
+        let nul_cursor = encode_cursor_fields(&[
+            "uc017",
+            "CARR-1",
+            "",
+            "",
+            "",
+            "delivery_date_asc",
+            "2026-04-12",
+            "1775934000000000",
+            "O-1001\0X",
+        ]);
+        assert_eq!(
+            CarrierShipmentsQuery::validate(
+                "CARR-1",
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(&nul_cursor),
+            ),
+            Err(CarrierShipmentsRefusal::CursorInvalid)
+        );
+
+        let neg_year_micros = Utc
+            .with_ymd_and_hms(-5000, 1, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp_micros()
+            .to_string();
+        let neg_year_cursor = encode_cursor_fields(&[
+            "uc017",
+            "CARR-1",
+            "",
+            "",
+            "",
+            "delivery_date_asc",
+            "2026-04-12",
+            &neg_year_micros,
+            "O-1001",
+        ]);
+        assert_eq!(
+            CarrierShipmentsQuery::validate(
+                "CARR-1",
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(&neg_year_cursor),
+            ),
+            Err(CarrierShipmentsRefusal::CursorInvalid)
+        );
+
+        assert_eq!(
+            CarrierShipmentsQuery::validate(
+                "CARR-1",
+                None,
+                None,
+                Some("0000-01-01"),
+                None,
+                None,
+                None,
+            ),
+            Err(CarrierShipmentsRefusal::DeliveryDateInvalid)
+        );
+    }
+
+    #[test]
+    fn search_treats_percent_underscore_and_backslash_as_literals_in_shipments() {
+        let t = Utc.with_ymd_and_hms(2026, 4, 11, 19, 0, 0).unwrap();
+        let d = NaiveDate::from_ymd_opt(2026, 4, 12).unwrap();
+        let shipments = vec![
+            sample_shipment(
+                "O-100_A",
+                d,
+                t,
+                "SW1% 1\\A",
+                ShipmentStage::Dispatched {
+                    picked_at: t,
+                    carrier_id: "CARR-1".to_owned(),
+                    tracking_number: "TRK_50%\\9".to_owned(),
+                    handed_over_at: t,
+                    dispatch_recorded_at: t,
+                },
+            ),
+            sample_shipment(
+                "O-100XA",
+                d,
+                t,
+                "SW19 1/A",
+                ShipmentStage::Dispatched {
+                    picked_at: t,
+                    carrier_id: "CARR-1".to_owned(),
+                    tracking_number: "TRKX509/9".to_owned(),
+                    handed_over_at: t,
+                    dispatch_recorded_at: t,
+                },
+            ),
+        ];
+        for literal in ["_a", "sw1%", "1\\a", "trk_50%", "%\\9"] {
+            let q = CarrierShipmentsQuery::validate(
+                "CARR-1",
+                Some(literal),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let res = list_carrier_shipments(&shipments, &q);
+            assert_eq!(
+                res.items
+                    .iter()
+                    .map(|s| s.order_number.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["O-100_A"],
+                "literal: {literal}"
+            );
+        }
     }
 }
