@@ -98,6 +98,9 @@ importers:
       msw:
         specifier: ^2.7.5
         version: 2.15.0(@types/node@22.20.8)(typescript@5.9.3)
+      playwright-core:
+        specifier: ^1.52.0
+        version: 1.66.0
       vitest-axe:
         specifier: ^0.1.0
         version: 0.1.0(vitest@3.2.7(@types/node@22.20.8)(jsdom@26.1.0)(msw@2.15.0(@types/node@22.20.8)(typescript@5.9.3))(yaml@2.9.1))
@@ -1370,6 +1373,11 @@ packages:
   picomatch@4.0.7:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
+
+  playwright-core@1.66.0:
+    resolution: {integrity: sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   postcss@8.5.35:
     resolution: {integrity: sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==}
@@ -2722,6 +2730,8 @@ snapshots:
   picocolors@1.1.1: {}
 
   picomatch@4.0.7: {}
+
+  playwright-core@1.66.0: {}
 
   postcss@8.5.35:
     dependencies:

@@ -54,6 +54,10 @@ pub struct BffSessionPolicy {
     pub secure_cookie_name: String,
     pub insecure_cookie_name: String,
     pub pkce_cookie_name: String,
+    #[serde(default)]
+    pub secure_pkce_cookie_name: Option<String>,
+    #[serde(default)]
+    pub insecure_pkce_cookie_name: Option<String>,
     pub csrf_header: String,
     pub redis_key_prefix: String,
     pub rate_limit_key_prefix: String,
@@ -552,6 +556,16 @@ impl BffState {
     }
 
     fn pkce_cookie_name(&self) -> String {
+        if self.options.cookie_secure
+            && let Some(explicit) = &self.portal.session.secure_pkce_cookie_name
+        {
+            return explicit.clone();
+        }
+        if !self.options.cookie_secure
+            && let Some(explicit) = &self.portal.session.insecure_pkce_cookie_name
+        {
+            return explicit.clone();
+        }
         let base = self
             .portal
             .session
@@ -847,9 +861,9 @@ async fn handle_auth_callback(state: &BffState, req: Request) -> Response {
     let clear_pkce_cookie = build_clear_cookie(&pkce_cookie_name, state.options.cookie_secure);
 
     let mut resp = StatusCode::FOUND.into_response();
-    if let Ok(loc) = HeaderValue::from_str(&handshake.return_to) {
-        resp.headers_mut().insert(header::LOCATION, loc);
-    }
+    let loc = HeaderValue::from_str(&handshake.return_to)
+        .unwrap_or_else(|_| HeaderValue::from_static("/"));
+    resp.headers_mut().insert(header::LOCATION, loc);
     if let Ok(c1) = HeaderValue::from_str(&session_cookie) {
         resp.headers_mut().append(header::SET_COOKIE, c1);
     }
@@ -1570,13 +1584,16 @@ fn is_safe_relative_return_to(target: &str) -> bool {
     if bytes.first() != Some(&b'/') {
         return false;
     }
-    if matches!(bytes.get(1), Some(b'/' | b'\\')) {
+    if matches!(bytes.get(1), Some(b'/' | b'\\' | b' ')) {
         return false;
     }
-    if bytes.iter().any(|&b| b < 0x20 || b == 0x7F || b == b'\\') {
+    if bytes
+        .iter()
+        .any(|&b| !(0x20..=0x7E).contains(&b) || b == b'\\')
+    {
         return false;
     }
-    !target.chars().any(char::is_control)
+    HeaderValue::from_str(target).is_ok()
 }
 
 fn query_param(query: &str, key: &str) -> Option<String> {
@@ -2572,6 +2589,8 @@ portals:
             "/%7F/evil.example",
             "/%0D%0A/evil.example",
             "/%5Cevil.example",
+            "/%20/evil.example",
+            "/caf%C3%A9",
             "//evil.example",
             "https%3A%2F%2Fevil.example",
         ] {

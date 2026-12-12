@@ -11,6 +11,7 @@ use walkdir::WalkDir;
 use crate::attest;
 use crate::config::WorkspacePaths;
 use crate::frontmatter::FieldValue;
+use crate::gherkin;
 use crate::markdown;
 use crate::okf;
 use crate::web_common::{
@@ -47,7 +48,6 @@ pub struct TraceReport {
     pub rust_modules_scanned: usize,
     pub web_modules_scanned: usize,
     pub web_feature_files_scanned: usize,
-    pub web_no_http_scenarios: Vec<String>,
     pub e2e_files_scanned: usize,
     pub race_files_scanned: usize,
     pub acceptance_files_scanned: usize,
@@ -95,10 +95,13 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
     let mut rust_modules_scanned = 0usize;
     let mut web_modules_scanned = 0usize;
     let mut web_feature_files_scanned = 0usize;
-    let mut web_no_http_scenarios = Vec::new();
     let mut e2e_files_scanned = 0usize;
     let mut race_files_scanned = 0usize;
     let mut acceptance_files_scanned = 0usize;
+    let gherkin_linter = gherkin::GherkinPurityLinter::new();
+    let wire_snake_fields = collect_contract_wire_snake_fields(ws)?;
+    let mut acceptance_features: Vec<(String, BTreeSet<String>, gherkin::ParsedFeature)> =
+        Vec::new();
 
     // 1. Scan contracts/ YAML specs for x-spec-use-case / use_case / x-spec-rules / x-spec-id
     if let Some(contracts_dir) = ws.contracts_dir()
@@ -198,10 +201,17 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
                 let rel = rel_display(&ws.root, &path);
                 let declared =
                     scan_tag_header(&path, &rel, "# Design:", false, &defined.all, &mut errors)?;
-                for id in declared {
-                    if let Some(entry) = coverage.get_mut(&id) {
+                for id in &declared {
+                    if let Some(entry) = coverage.get_mut(id) {
                         push_unique(&mut entry.acceptance_tests, &rel);
                     }
+                }
+                let content = fs::read_to_string(&path)?;
+                if let Some(parsed) =
+                    gherkin_linter.lint_feature(&content, &rel, &wire_snake_fields, &mut errors)
+                {
+                    let id_set: BTreeSet<String> = declared.into_iter().collect();
+                    acceptance_features.push((rel, id_set, parsed));
                 }
             }
         }
@@ -213,10 +223,12 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
             ws,
             &web_dir,
             &defined.all,
+            &gherkin_linter,
+            &wire_snake_fields,
+            &acceptance_features,
             &mut coverage,
             &mut web_modules_scanned,
             &mut web_feature_files_scanned,
-            &mut web_no_http_scenarios,
             &mut errors,
         )?;
     }
@@ -354,7 +366,6 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
         rust_modules_scanned,
         web_modules_scanned,
         web_feature_files_scanned,
-        web_no_http_scenarios,
         e2e_files_scanned,
         race_files_scanned,
         acceptance_files_scanned,
@@ -409,15 +420,41 @@ fn collect_web_feature_files(root: &Path) -> Vec<PathBuf> {
     out
 }
 
+struct WebCodeModuleRecord {
+    path: PathBuf,
+    is_test: bool,
+    runs_axe_test: bool,
+    runs_contract_server_test: bool,
+    declared_ids: Vec<String>,
+}
+
+fn is_forbidden_steps_code_file(rel: &str) -> bool {
+    let fname = rel.rsplit('/').next().unwrap_or(rel);
+    [
+        ".steps.ts",
+        ".steps.tsx",
+        ".steps.js",
+        ".steps.jsx",
+        ".steps.mts",
+        ".steps.mjs",
+        ".steps.cts",
+        ".steps.cjs",
+    ]
+    .iter()
+    .any(|suffix| fname.ends_with(suffix))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_web_traceability(
     ws: &WorkspacePaths,
     web_dir: &Path,
     known_ids: &BTreeSet<String>,
+    gherkin_linter: &gherkin::GherkinPurityLinter,
+    wire_snake_fields: &BTreeSet<String>,
+    acceptance_features: &[(String, BTreeSet<String>, gherkin::ParsedFeature)],
     coverage: &mut BTreeMap<String, SpecCoverage>,
     web_modules_scanned: &mut usize,
     web_feature_files_scanned: &mut usize,
-    web_no_http_scenarios: &mut Vec<String>,
     errors: &mut Vec<String>,
 ) -> Result<()> {
     let web_rel = rel_display(&ws.root, web_dir);
@@ -453,10 +490,15 @@ fn check_web_traceability(
     }
 
     let testing_pkg = ws.project.web.testing_package.as_str();
+    let bff_portal_use_cases = collect_bff_portal_use_cases(ws, known_ids)?;
     let raw_mock_response_re = Regex::new(
         r"(?s)(?:\bHttpResponse\s*\.|\bnew\s+HttpResponse\s*\(|\bResponse\s*\.\s*json\s*\(|\bnew\s+Response\s*\()",
     )
     .expect("valid raw mock response regex");
+    let browser_route_mock_re = Regex::new(
+        r"(?s)(?:\b(?:page|context|browserContext)\s*\.\s*(?:route|routeFromHAR)\s*\(|\broute\s*\.\s*(?:fulfill|abort|fallback)\s*\()",
+    )
+    .expect("valid browser route mock regex");
     let module_mock_re =
         Regex::new(r"(?s)\b(?:vi|jest)\s*\.\s*(?:mock|doMock)\s*\(").expect("valid module mock");
     let global_http_override_re = Regex::new(
@@ -501,28 +543,51 @@ fn check_web_traceability(
         r"(?:\b(?:test|it|describe|Scenario|Feature)\s*(?:\.\s*(?:concurrent|sequential|each)\b(?:\s*\([^)]*\))?)*\s*\.\s*(?:skip|skipIf|todo|only|fails)\b|\b(?:test|it|describe)\s*\.\s*runIf\s*\(\s*(?:false|0|!true)\s*\)|\.\s*skip\s*\(|\b(?:xit|xtest|xdescribe|fit|ftest|fdescribe)\s*\()",
     )
     .expect("valid skipped test regex");
-    let local_feature_stub_re = Regex::new(
-        r"\b(?:function\s+(?:loadFeature|defineFeature|describeFeature)\b|(?:const|let|var)\s+(?:loadFeature|defineFeature|describeFeature)\b)",
+    let local_harness_stub_re = Regex::new(
+        r"\b(?:function\s+(?:loadFeature|loadFeatureSpec|defineFeature|describeFeature|createContractTestServer|withContractTest)\b|(?:const|let|var)\s+(?:loadFeature|loadFeatureSpec|defineFeature|describeFeature|createContractTestServer|withContractTest)\b)",
     )
-    .expect("valid local feature stub regex");
-    let masked_call_with_lit_re = Regex::new(r"\b([A-Za-z0-9_$.]+)\s*\(\s*__SPECLIT_(\d+)__")
-        .expect("valid masked call with literal regex");
+    .expect("valid local harness stub regex");
+    let active_vitest_call_re =
+        Regex::new(r"\b(?:it|test)\s*(?:<[^>]*>)?\s*\(").expect("valid active vitest call regex");
+    let axe_call_re = Regex::new(r"\b(?:expectNoAxeViolations|runAxe|axe)\s*\(")
+        .expect("valid axe invocation regex");
     let create_el_re = Regex::new(r"\b(?:(?:React\s*\.\s*)?createElement|jsx(?:s|DEV)?)\s*\(")
         .expect("valid createElement/jsx regex");
     let entrypoint_rules = EntrypointRegexes::new();
 
+    let is_testing_harness_export = |name: &str| {
+        matches!(
+            name,
+            "loadFeature"
+                | "loadFeatureSpec"
+                | "defineFeature"
+                | "describeFeature"
+                | "createContractTestServer"
+                | "withContractTest"
+        )
+    };
+
     // 1. Scan all JS/TS modules under web_dir
-    let mut web_ts_records: Vec<(PathBuf, bool, Vec<String>)> = Vec::new();
+    let mut web_ts_records: Vec<WebCodeModuleRecord> = Vec::new();
     for path in collect_web_code_files(web_dir) {
         let rel = rel_display(&ws.root, &path);
         if rel.ends_with(".d.ts") {
             continue;
         }
         *web_modules_scanned += 1;
+        let is_forbidden_steps = is_forbidden_steps_code_file(&rel);
+        if is_forbidden_steps {
+            errors.push(format!(
+                "trace: {rel}: persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root; keep '.feature' files as pure business/UX specifications, place deterministic contract/a11y tests in '*.test.ts(x)', and run real-browser verification via independent verifier sessions"
+            ));
+        }
+
         let is_test = is_web_test_file(&rel);
         let is_test_or_support = is_web_test_or_support_file(&rel);
         let content = fs::read_to_string(&path)?;
         let code_only = strip_js_comments_jsx_safe(&content);
+        let (masked_code, _) = mask_js_string_literals(&code_only);
+        let runtime_bindings = extract_runtime_value_bindings(&code_only);
         let declared = scan_web_implements_header(&content, &rel, known_ids, errors);
 
         for (line_no, spec) in extract_module_specifiers(&code_only, false, false) {
@@ -531,6 +596,22 @@ fn check_web_traceability(
                     "trace: {rel}:{line_no}: direct 'msw' import is forbidden under web_root; build mock HTTP handlers exclusively through '{testing_pkg}' contract-sample helpers"
                 ));
             }
+        }
+
+        let imports_harness_from_non_testing = runtime_bindings.iter().any(|(spec, exp, loc)| {
+            let from_testing = matches_clean_pkg_or_subpath(spec, testing_pkg);
+            !from_testing && (is_testing_harness_export(exp) || is_testing_harness_export(loc))
+        });
+        if local_harness_stub_re.is_match(&masked_code) || imports_harness_from_non_testing {
+            errors.push(format!(
+                "trace: {rel}: testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`, or legacy `loadFeature`/`defineFeature`/`describeFeature`) must be imported from '{testing_pkg}' rather than defined locally or imported from a stub module"
+            ));
+        }
+
+        if browser_route_mock_re.is_match(&masked_code) {
+            errors.push(format!(
+                "trace: {rel}: browser network interception (`page.route`, `context.route`, `routeFromHAR`, `route.fulfill`) is forbidden under web_root; browser verification must exercise the real BFF stack and deterministic unit tests must use '{testing_pkg}' contract-sample handlers"
+            ));
         }
 
         let has_disallowed_spy = spy_call_start_re.find_iter(&code_only).any(|m| {
@@ -579,11 +660,39 @@ fn check_web_traceability(
             ));
         }
 
+        let mut is_skipped_test = false;
+        let mut runs_axe_test = false;
+        let mut runs_contract_server_test = false;
+
         if is_test {
             if skipped_test_re.is_match(&code_only) {
+                is_skipped_test = true;
                 errors.push(format!(
                     "trace: {rel}: skipped/todo/only test modifiers are forbidden in web verification suites"
                 ));
+            }
+            if !is_forbidden_steps
+                && !is_skipped_test
+                && active_vitest_call_re.is_match(&masked_code)
+            {
+                runs_axe_test = axe_call_re.is_match(&masked_code);
+
+                let mut bound_server_callees: BTreeSet<String> = BTreeSet::new();
+                for (spec, exp, loc) in &runtime_bindings {
+                    if matches_clean_pkg_or_subpath(spec, testing_pkg) {
+                        if exp == "createContractTestServer" {
+                            bound_server_callees.insert(loc.clone());
+                        } else if exp == "*" {
+                            bound_server_callees.insert(format!("{loc}.createContractTestServer"));
+                        }
+                    }
+                }
+                runs_contract_server_test = bound_server_callees.iter().any(|callee| {
+                    let pat = format!(r"\b{}\s*\(", regex::escape(callee));
+                    Regex::new(&pat)
+                        .ok()
+                        .is_some_and(|re| re.is_match(&masked_code))
+                });
             }
         } else {
             for id in &declared {
@@ -592,7 +701,13 @@ fn check_web_traceability(
                 }
             }
         }
-        web_ts_records.push((path, is_test, declared));
+        web_ts_records.push(WebCodeModuleRecord {
+            path,
+            is_test,
+            runs_axe_test,
+            runs_contract_server_test,
+            declared_ids: declared,
+        });
     }
 
     if *web_modules_scanned == 0 {
@@ -605,6 +720,7 @@ fn check_web_traceability(
     let web_features = collect_web_feature_files(web_dir);
     let mut design_ids_by_dir: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
     let mut valid_feature_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut seen_web_features: Vec<(String, BTreeSet<String>, gherkin::ParsedFeature)> = Vec::new();
 
     for path in &web_features {
         *web_feature_files_scanned += 1;
@@ -632,8 +748,20 @@ fn check_web_traceability(
                 push_unique(&mut entry.web_features, &rel);
             }
         }
+        let declared_set: BTreeSet<String> = declared.iter().cloned().collect();
 
-        validate_web_gherkin_scenarios(&content, &rel, web_no_http_scenarios, errors);
+        if let Some(parsed) = gherkin_linter.lint_feature(&content, &rel, wire_snake_fields, errors)
+        {
+            check_duplicate_gherkin_scenarios(
+                &rel,
+                &declared_set,
+                &parsed,
+                acceptance_features,
+                &seen_web_features,
+                errors,
+            );
+            seen_web_features.push((rel.clone(), declared_set, parsed));
+        }
 
         let feature_dir = path.parent().unwrap_or(web_dir).to_path_buf();
         let dir_rel = rel_display(&ws.root, &feature_dir);
@@ -645,106 +773,11 @@ fn check_web_traceability(
             dir_entry.insert(id.clone());
         }
 
-        // Exact co-located sibling steps/test file `<stem>.steps.ts(x)` or `<stem>.test.ts(x)`
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        let feature_filename = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        let candidate_step_names = [
-            format!("{stem}.steps.ts"),
-            format!("{stem}.steps.tsx"),
-            format!("{stem}.test.ts"),
-            format!("{stem}.test.tsx"),
-        ];
-        let matched_step_path = candidate_step_names
-            .iter()
-            .map(|n| feature_dir.join(n))
-            .find(|p| p.is_file());
-
-        match matched_step_path {
-            None => {
-                errors.push(format!(
-                    "trace: web feature {rel} requires a co-located '{stem}.steps.ts(x)' or '{stem}.test.ts(x)' in {dir_rel}"
-                ));
-            }
-            Some(step_path) => {
-                let step_rel = rel_display(&ws.root, &step_path);
-                let step_src = fs::read_to_string(&step_path)?;
-                let step_code = strip_js_comments_jsx_safe(&step_src);
-                let (masked_step, step_literals) = mask_js_string_literals(&step_code);
-                let runtime_bindings = extract_runtime_value_bindings(&step_code);
-
-                let is_feature_loader_export = |name: &str| {
-                    matches!(name, "loadFeature" | "defineFeature" | "describeFeature")
-                };
-
-                let imports_loader_from_non_testing =
-                    runtime_bindings.iter().any(|(spec, exp, loc)| {
-                        let from_testing = matches_clean_pkg_or_subpath(spec, testing_pkg);
-                        !from_testing
-                            && (is_feature_loader_export(exp) || is_feature_loader_export(loc))
-                    });
-                if local_feature_stub_re.is_match(&masked_step) || imports_loader_from_non_testing {
-                    errors.push(format!(
-                        "trace: step/test file {step_rel} must import `loadFeature` from '{testing_pkg}' rather than defining or importing a local stub"
-                    ));
-                }
-
-                let mut bound_loader_callees: BTreeSet<String> = BTreeSet::new();
-                for (spec, exp, loc) in &runtime_bindings {
-                    if matches_clean_pkg_or_subpath(spec, testing_pkg) {
-                        if is_feature_loader_export(exp) {
-                            bound_loader_callees.insert(loc.clone());
-                        } else if exp == "*" {
-                            for fn_name in ["loadFeature", "defineFeature", "describeFeature"] {
-                                bound_loader_callees.insert(format!("{loc}.{fn_name}"));
-                            }
-                        }
-                    }
-                }
-
-                if bound_loader_callees.is_empty() {
-                    errors.push(format!(
-                        "trace: step/test file {step_rel} must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '{testing_pkg}' in executable code to bind contract golden samples"
-                    ));
-                }
-
-                let has_exact_feature_call = masked_call_with_lit_re
-                    .captures_iter(&masked_step)
-                    .any(|cap| {
-                        let callee = &cap[1];
-                        let valid_callee = if bound_loader_callees.is_empty() {
-                            is_feature_loader_export(callee)
-                        } else {
-                            bound_loader_callees.contains(callee)
-                        };
-                        valid_callee
-                            && cap[2]
-                                .parse::<usize>()
-                                .ok()
-                                .and_then(|idx| step_literals.get(idx))
-                                .is_some_and(|lit| {
-                                    let clean = lit.trim().replace('\\', "/");
-                                    clean.rsplit('/').next() == Some(feature_filename)
-                                })
-                    });
-                if !has_exact_feature_call {
-                    errors.push(format!(
-                        "trace: step/test file {step_rel} must call `loadFeature` (or `defineFeature`/`describeFeature`) on '{feature_filename}' in executable code"
-                    ));
-                }
-            }
-        }
-
         // Exact-directory forward check: `# Design:` IDs -> `@implements` on non-test modules in `feature_dir`
         let slice_impl_ids: BTreeSet<&str> = web_ts_records
             .iter()
-            .filter(|(p, is_test, _)| !*is_test && p.parent() == Some(feature_dir.as_path()))
-            .flat_map(|(_, _, ids)| ids.iter().map(String::as_str))
+            .filter(|rec| !rec.is_test && rec.path.parent() == Some(feature_dir.as_path()))
+            .flat_map(|rec| rec.declared_ids.iter().map(String::as_str))
             .collect();
         for id in &declared {
             if !slice_impl_ids.contains(id.as_str()) {
@@ -756,23 +789,23 @@ fn check_web_traceability(
     }
 
     // 3. Reverse check: every non-test `@implements` module must sit in a `.feature` slice declaring those IDs
-    for (path, is_test, declared) in &web_ts_records {
-        if *is_test || declared.is_empty() {
+    for rec in &web_ts_records {
+        if rec.is_test || rec.declared_ids.is_empty() {
             continue;
         }
-        let rel = rel_display(&ws.root, path);
-        let Some(parent_dir) = path.parent() else {
+        let rel = rel_display(&ws.root, &rec.path);
+        let Some(parent_dir) = rec.path.parent() else {
             continue;
         };
         match design_ids_by_dir.get(parent_dir) {
             None => {
                 errors.push(format!(
                     "trace: implementation module {rel} declares @implements {:?} outside any .feature-governed slice directory",
-                    declared
+                    rec.declared_ids
                 ));
             }
             Some(feature_ids) => {
-                for id in declared {
+                for id in &rec.declared_ids {
                     if !feature_ids.contains(id) {
                         errors.push(format!(
                             "trace: implementation module {rel} declares '{id}' in @implements, which is absent from # Design: of the co-located .feature file"
@@ -783,9 +816,13 @@ fn check_web_traceability(
         }
     }
 
-    // 4. Portal structure, un-featured `src/features/<slice>` directories, and un-featured routes/screens
+    // 4. Portal structure, deterministic test floor, BFF use_case coverage, and un-featured slices/routes/screens
     for app_dir in &app_dirs {
         let app_rel = rel_display(&ws.root, app_dir);
+        let portal_slug = app_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         let src_dir = app_dir.join("src");
         if !src_dir.is_dir() {
             errors.push(format!(
@@ -793,16 +830,56 @@ fn check_web_traceability(
             ));
             continue;
         }
-        let has_portal_feature = web_features
-            .iter()
-            .any(|f| f.starts_with(src_dir.join("features")));
+        let features_root = src_dir.join("features");
+        let has_portal_feature = web_features.iter().any(|f| f.starts_with(&features_root));
         if !has_portal_feature {
             errors.push(format!(
                 "trace: web portal '{app_rel}' defines no Gherkin .feature specifications under '{app_rel}/src/features/'"
             ));
+        } else {
+            // Deterministic portal floor: >= 1 `*.test.*` calling `expectNoAxeViolations`/`runAxe`/`axe`,
+            // and >= 1 `*.test.*` binding and calling `createContractTestServer` from `testing_pkg`.
+            let has_axe_floor = web_ts_records
+                .iter()
+                .any(|rec| rec.runs_axe_test && rec.path.starts_with(app_dir));
+            if !has_axe_floor {
+                errors.push(format!(
+                    "trace: web portal '{app_rel}' deterministic floor requires at least one '*.test.ts(x)' executing accessibility verification (`expectNoAxeViolations`, `runAxe`, or `axe`)"
+                ));
+            }
+
+            let has_contract_server_floor = web_ts_records
+                .iter()
+                .any(|rec| rec.runs_contract_server_test && rec.path.starts_with(app_dir));
+            if !has_contract_server_floor {
+                errors.push(format!(
+                    "trace: web portal '{app_rel}' deterministic floor requires at least one '*.test.ts(x)' binding and invoking `createContractTestServer` from '{testing_pkg}'"
+                ));
+            }
+
+            if let Some(required_ucs) = bff_portal_use_cases.get(portal_slug) {
+                let portal_feature_ids: BTreeSet<&str> = design_ids_by_dir
+                    .iter()
+                    .filter(|(dir, _)| dir.starts_with(&features_root))
+                    .flat_map(|(_, ids)| ids.iter().map(String::as_str))
+                    .collect();
+                let portal_impl_ids: BTreeSet<&str> = web_ts_records
+                    .iter()
+                    .filter(|rec| !rec.is_test && rec.path.starts_with(&features_root))
+                    .flat_map(|rec| rec.declared_ids.iter().map(String::as_str))
+                    .collect();
+                for uc in required_ucs {
+                    if !portal_feature_ids.contains(uc.as_str())
+                        || !portal_impl_ids.contains(uc.as_str())
+                    {
+                        errors.push(format!(
+                            "trace: web portal '{app_rel}' is missing coverage for BFF route use_case '{uc}': must appear in both a slice '# Design:' .feature header and a co-located non-test '@implements' module"
+                        ));
+                    }
+                }
+            }
         }
 
-        let features_root = src_dir.join("features");
         if features_root.is_dir() {
             for entry in fs::read_dir(&features_root)? {
                 let entry = entry?;
@@ -823,13 +900,13 @@ fn check_web_traceability(
         for guarded_subdir in ["routes", "pages", "screens", "views"] {
             let dir = src_dir.join(guarded_subdir);
             if dir.is_dir() {
-                for (path, is_test, _) in &web_ts_records {
-                    if !*is_test && path.starts_with(&dir) {
-                        let parent = path.parent().unwrap_or(&dir);
+                for rec in &web_ts_records {
+                    if !rec.is_test && rec.path.starts_with(&dir) {
+                        let parent = rec.path.parent().unwrap_or(&dir);
                         if !design_ids_by_dir.contains_key(parent) {
                             errors.push(format!(
                                 "trace: web route/screen module '{}' is not governed by a co-located .feature specification",
-                                rel_display(&ws.root, path)
+                                rel_display(&ws.root, &rec.path)
                             ));
                         }
                     }
@@ -841,8 +918,9 @@ fn check_web_traceability(
         // entrypoints (`src/main.tsx`, `src/App.tsx`, `src/router.tsx`, `src/index.tsx`) must reside inside
         // a `.feature`-governed `src/features/<slice>/**` subtree; and every root entrypoint must stay a
         // thin bootstrap/router shell delegating to `src/features/` without embedding extra screens.
-        for (path, is_test, _) in &web_ts_records {
-            if *is_test || !path.starts_with(&src_dir) {
+        for rec in &web_ts_records {
+            let path = &rec.path;
+            if rec.is_test || !path.starts_with(&src_dir) {
                 continue;
             }
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -1461,125 +1539,212 @@ fn scan_web_feature_design_header(
     valid
 }
 
-fn validate_web_gherkin_scenarios(
-    content: &str,
+fn check_duplicate_gherkin_scenarios(
     rel: &str,
-    web_no_http_scenarios: &mut Vec<String>,
+    design_ids: &BTreeSet<String>,
+    parsed: &gherkin::ParsedFeature,
+    acceptance_features: &[(String, BTreeSet<String>, gherkin::ParsedFeature)],
+    seen_web_features: &[(String, BTreeSet<String>, gherkin::ParsedFeature)],
     errors: &mut Vec<String>,
 ) {
-    let no_http_comment_re =
-        Regex::new(r"(?i)^#\s*no-http\s*:\s*(.+)$").expect("valid no-http comment regex");
-    let mut scenarios: Vec<(String, usize)> = Vec::new();
-    let mut current_idx: Option<usize> = None;
-    let mut pending_no_http_comment: Option<String> = None;
-    let mut pending_no_http_tag_reason: Option<String> = None;
-
-    for (line_idx, line) in content.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.starts_with('#') {
-            if let Some(cap) = no_http_comment_re.captures(trimmed) {
-                let reason = cap[1].trim();
-                if !reason.is_empty() {
-                    pending_no_http_comment = Some(reason.to_owned());
-                }
-            }
-            continue;
-        }
-        if trimmed.starts_with('@') {
-            let (tag_part, inline_comment) =
-                trimmed.split_once('#').map_or((trimmed, None), |(t, c)| {
-                    (t, Some(format!("# {}", c.trim())))
-                });
-            if let Some(ref ic) = inline_comment
-                && let Some(cap) = no_http_comment_re.captures(ic)
-            {
-                let reason = cap[1].trim();
-                if !reason.is_empty() {
-                    pending_no_http_comment = Some(reason.to_owned());
-                }
-            }
-            for tag in tag_part.split_whitespace() {
-                let lower = tag.to_ascii_lowercase();
-                if matches!(
-                    lower.as_str(),
-                    "@skip"
-                        | "@wip"
-                        | "@todo"
-                        | "@ignore"
-                        | "@pending"
-                        | "@only"
-                        | "@manual"
-                        | "@disabled"
-                ) {
-                    errors.push(format!(
-                        "trace: web feature {rel}:{}: forbidden tag '{tag}' in Gherkin specification",
-                        line_idx + 1
-                    ));
-                } else if lower == "@no-http" {
-                    match pending_no_http_comment.take() {
-                        Some(reason) => {
-                            pending_no_http_tag_reason = Some(reason);
-                        }
-                        None => {
-                            errors.push(format!(
-                                "trace: web feature {rel}:{}: '@no-http' tag requires an adjacent '# no-http: <reason>' justification comment",
-                                line_idx + 1
-                            ));
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-
-        if let Some(title) = trimmed
-            .strip_prefix("Scenario Outline:")
-            .or_else(|| trimmed.strip_prefix("Scenario Template:"))
-            .or_else(|| trimmed.strip_prefix("Scenario:"))
-            .or_else(|| trimmed.strip_prefix("Example:"))
-        {
-            let clean_title = title.trim().to_owned();
-            if let Some(reason) = pending_no_http_tag_reason.take() {
-                web_no_http_scenarios.push(format!("{rel}::{clean_title} ({reason})"));
-            }
-            pending_no_http_comment = None;
-            scenarios.push((clean_title, 0));
-            current_idx = Some(scenarios.len() - 1);
-            continue;
-        }
-
-        if trimmed.starts_with("Background:") || trimmed.starts_with("Rule:") {
-            pending_no_http_comment = None;
-            pending_no_http_tag_reason = None;
-            current_idx = None;
-            continue;
-        }
-
-        let is_step = ["Given ", "When ", "Then ", "And ", "But ", "* "]
-            .iter()
-            .any(|kw| trimmed.starts_with(kw));
-        if is_step && let Some(idx) = current_idx {
-            scenarios[idx].1 += 1;
-        }
-    }
-
-    if scenarios.is_empty() {
-        errors.push(format!(
-            "trace: web feature {rel} defines no Scenario, Example, or Scenario Outline"
-        ));
+    if design_ids.is_empty() {
         return;
     }
 
-    for (title, step_count) in scenarios {
-        if step_count == 0 {
-            errors.push(format!(
-                "trace: web feature {rel} scenario '{title}' defines no Gherkin steps (Given/When/Then/And/But/*)"
-            ));
+    let scenario_norm_keys = |scen: &gherkin::ParsedScenario| -> Vec<String> {
+        let mut keys = Vec::new();
+        let primary = gherkin::normalize_scenario_title(&scen.title);
+        if !primary.is_empty() {
+            keys.push(primary);
+        }
+        if let Some(ref outline) = scen.raw_outline_title {
+            let norm_out = gherkin::normalize_scenario_title(outline);
+            if !norm_out.is_empty() && !keys.contains(&norm_out) {
+                keys.push(norm_out);
+            }
+        }
+        keys
+    };
+
+    for (other_rel, other_ids, other_parsed) in
+        acceptance_features.iter().chain(seen_web_features.iter())
+    {
+        if other_rel == rel {
+            continue;
+        }
+        let shared_ids: Vec<&str> = design_ids
+            .intersection(other_ids)
+            .map(String::as_str)
+            .collect();
+        if shared_ids.is_empty() {
+            continue;
+        }
+        for scen in &parsed.scenarios {
+            let keys = scenario_norm_keys(scen);
+            if keys.is_empty() {
+                continue;
+            }
+            if let Some(dup_other) = other_parsed.scenarios.iter().find(|other_scen| {
+                let other_keys = scenario_norm_keys(other_scen);
+                keys.iter().any(|k| other_keys.contains(k))
+            }) {
+                errors.push(format!(
+                    "trace: duplicate Gherkin scenario '{}' in {rel}:{} overlaps # Design: {:?} with '{}' in {other_rel}:{}",
+                    scen.title, scen.line, shared_ids, dup_other.title, dup_other.line
+                ));
+            }
         }
     }
+}
+
+fn is_snake_case_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.contains('_')
+        && s.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn collect_contract_wire_snake_fields(ws: &WorkspacePaths) -> Result<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    let Some(contracts_dir) = ws.contracts_dir() else {
+        return Ok(out);
+    };
+    if !contracts_dir.is_dir() {
+        return Ok(out);
+    }
+
+    let mut yaml_files = Vec::new();
+    for subdir in ["http", "external"] {
+        let dir = contracts_dir.join(subdir);
+        if dir.is_dir() {
+            yaml_files.extend(collect_files_with_ext(&dir, "yaml"));
+        }
+    }
+    let refusals_yaml = contracts_dir.join("refusals.yaml");
+    if refusals_yaml.is_file() {
+        yaml_files.push(refusals_yaml);
+    }
+
+    for path in yaml_files {
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(doc) = serde_yaml_ng::from_str::<YamlValue>(&content) else {
+            continue;
+        };
+        walk_yaml_for_wire_snake_fields(&doc, &mut out);
+    }
+    Ok(out)
+}
+
+fn walk_yaml_for_wire_snake_fields(val: &YamlValue, out: &mut BTreeSet<String>) {
+    match val {
+        YamlValue::Mapping(map) => {
+            let param_in = map
+                .get(YamlValue::String("in".to_owned()))
+                .and_then(YamlValue::as_str);
+            if matches!(param_in, Some("query" | "path"))
+                && let Some(param_name) = map
+                    .get(YamlValue::String("name".to_owned()))
+                    .and_then(YamlValue::as_str)
+                && is_snake_case_ident(param_name)
+            {
+                out.insert(param_name.to_owned());
+            }
+
+            for (k, v) in map {
+                let key = k.as_str().unwrap_or("");
+                if key == "properties"
+                    && let Some(props_map) = v.as_mapping()
+                {
+                    for (pk, pv) in props_map {
+                        if let Some(prop_name) = pk.as_str()
+                            && is_snake_case_ident(prop_name)
+                        {
+                            out.insert(prop_name.to_owned());
+                        }
+                        walk_yaml_for_wire_snake_fields(pv, out);
+                    }
+                } else if key == "extra_fields"
+                    && let Some(seq) = v.as_sequence()
+                {
+                    for item in seq {
+                        if let Some(field_name) = item.as_str()
+                            && is_snake_case_ident(field_name)
+                        {
+                            out.insert(field_name.to_owned());
+                        }
+                    }
+                } else {
+                    walk_yaml_for_wire_snake_fields(v, out);
+                }
+            }
+        }
+        YamlValue::Sequence(seq) => {
+            for item in seq {
+                walk_yaml_for_wire_snake_fields(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_bff_portal_use_cases(
+    ws: &WorkspacePaths,
+    known_ids: &BTreeSet<String>,
+) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let Some(contracts_dir) = ws.contracts_dir() else {
+        return Ok(out);
+    };
+    let bff_path = contracts_dir.join("bff.yaml");
+    if !bff_path.is_file() {
+        return Ok(out);
+    }
+    let content = fs::read_to_string(&bff_path)?;
+    let Ok(doc) = serde_yaml_ng::from_str::<YamlValue>(&content) else {
+        return Ok(out);
+    };
+    let Some(portals_map) = doc
+        .as_mapping()
+        .and_then(|m| m.get(YamlValue::String("portals".to_owned())))
+        .and_then(YamlValue::as_mapping)
+    else {
+        return Ok(out);
+    };
+
+    for (_gateway_key, portal_cfg) in portals_map {
+        let Some(cfg_map) = portal_cfg.as_mapping() else {
+            continue;
+        };
+        let Some(portal_slug) = cfg_map
+            .get(YamlValue::String("portal".to_owned()))
+            .and_then(YamlValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let entry = out.entry(portal_slug.to_owned()).or_default();
+        if let Some(routes) = cfg_map
+            .get(YamlValue::String("routes".to_owned()))
+            .and_then(YamlValue::as_sequence)
+        {
+            for route in routes {
+                if let Some(uc) = route
+                    .as_mapping()
+                    .and_then(|rm| rm.get(YamlValue::String("use_case".to_owned())))
+                    .and_then(YamlValue::as_str)
+                    .map(str::trim)
+                    .filter(|id| known_ids.contains(*id))
+                {
+                    entry.insert(uc.to_owned());
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn push_unique(list: &mut Vec<String>, item: &str) {

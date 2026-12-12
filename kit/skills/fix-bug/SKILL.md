@@ -15,9 +15,10 @@ bloat when the Knowledge Bundle (`<kb_root>/`) and machine-readable contracts
   specification or contract (or handed off from `triage-ci`).
 - **Hard escalation rule:** Never mutate business documents under `<kb_root>/`
   (`contexts/`, `concepts/`, `rules/`, `use-cases/`, `reactions/`, `events/`,
-  `requirements/`) or schemas under `<contracts_root>/` to make buggy code pass.
-  If the specification or contract itself is wrong, ambiguous, or incomplete,
-  **stop immediately** and re-route to `add-requirement`.
+  `requirements/`), schemas under `<contracts_root>/`, or pure Gherkin business
+  expectations in `.feature` files to make buggy code pass. If the specification
+  or contract itself is wrong, ambiguous, or incomplete, **stop immediately**
+  and re-route to `add-requirement`.
 
 ## Procedure
 
@@ -40,8 +41,9 @@ bloat when the Knowledge Bundle (`<kb_root>/`) and machine-readable contracts
      - External I/O transport, container startup, or multi-process race ->
        adapter mock test and/or live scenario via `e2e`.
      - Portal macro-component, navigation, or refusal rendering under `<web_root>/` ->
-       failing Gherkin scenario / step test backed by `<contracts_root>/samples/`
-       via `implement-ui-feature`.
+       failing `*.test.ts(x)` contract/a11y regression test (`createContractTestServer` +
+       `withContractTest` + `expectNoAxeViolations`, zero `*.steps.*` files) backed by
+       `<contracts_root>/samples/` via `implement-ui-feature`.
      - Project-agnostic `<kit_root>/` crate, TypeScript UI primitive (`build-ui-kit`),
        or `specctl` validator -> synthetic unit test inside `<kit_root>/`
        (following `add-building-block` / `build-ui-kit` purity rules).
@@ -49,13 +51,16 @@ bloat when the Knowledge Bundle (`<kb_root>/`) and machine-readable contracts
    - Load and obey the layer invariants of the owning specialist skill
      (`design-domain`, `implement-service`, `implement-adapter`,
      `implement-ui-feature`, `build-ui-kit`, or `add-building-block`).
-   - Keep `//! @implements ...` headers accurate on every touched module.
+   - Keep `//! @implements ...` / `// @implements ...` headers accurate on every touched module.
    - If persistence tables or constraints need correction, add a **new
      forward-only SQL migration** `NNNN_<description>.sql` (never edit an
      already-applied migration).
 4. **Run local Definition of Done (`review-change`):**
    - Execute `review-change` to verify formatting, `clippy --all-features -D warnings`,
      full workspace tests, and `specctl check`.
+   - If `<web_root>/` interactive portal flows were affected, run independent
+     real-browser verification via `acceptance-test` (`portal-browser` mode) and
+     validate receipts via `specctl evidence verify --check-tree`.
    - If live-stack containers, migrations, or race scripts were affected, run
      `e2e` (and clean-tree `attest` verification once committed).
 

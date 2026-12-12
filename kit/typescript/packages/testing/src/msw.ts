@@ -1,16 +1,14 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
+import { cleanup } from '@testing-library/react';
 import { HttpResponse, http, type PathParams } from 'msw';
 import { setupServer } from 'msw/node';
 import YAML from 'yaml';
 
-export class ContractAntiDriftError extends Error {
-  public constructor(message: string) {
-    super(message);
-    this.name = 'ContractAntiDriftError';
-  }
-}
+import { ContractAntiDriftError } from './errors.js';
+
+export { ContractAntiDriftError };
 
 export type ContractSampleKind = 'openapi' | 'refusal' | 'event';
 
@@ -467,6 +465,14 @@ export interface UseRefusalHandlerOptions {
   readonly onRequest?: (ctx: RequestInspectionContext) => void | Promise<void>;
 }
 
+export interface UseNoContentHandlerOptions {
+  readonly method: MockHttpMethod;
+  readonly path: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly assertRequestSample?: string;
+  readonly onRequest?: (ctx: RequestInspectionContext) => void | Promise<void>;
+}
+
 export interface ScenarioGuardContext {
   readonly title: string;
   readonly isNoHttp: boolean;
@@ -474,7 +480,7 @@ export interface ScenarioGuardContext {
 }
 
 export interface ConsumedContractHandlerRecord {
-  readonly kind: 'sample' | 'refusal';
+  readonly kind: 'sample' | 'refusal' | 'no-content';
   readonly identifier: string;
   readonly method: string;
   readonly path: string;
@@ -487,6 +493,7 @@ export interface ContractTestServer {
   reset(): void;
   useSample(options: UseSampleHandlerOptions): void;
   useRefusal(options: UseRefusalHandlerOptions): void;
+  useNoContent(options: UseNoContentHandlerOptions): void;
   beginScenario(context: ScenarioGuardContext): void;
   endScenarioVerification(): void;
   getConsumedHandlers(): ReadonlyArray<ConsumedContractHandlerRecord>;
@@ -527,6 +534,11 @@ export function createContractTestServer(options: {
   });
 
   function ensureSuccessStatus(status: number): void {
+    if (status === 204 || status === 205) {
+      throw new ContractAntiDriftError(
+        `useSample cannot emit null-body HTTP status ${String(status)}; use useNoContent for 204 No Content responses.`,
+      );
+    }
     if (!Number.isInteger(status) || status < 200 || status > 299) {
       throw new ContractAntiDriftError(
         `useSample requires a 2xx HTTP status code (got ${String(status)}); use useRefusal for 4xx/5xx refusals.`,
@@ -631,6 +643,42 @@ export function createContractTestServer(options: {
         }),
       );
     },
+    useNoContent(handlerOpts: UseNoContentHandlerOptions): void {
+      const expectedReqPayload = handlerOpts.assertRequestSample
+        ? catalog.resolveOpenApiSample(handlerOpts.assertRequestSample)
+        : undefined;
+      const registerFn = http[handlerOpts.method];
+      mswServer.use(
+        registerFn(handlerOpts.path, async ({ request, params }) => {
+          if (activeScenario?.isNoHttp) {
+            return HttpResponse.error();
+          }
+
+          if (expectedReqPayload !== undefined) {
+            const actualBody = await request.clone().json().catch(() => Symbol('invalid-json'));
+            if (!deepEqualJson(actualBody, expectedReqPayload)) {
+              contractAssertionFailures.push(
+                `Request payload to ${handlerOpts.method.toUpperCase()} ${handlerOpts.path} diverged from golden request sample "${handlerOpts.assertRequestSample}".`,
+              );
+            }
+          }
+
+          await handlerOpts.onRequest?.({ request: request.clone(), params });
+
+          consumedHandlers.push({
+            kind: 'no-content',
+            identifier: '204-no-content',
+            method: handlerOpts.method.toUpperCase(),
+            path: handlerOpts.path,
+          });
+
+          return new HttpResponse(null, {
+            status: 204,
+            ...(handlerOpts.headers ? { headers: { ...handlerOpts.headers } } : {}),
+          });
+        }),
+      );
+    },
     beginScenario(context: ScenarioGuardContext): void {
       if (!started) {
         server.start();
@@ -699,4 +747,67 @@ export function createContractTestServer(options: {
 
   VERIFIED_SERVERS.add(server);
   return server;
+}
+
+export interface WithContractTestOptions {
+  readonly isNoHttp?: boolean;
+  readonly noHttpReason?: string;
+}
+
+/**
+ * Executes a deterministic Vitest contract/UI test callback inside `server.beginScenario` and
+ * `server.endScenarioVerification()`, guaranteeing React Testing Library DOM `cleanup()`, MSW handler
+ * reset, and strict verification that at least one registered golden sample/refusal/no-content handler
+ * was consumed and zero unhandled HTTP requests occurred.
+ */
+export async function withContractTest<T>(
+  server: ContractTestServer,
+  title: string,
+  fn: () => T | Promise<T>,
+  options?: WithContractTestOptions,
+): Promise<T> {
+  if (!isVerifiedContractTestServer(server)) {
+    throw new ContractAntiDriftError(
+      'withContractTest requires an authentic ContractTestServer created by createContractTestServer().',
+    );
+  }
+  const cleanTitle = typeof title === 'string' ? title.trim() : '';
+  if (!cleanTitle) {
+    throw new ContractAntiDriftError('withContractTest requires a non-empty test scenario title.');
+  }
+
+  server.beginScenario({
+    title: cleanTitle,
+    isNoHttp: options?.isNoHttp ?? false,
+    ...(options?.noHttpReason !== undefined ? { noHttpReason: options.noHttpReason } : {}),
+  });
+
+  let primaryError: unknown = null;
+  let hasResult = false;
+  let result!: T;
+  try {
+    result = await fn();
+    hasResult = true;
+  } catch (err) {
+    primaryError = err;
+  } finally {
+    cleanup();
+    try {
+      server.endScenarioVerification();
+    } catch (guardErr) {
+      if (!primaryError) {
+        primaryError = guardErr;
+      }
+    }
+  }
+
+  if (primaryError) {
+    throw primaryError;
+  }
+  if (!hasResult) {
+    throw new ContractAntiDriftError(
+      `withContractTest("${cleanTitle}") did not complete normally.`,
+    );
+  }
+  return result;
 }

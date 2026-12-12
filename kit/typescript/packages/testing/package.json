@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./browser": "./src/browser.ts",
     "./gherkin": "./src/gherkin.ts",
     "./msw": "./src/msw.ts",
     "./polyfills": "./src/polyfills.ts"
@@ -21,6 +22,7 @@
     "@testing-library/user-event": "^14.6.1",
     "axe-core": "^4.10.3",
     "msw": "^2.7.5",
+    "playwright-core": "^1.52.0",
     "vitest-axe": "^0.1.0",
     "yaml": "^2.7.1"
   },

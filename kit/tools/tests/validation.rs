@@ -5,7 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use specctl::attest::{AttestFilter, VerifyOptions};
 use specctl::config::WorkspacePaths;
-use specctl::{attest, contracts, extract, invariants, okf, profile, trace};
+use specctl::evidence::VerifyEvidenceOptions;
+use specctl::{attest, contracts, evidence, extract, invariants, okf, profile, trace};
 
 struct TempWorkspace(PathBuf);
 
@@ -3569,10 +3570,6 @@ topic_tags = ["intake", "audit"]
             "misplaced.feature",
             "scenario 'Empty scenario without steps' defines no Gherkin steps",
         ],
-        &[
-            "misplaced.feature",
-            "requires a co-located 'misplaced.steps.ts(x)' or 'misplaced.test.ts(x)'",
-        ],
         &["Misplaced.tsx", "unknown spec ID 'UC-999'"],
         &[
             "src/mocks/handlers.ts:1:",
@@ -3684,23 +3681,27 @@ topic_tags = ["intake", "audit"]
         ],
         &[
             "wrong-callee.feature:3:",
-            "'@no-http' tag requires an adjacent '# no-http: <reason>' justification comment",
+            "forbidden tag '@no-http' in Gherkin specification",
         ],
         &[
-            "wrong-callee.steps.tsx",
-            "must call `loadFeature` (or `defineFeature`/`describeFeature`) on 'wrong-callee.feature' in executable code",
+            "wrong-callee.feature:4:",
+            "scenario 'Unjustified no-http tag' must declare at least one observable 'Then' outcome step",
         ],
         &[
-            "type-binding.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "wrong-callee.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
         ],
         &[
-            "trav-loader.steps.tsx",
-            "must import `loadFeature` from '@kit/testing' rather than defining or importing a local stub",
+            "type-binding.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
         ],
         &[
-            "trav-loader.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "trav-loader.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
+        ],
+        &[
+            "trav-loader.steps.tsx:",
+            "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`, or legacy `loadFeature`/`defineFeature`/`describeFeature`) must be imported from '@kit/testing'",
         ],
         &[
             "fetch-spy.test.ts:",
@@ -3720,6 +3721,10 @@ topic_tags = ["intake", "audit"]
         ],
         &[
             "spoof.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
+        ],
+        &[
+            "spoof.steps.tsx:",
             "module mocking, non-UI `spyOn`, query-cache seeding, data-returning test fakes, and `fetch`/`XMLHttpRequest` overrides",
         ],
         &[
@@ -3731,32 +3736,26 @@ topic_tags = ["intake", "audit"]
             "skipped/todo/only test modifiers are forbidden",
         ],
         &[
-            "spoof.steps.tsx",
-            "must call `loadFeature` (or `defineFeature`/`describeFeature`) on 'spoof.feature' in executable code",
+            "bad-step.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
         ],
         &[
-            "spoof.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "bad-step.steps.tsx:",
+            "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`, or legacy `loadFeature`/`defineFeature`/`describeFeature`) must be imported from '@kit/testing'",
         ],
         &[
-            "bad-step.steps.tsx",
-            "must import `loadFeature` from '@kit/testing' rather than defining or importing a local stub",
+            "local-loader.steps.tsx:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
         ],
         &[
-            "bad-step.steps.tsx",
-            "must call `loadFeature` (or `defineFeature`/`describeFeature`) on 'bad-step.feature' in executable code",
+            "local-loader.steps.tsx:",
+            "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`, or legacy `loadFeature`/`defineFeature`/`describeFeature`) must be imported from '@kit/testing'",
         ],
         &[
-            "bad-step.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' executing accessibility verification",
         ],
         &[
-            "local-loader.steps.tsx",
-            "must import `loadFeature` from '@kit/testing' rather than defining or importing a local stub",
-        ],
-        &[
-            "local-loader.steps.tsx",
-            "must have a runtime value import of `loadFeature` (or `defineFeature`/`describeFeature`) from '@kit/testing'",
+            "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' binding and invoking `createContractTestServer` from '@kit/testing'",
         ],
         &[
             "web UI component 'web/apps/intake-portal/src/shared/sneaky-create-el.ts' must reside inside a .feature-governed 'src/features/<slice>/' directory",
@@ -3794,15 +3793,15 @@ topic_tags = ["intake", "audit"]
     fs::remove_dir_all(tmp.path().join("web")).expect("reset web");
     tmp.write(
         "web/apps/intake-portal/src/features/rev/rev.feature",
-        "# Design: FR-ALP-001\nFeature: Missing UC or BR\n  Scenario: S\n    Given a step\n",
+        "# Design: FR-ALP-001\nFeature: Missing UC or BR\n  Scenario: S\n    Given a step\n    Then an outcome is visible\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/rev/RevScreen.tsx",
         "// @implements FR-ALP-001, BR-ALP-001\nexport function RevScreen() { return null; }\n",
     );
     tmp.write(
-        "web/apps/intake-portal/src/features/rev/rev.steps.tsx",
-        "import { createContractSampleHandler, loadFeature } from '@kit/testing';\nconst f = loadFeature('./rev.feature');\nvoid createContractSampleHandler;\nvoid f;\n",
+        "web/apps/intake-portal/src/features/rev/rev.test.tsx",
+        "import { createContractTestServer, expectNoAxeViolations } from '@kit/testing';\nconst srv = createContractTestServer();\nit('verifies contract and a11y', async () => { await expectNoAxeViolations(document.body); void srv; });\n",
     );
     let rev_report = trace::check_traceability(&ws).expect("trace reverse check");
     assert!(
@@ -3866,37 +3865,29 @@ topic_tags = ["intake", "audit"]
         "web/apps/intake-portal/src/features/ticket-form/components/FieldRow.tsx",
         "export function FieldRow({ label }: { label: string }) { return <div>{label}</div>; }\n",
     );
-    // `Round-5 M2`: allowlisted UI spies with `.mockImplementation(...)` and `.mockReturnValue({ matches: true, ... })` + empty & noop `vi.fn()`
+    // `Round-5 M2`: allowlisted UI spies with `.mockImplementation(...)` and `.mockReturnValue({ matches: true, ... })` + empty & noop `vi.fn()`,
+    // plus deterministic portal floor (`createContractTestServer` + `expectNoAxeViolations`) in `*.test.tsx` (zero `*.steps.*` files!)
     tmp.write(
-        "web/apps/intake-portal/src/features/ticket-form/ticket-form.steps.tsx",
-        "// @implements UC-001\n// Note: migrated away from import { http } from 'msw' to @kit/testing\nimport { createContractSampleHandler, loadFeature } from '@kit/testing';\nconst feature = loadFeature('./ticket-form.feature');\nconst onDismiss = vi.fn();\nconst noopCallback = vi.fn(() => {});\nconst primSpy = vi.fn();\nprimSpy.mockReturnValue('ok');\nvi.spyOn(console, 'error').mockImplementation(() => {});\nvi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);\nvi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList);\nconst warnSpy = vi.spyOn(console, 'warn');\nwarnSpy.mockImplementation(() => {});\nvoid createContractSampleHandler;\nvoid feature;\nvoid onDismiss;\nvoid noopCallback;\n",
+        "web/apps/intake-portal/src/features/ticket-form/ticket-form.test.tsx",
+        "// @implements UC-001\n// Note: migrated away from import { http } from 'msw' to @kit/testing\nimport { createContractTestServer, expectNoAxeViolations, withContractTest } from '@kit/testing';\nconst server = createContractTestServer();\nit('renders accessible form against golden contract sample', async () => {\n  await withContractTest(server, 'ticket draft', async () => {\n    const onDismiss = vi.fn();\n    const noopCallback = vi.fn(() => {});\n    const primSpy = vi.fn();\n    primSpy.mockReturnValue('ok');\n    vi.spyOn(console, 'error').mockImplementation(() => {});\n    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);\n    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true, addEventListener() {}, removeEventListener() {} } as unknown as MediaQueryList);\n    const warnSpy = vi.spyOn(console, 'warn');\n    warnSpy.mockImplementation(() => {});\n    await expectNoAxeViolations(document.body);\n    void onDismiss;\n    void noopCallback;\n  });\n});\n",
     );
-    // `R5-T12` + `R5-W8`: namespace `import * as T from '@kit/testing'; T.loadFeature('./ns-loader.feature')`
+    // Pure Gherkin slice WITHOUT any co-located `.test.tsx` or `.steps.tsx` (valid once portal deterministic floor is met!)
     tmp.write(
         "web/apps/intake-portal/src/features/ns-loader/ns-loader.feature",
-        "# Design: UC-001\nFeature: Namespace loader\n  Scenario: Loads via namespace\n    Given namespace step\n",
+        "# Design: UC-001\nFeature: Namespace slice\n  Scenario: Displays summary\n    Given the intake summary is open\n    Then the ticket count is displayed\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/ns-loader/NsLoaderScreen.tsx",
         "// @implements UC-001\nexport default function NsLoaderScreen() { return <div />; }\n",
     );
-    tmp.write(
-        "web/apps/intake-portal/src/features/ns-loader/ns-loader.steps.tsx",
-        "import * as T from '@kit/testing';\nexport const f = T.loadFeature('./ns-loader.feature');\n",
-    );
-    // `R5-T14`, `R5-W6`, `R5-T15`, and justified `@no-http` (`Round-5 L2`):
-    // `import { loadFeature as lf } from '@kit/testing/gherkin'; lf('./subpath-loader.feature')`
+    // Pure Gherkin slice with natural business prose including numeric units (`returns 200 grams`) — zero false positives!
     tmp.write(
         "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.feature",
-        "# Design: BR-ALP-001\nFeature: Subpath aliased loader\n  # no-http: pure client-side required-field validation\n  @no-http\n  Scenario: Client validation\n    Given empty required input\n    Then inline validation message appears\n",
+        "# Design: BR-ALP-001\nFeature: Client validation\n  Scenario: Scale weight validation\n    Given empty required input\n    When the calibrated scale returns 200 grams\n    Then inline validation message appears\n",
     );
     tmp.write(
         "web/apps/intake-portal/src/features/subpath-loader/SubpathScreen.tsx",
         "// @implements BR-ALP-001\nexport default function SubpathScreen() { return <div />; }\n",
-    );
-    tmp.write(
-        "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.steps.tsx",
-        "import { loadFeature as lf } from '@kit/testing/gherkin';\nexport const f = lf('./subpath-loader.feature');\n",
     );
 
     let clean_report = trace::check_traceability(&ws).expect("trace clean web");
@@ -3906,13 +3897,7 @@ topic_tags = ["intake", "audit"]
         clean_report.errors
     );
     assert_eq!(clean_report.web_feature_files_scanned, 3);
-    assert_eq!(clean_report.web_modules_scanned, 12);
-    assert_eq!(
-        clean_report.web_no_http_scenarios,
-        vec![
-            "web/apps/intake-portal/src/features/subpath-loader/subpath-loader.feature::Client validation (pure client-side required-field validation)"
-        ]
-    );
+    assert_eq!(clean_report.web_modules_scanned, 10);
     assert_eq!(
         clean_report.coverage["UC-001"].web_features,
         vec![
@@ -4717,4 +4702,652 @@ export function Screen() {
         clean_errs.is_empty(),
         "expected clean web invariants with zero false positives, got: {clean_errs:?}"
     );
+}
+
+#[test]
+fn trace_validates_gherkin_ux_purity_portal_floors_bff_use_cases_and_duplication() {
+    let tmp = TempWorkspace::new("trace-hybrid-web");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic workspace testing hybrid Gherkin purity and portal floors."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+tests_root = "tests"
+web_root = "web"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+"#,
+    );
+
+    // Seed OpenAPI + refusals + bff.yaml with synthetic snake_case wire properties (`record_code`, `audit_stage`, `filter_cursor`)
+    // and portal BFF route use_case `UC-001`.
+    tmp.write(
+        "contracts/http/alpha.openapi.yaml",
+        r#"openapi: "3.1.0"
+info:
+  title: "Alpha API"
+  version: "1.0.0"
+paths:
+  /alpha/tickets/{record_code}:
+    get:
+      operationId: getTicket
+      x-spec-use-case: "UC-001"
+      parameters:
+        - name: "record_code"
+          in: "path"
+          required: true
+          schema: { type: string }
+        - name: "filter_cursor"
+          in: "query"
+          schema: { type: string }
+      responses:
+        "200":
+          description: "Ticket response"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket_title: { type: string }
+"#,
+    );
+    tmp.write(
+        "contracts/refusals.yaml",
+        r#"version: "1.0"
+refusals:
+  stage-blocked:
+    status: 409
+    scope: "alpha"
+    extra_fields: ["audit_stage"]
+    description: "Blocked by stage."
+"#,
+    );
+    tmp.write(
+        "contracts/bff.yaml",
+        r#"version: "1.0"
+portals:
+  intake-bff:
+    portal: "intake-portal"
+    role: "operator"
+    routes:
+      - context: "alpha"
+        method: "GET"
+        path: "/alpha/tickets/{record_code}"
+        use_case: "UC-001"
+"#,
+    );
+
+    // Stakeholder acceptance feature sharing `# Design: UC-001` to verify cross-layer duplicate detection + acceptance UX purity lint
+    tmp.write(
+        "tests/acceptance/features/01-stakeholder-intake.feature",
+        "# Design: UC-001\nFeature: Stakeholder intake journey\n  Scenario: Operator reviews submitted intake ticket\n    Given a submitted intake ticket exists\n    When the operator opens the intake workspace\n    Then the submitted intake ticket details are shown\n",
+    );
+
+    // Negative portal setup exercising:
+    // 1. Forbidden `.steps.ts` and `.steps.mts` files
+    // 2. Browser network interception (`page.route`, `route.fulfill`, `context.routeFromHAR`)
+    // 3. Non-`@kit/testing` local stub of `createContractTestServer` and `loadFeatureSpec`
+    // 4.Unused `createContractTestServer` import spoof (not called in executable Vitest test)
+    // 5. Missing `UC-001` BFF route coverage (portal only covers `BR-ALP-001`)
+    // 6. Every Gherkin UX purity leak: `# no-http:`, `@no-http`, missing `Then`, empty step body,
+    //    `data-testid`, `getByRole`, `//button`, `"#submit-btn"`, `POST /alpha/tickets`, `/api/tickets`,
+    //    `/auth/session`, `HTTP 200`, `status 422`, `returns 409`, `X-CSRF-Token`, `application/json`,
+    //    `Playwright`, `useSample`, and OpenAPI/refusal snake_case `record_code`, `ticket_title`, `audit_stage`!
+    // 7. Duplicate scenario title overlapping `# Design: UC-001` against `tests/acceptance/`!
+    tmp.write(
+        "web/apps/intake-portal/src/main.tsx",
+        "import { LeakyScreen } from './features/leaky/LeakyScreen';\ncreateRoot(document.body).render(<LeakyScreen />);\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/LeakyScreen.tsx",
+        "// @implements BR-ALP-001\nexport function LeakyScreen() { return <div />; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/leaky.steps.mts",
+        "export const legacySteps = 1;\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/route-intercept.test.ts",
+        "import { createContractTestServer } from '@kit/testing';\nvoid createContractTestServer;\nconst strOnly = 'expectNoAxeViolations(body) createContractTestServer()';\nexport async function badBrowserMock(page: { route: (u: string, h: (r: { fulfill: (x: unknown) => void }) => void) => Promise<void> }) {\n  void strOnly;\n  await page.route('**/api/**', (route) => route.fulfill({ status: 200 }));\n}\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/local-harness-stub.test.ts",
+        "const createContractTestServer = () => ({});\nfunction loadFeatureSpec() { return {}; }\nit('spoof', () => { createContractTestServer(); loadFeatureSpec(); });\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/leaky/leaky.feature",
+        r##"# Design: BR-ALP-001
+Feature: Technical leaks in Gherkin
+  # no-http: legacy comment directive
+  @no-http
+  Scenario: Missing Then and technical leaks
+    Given the user clicks [data-testid="save"] or "#submit-btn" or //button via getByRole
+    When the client sends POST /alpha/tickets to /api/tickets after /auth/session with X-CSRF-Token and application/json
+    And the gateway returns 409 or HTTP 200 or status 422 in Playwright with useSample
+    And the payload contains record_code, ticket_title, and audit_stage
+"##,
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/dup/DupScreen.tsx",
+        "// @implements BR-ALP-001\nexport function DupScreen() { return <div />; }\n",
+    );
+    // Test empty step body error separately so parser & purity checks both report cleanly
+    tmp.write(
+        "web/apps/intake-portal/src/features/dup/dup.feature",
+        "# Design: BR-ALP-001\nFeature: Empty step body\n  Scenario: Blank Given\n    Given   \n    Then visible\n",
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let bad_rep = trace::check_traceability(&ws).expect("trace leaky web");
+
+    for needles in [
+        &[
+            "leaky.steps.mts:",
+            "persistent Gherkin step definition files ('*.steps.*') are forbidden under web_root",
+        ][..],
+        &[
+            "route-intercept.test.ts:",
+            "browser network interception (`page.route`, `context.route`, `routeFromHAR`, `route.fulfill`) is forbidden",
+        ],
+        &[
+            "local-harness-stub.test.ts:",
+            "testing harness helper (`loadFeatureSpec`, `createContractTestServer`, `withContractTest`",
+        ],
+        &["leaky.feature:3:", "'# no-http:' directive is forbidden"],
+        &["leaky.feature:4:", "forbidden tag '@no-http'"],
+        &["leaky.feature:6:", "DOM/CSS/XPath/test selector"],
+        &[
+            "leaky.feature:7:",
+            "HTTP route/endpoint 'POST /alpha/tickets'",
+        ],
+        &[
+            "leaky.feature:7:",
+            "wire header or media-type 'X-CSRF-Token'",
+        ],
+        &["leaky.feature:8:", "HTTP status phrase 'returns 409'"],
+        &[
+            "leaky.feature:8:",
+            "framework or mock identifier 'Playwright'",
+        ],
+        &[
+            "leaky.feature:9:",
+            "wire schema snake_case property 'record_code'",
+        ],
+        &[
+            "leaky.feature:9:",
+            "wire schema snake_case property 'ticket_title'",
+        ],
+        &[
+            "leaky.feature:9:",
+            "wire schema snake_case property 'audit_stage'",
+        ],
+        &[
+            "leaky.feature:5:",
+            "scenario 'Missing Then and technical leaks' must declare at least one observable 'Then' outcome step",
+        ],
+        &[
+            "dup.feature:4:",
+            "Gherkin step 'Given' must have a non-empty body",
+        ],
+        &[
+            "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' executing accessibility verification",
+        ],
+        &[
+            "web portal 'web/apps/intake-portal' deterministic floor requires at least one '*.test.ts(x)' binding and invoking `createContractTestServer`",
+        ],
+        &[
+            "web portal 'web/apps/intake-portal' is missing coverage for BFF route use_case 'UC-001'",
+        ],
+    ] {
+        assert!(
+            has_all(&bad_rep.errors, needles),
+            "expected error matching {needles:?}, got: {:?}",
+            bad_rep.errors
+        );
+    }
+
+    // Check cross-layer web-vs-acceptance duplicate scenario detection (overlapping `UC-001` + normalized title match)
+    fs::remove_dir_all(tmp.path().join("web")).expect("reset web for dup check");
+    tmp.write(
+        "web/apps/intake-portal/src/main.tsx",
+        "import { IntakeScreen } from './features/intake/IntakeScreen';\ncreateRoot(document.body).render(<IntakeScreen />);\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/intake/IntakeScreen.tsx",
+        "// @implements UC-001\nexport function IntakeScreen() { return <div />; }\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/intake/intake.test.tsx",
+        "import * as T from '@kit/testing';\nconst server = T.createContractTestServer();\ntest('floor', async () => { await T.expectNoAxeViolations(document.body); void server; });\n",
+    );
+    tmp.write(
+        "web/apps/intake-portal/src/features/intake/intake.feature",
+        "# Design: UC-001\nFeature: Portal intake\n  Scenario: Operator reviews submitted intake ticket!\n    Given the intake portal is open\n    Then the ticket summary appears\n",
+    );
+    let dup_rep = trace::check_traceability(&ws).expect("trace duplicate scenario");
+    assert!(
+        has_all(
+            &dup_rep.errors,
+            &[
+                "duplicate Gherkin scenario 'Operator reviews submitted intake ticket!'",
+                "01-stakeholder-intake.feature"
+            ]
+        ),
+        "expected duplicate scenario error, got: {:?}",
+        dup_rep.errors
+    );
+
+    // Distinct scenario title + complete `UC-001` coverage + namespace `T.createContractTestServer()` + `expectNoAxeViolations` passes cleanly!
+    tmp.write(
+        "web/apps/intake-portal/src/features/intake/intake.feature",
+        "# Design: UC-001\nFeature: Portal intake\n  Scenario: Operator filters intake tickets by status\n    Given the intake portal is open\n    When the operator chooses the pending filter\n    Then only pending intake tickets are listed\n",
+    );
+    let ok_rep = trace::check_traceability(&ws).expect("trace clean hybrid portal");
+    assert!(
+        ok_rep.errors.is_empty(),
+        "expected zero errors on clean hybrid portal, got: {:?}",
+        ok_rep.errors
+    );
+}
+
+#[test]
+fn evidence_verify_enforces_hashes_step_coverage_mechanical_then_assertions_and_secret_redaction() {
+    let tmp = TempWorkspace::new("evidence-verify");
+    seed_valid_workspace(&tmp);
+    tmp.write(
+        "project.toml",
+        r#"[project]
+name = "sample-domain"
+display_name = "Sample Domain"
+description = "Synthetic workspace testing specctl evidence verify."
+kb_root = "kb"
+profile = "kit/kb-profile/profile.toml"
+contracts_root = "contracts"
+web_root = "web"
+kit_root = "kit"
+
+[contexts.alpha]
+code = "ALP"
+display_name = "Alpha"
+has_http = true
+publishes_events = true
+
+[contexts.beta]
+code = "BET"
+display_name = "Beta"
+has_http = false
+publishes_events = false
+
+[taxonomy]
+shared_owner = "shared"
+general_code = "GEN"
+topic_tags = ["intake", "audit"]
+"#,
+    );
+
+    let feature_rel = "web/apps/intake-portal/src/features/tickets/tickets.feature";
+    let feature_src = r#"# Design: UC-001
+Feature: Intake ticket verification
+  Background:
+    Given the operator is signed in to the intake portal
+
+  Rule: Filtering tickets
+    Background:
+      Given the intake queue contains two tickets
+
+    Scenario Outline: Filter queue by <filter_label>
+      When the operator selects filter "<filter_label>"
+      Then the queue header displays "<expected_heading>"
+      And the visible ticket count is 1
+
+      Examples:
+        | filter_label | expected_heading |
+        | Pending      | Pending tickets  |
+"#;
+    tmp.write(feature_rel, feature_src);
+    tmp.write(
+        "contracts/http/alpha.openapi.yaml",
+        "openapi: \"3.1.0\"\ninfo:\n  title: \"Alpha\"\n  version: \"1.0.0\"\npaths: {}\n",
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let feature_sha = evidence::sha256_hex(feature_src.as_bytes());
+    let tree_sha = evidence::compute_workspace_tree_sha256(&ws).expect("compute tree sha256");
+
+    // Write a valid 1x1-header PNG screenshot inside `target/evidence/intake/`
+    let ev_dir = tmp.path().join("target/evidence/intake");
+    fs::create_dir_all(ev_dir.join("screenshots")).expect("mkdir screenshots");
+    let valid_png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    fs::write(ev_dir.join("screenshots/step-3.png"), valid_png).expect("write png 1");
+    fs::write(ev_dir.join("screenshots/step-4.png"), valid_png).expect("write png 2");
+
+    let build_valid_evidence = |f_sha: &str, t_sha: &str| -> serde_json::Value {
+        serde_json::json!({
+            "schema_version": "1.0",
+            "mode": "portal-browser",
+            "portal": "intake-portal",
+            "base_url": "http://127.0.0.1:4173",
+            "feature_file": feature_rel,
+            "feature_sha256": f_sha,
+            "tree_sha256": t_sha,
+            "started_at": "2026-12-12T10:00:00Z",
+            "finished_at": "2026-12-12T10:00:05Z",
+            "status": "PASS",
+            "scenarios": [
+                {
+                    "title": "Filter queue by <filter_label> [filter_label=Pending, expected_heading=Pending tickets]",
+                    "line": 17,
+                    "rule": "Filtering tickets",
+                    "status": "PASS",
+                    "steps": [
+                        {
+                            "scope": "feature-background",
+                            "keyword": "Given",
+                            "phase": "Given",
+                            "text": "the operator is signed in to the intake portal",
+                            "line": 4,
+                            "status": "PASS",
+                            "actions": ["capability:authenticateAs(operator)"],
+                            "assertions": [],
+                            "screenshots": [],
+                            "aria_snapshot": null
+                        },
+                        {
+                            "scope": "rule-background",
+                            "keyword": "Given",
+                            "phase": "Given",
+                            "text": "the intake queue contains two tickets",
+                            "line": 8,
+                            "status": "PASS",
+                            "actions": ["capability:seedIntakeTickets(2)"],
+                            "assertions": [],
+                            "screenshots": [],
+                            "aria_snapshot": null
+                        },
+                        {
+                            "scope": "scenario",
+                            "keyword": "When",
+                            "phase": "When",
+                            "text": "the operator selects filter \"Pending\"",
+                            "line": 11,
+                            "status": "PASS",
+                            "actions": ["clickByRole(tab, 'Pending')"],
+                            "assertions": [],
+                            "screenshots": [],
+                            "aria_snapshot": null
+                        },
+                        {
+                            "scope": "scenario",
+                            "keyword": "Then",
+                            "phase": "Then",
+                            "text": "the queue header displays \"Pending tickets\"",
+                            "line": 12,
+                            "status": "PASS",
+                            "actions": [],
+                            "assertions": [
+                                {
+                                    "kind": "expectVisibleByRole",
+                                    "expected": { "role": "heading", "name": "Pending tickets" },
+                                    "observed": { "visible": true, "text": "Pending tickets" },
+                                    "passed": true
+                                }
+                            ],
+                            "screenshots": ["screenshots/step-3.png"],
+                            "aria_snapshot": "- main:\n  - heading \"Pending tickets\" [level=1]"
+                        },
+                        {
+                            "scope": "scenario",
+                            "keyword": "And",
+                            "phase": "Then",
+                            "text": "the visible ticket count is 1",
+                            "line": 13,
+                            "status": "PASS",
+                            "actions": [],
+                            "assertions": [
+                                {
+                                    "kind": "expectElementCount",
+                                    "expected": 1,
+                                    "observed": 1,
+                                    "passed": true
+                                }
+                            ],
+                            "screenshots": ["screenshots/step-4.png"],
+                            "aria_snapshot": "- main:\n  - list:\n    - listitem \"T-101\""
+                        }
+                    ],
+                    "axe": {
+                        "ran": true,
+                        "serious_or_critical_violations": 0,
+                        "total_violations": 0,
+                        "violations": []
+                    },
+                    "console_errors": [],
+                    "page_errors": [],
+                    "unexpected_http_statuses": [],
+                    "network_trace": [
+                        {
+                            "method": "GET",
+                            "url": "http://127.0.0.1:4173/api/alpha/tickets",
+                            "status": 200,
+                            "request_headers": {
+                                "cookie": "[REDACTED]",
+                                "x-csrf-token": "[REDACTED]"
+                            },
+                            "response_headers": {
+                                "content-type": "application/json"
+                            }
+                        }
+                    ],
+                    "diagnostic": null
+                }
+            ]
+        })
+    };
+
+    let ev_json_path = ev_dir.join("evidence.json");
+    fs::write(
+        &ev_json_path,
+        serde_json::to_string_pretty(&build_valid_evidence(&feature_sha, &tree_sha)).unwrap(),
+    )
+    .expect("write valid evidence.json");
+    fs::write(
+        ev_dir.join("report.md"),
+        "# Verification Report\n\n- Cookie: [REDACTED]\n- Authorization: Bearer [REDACTED]\n",
+    )
+    .expect("write clean report.md");
+
+    // 1. Happy path passes both directory & file target with `--check-tree`
+    let clean_errs = evidence::verify_evidence(
+        &ws,
+        &ev_dir,
+        VerifyEvidenceOptions {
+            check_tree: true,
+            allow_non_pass: false,
+        },
+    )
+    .expect("verify clean evidence");
+    assert!(
+        clean_errs.is_empty(),
+        "expected clean evidence verify, got: {clean_errs:?}"
+    );
+
+    // 2. Mutating `.feature` on disk breaks `feature_sha256` AND `tree_sha256` (`--check-tree`)
+    tmp.write(feature_rel, &format!("{feature_src}\n# trailing edit\n"));
+    let mutated_errs = evidence::verify_evidence(
+        &ws,
+        &ev_json_path,
+        VerifyEvidenceOptions {
+            check_tree: true,
+            allow_non_pass: false,
+        },
+    )
+    .expect("verify mutated feature");
+    tmp.write(feature_rel, feature_src);
+    assert!(
+        has_all(&mutated_errs, &["feature_sha256 mismatch"])
+            && has_all(&mutated_errs, &["tree_sha256 mismatch"]),
+        "expected feature & tree sha256 mismatch, got: {mutated_errs:?}"
+    );
+
+    // 3. Anti-complacency probes on `PASS` evidence:
+    //    - 0 mechanical assertions on `Then`
+    //    - failed assertion (`passed: false`) marked `PASS`
+    //    - invalid non-PNG screenshot
+    //    - blank `aria_snapshot`
+    //    - `!axe.ran` and `serious_or_critical_violations > 0`
+    //    - `console_errors`, `page_errors`, `unexpected_http_statuses`, and HTTP `500` in `network_trace`
+    //    - `SKIPPED` step without preceding failure
+    //    - missing expanded step
+    {
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["steps"][3]["assertions"] = serde_json::json!([]);
+        doc["scenarios"][0]["steps"][4]["assertions"][0]["passed"] = serde_json::json!(false);
+        doc["scenarios"][0]["steps"][3]["aria_snapshot"] = serde_json::json!("   ");
+        doc["scenarios"][0]["axe"]["ran"] = serde_json::json!(false);
+        doc["scenarios"][0]["axe"]["serious_or_critical_violations"] = serde_json::json!(2);
+        doc["scenarios"][0]["console_errors"] = serde_json::json!(["React error"]);
+        doc["scenarios"][0]["page_errors"] = serde_json::json!(["TypeError: boom"]);
+        doc["scenarios"][0]["unexpected_http_statuses"] = serde_json::json!([{ "method": "GET", "url": "http://127.0.0.1:4173/api/x", "status": 403 }]);
+        doc["scenarios"][0]["network_trace"][0]["status"] = serde_json::json!(503);
+        fs::write(ev_dir.join("screenshots/step-3.png"), b"NOT_A_PNG").expect("corrupt png");
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap())
+            .expect("write complacent evidence");
+
+        let errs = evidence::verify_evidence(&ws, &ev_json_path, VerifyEvidenceOptions::default())
+            .expect("verify complacent evidence");
+        fs::write(ev_dir.join("screenshots/step-3.png"), valid_png).expect("restore png");
+
+        for needles in [
+            &["marked PASS without any mechanical assertion"][..],
+            &["marked PASS despite failed assertion"],
+            &["is not a valid PNG file"],
+            &["marked PASS without a non-empty 'aria_snapshot'"],
+            &["marked PASS without running real-browser axe"],
+            &["marked PASS despite 2 serious/critical axe"],
+            &["marked PASS despite 1 console.error"],
+            &["marked PASS despite 1 uncaught pageerror"],
+            &["marked PASS despite 1 unexpected HTTP error"],
+            &["marked PASS despite HTTP 503"],
+        ] {
+            assert!(
+                has_all(&errs, needles),
+                "missing anti-complacency error {needles:?}, got: {errs:?}"
+            );
+        }
+    }
+
+    // 4. Invalid `SKIPPED` ordering & missing step detection
+    {
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["steps"][0]["status"] = serde_json::json!("SKIPPED");
+        doc["scenarios"][0]["steps"].as_array_mut().unwrap().pop();
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs = evidence::verify_evidence(
+            &ws,
+            &ev_json_path,
+            VerifyEvidenceOptions {
+                check_tree: false,
+                allow_non_pass: true,
+            },
+        )
+        .expect("verify skipped & step count");
+        assert!(
+            has_all(&errs, &["step count mismatch"])
+                && has_all(
+                    &errs,
+                    &["is marked SKIPPED without a preceding FAIL/BLOCKED/INCONCLUSIVE step"]
+                ),
+            "got: {errs:?}"
+        );
+    }
+
+    // 5. Well-formed `INCONCLUSIVE` fails default gate (`PASS required`) but succeeds with `allow_non_pass: true`
+    {
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["steps"][3]["status"] = serde_json::json!("INCONCLUSIVE");
+        doc["scenarios"][0]["steps"][3]["assertions"] = serde_json::json!([]);
+        doc["scenarios"][0]["steps"][4]["status"] = serde_json::json!("SKIPPED");
+        doc["scenarios"][0]["steps"][4]["assertions"] = serde_json::json!([]);
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+
+        let default_errs =
+            evidence::verify_evidence(&ws, &ev_json_path, VerifyEvidenceOptions::default())
+                .expect("default gate on inconclusive");
+        assert!(
+            has_all(&default_errs, &["did not pass (status 'INCONCLUSIVE')"]),
+            "got: {default_errs:?}"
+        );
+
+        let allowed_errs = evidence::verify_evidence(
+            &ws,
+            &ev_json_path,
+            VerifyEvidenceOptions {
+                check_tree: true,
+                allow_non_pass: true,
+            },
+        )
+        .expect("allow_non_pass on inconclusive");
+        assert!(
+            allowed_errs.is_empty(),
+            "well-formed INCONCLUSIVE must pass with allow_non_pass=true, got: {allowed_errs:?}"
+        );
+    }
+
+    // 6. Secret-leak detection across `evidence.json`, `report.md`, and `trace.har`
+    {
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["network_trace"][0]["request_headers"]["x-csrf-token"] =
+            serde_json::json!("raw-csrf-secret-value");
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        fs::write(
+            ev_dir.join("report.md"),
+            "Leaked token eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJvcGVyYXRvci0xIn0.c2lnbmF0dXJlX2J5dGVz\nSet-Cookie: bff_session=plain_cookie_123\n",
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("trace.har"),
+            r#"{"log":{"entries":[{"request":{"headers":[{"name":"Authorization","value":"Bearer top_secret_token"}],"cookies":[{"name":"bff_session","value":"raw_har_cookie"}]}}]}}"#,
+        )
+        .unwrap();
+
+        let secret_errs = evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+            .expect("verify leaked secrets");
+        for needles in [
+            &["network_trace contains unredacted 'x-csrf-token'"][..],
+            &["report.md", "unredacted JWT token ('eyJ...')"],
+            &["report.md", "unredacted 'Set-Cookie' header value"],
+            &["trace.har", "unredacted HAR request header 'Authorization'"],
+            &["trace.har", "unredacted HAR request cookie 'bff_session'"],
+        ] {
+            assert!(
+                has_all(&secret_errs, needles),
+                "missing secret leak error {needles:?}, got: {secret_errs:?}"
+            );
+        }
+    }
 }

@@ -6,6 +6,8 @@ session:
   secure_cookie_name: "__Host-bff_session"
   insecure_cookie_name: "bff_session"
   pkce_cookie_name: "bff_oidc_pkce"
+  secure_pkce_cookie_name: "__Host-bff_oidc_pkce"
+  insecure_pkce_cookie_name: "bff_oidc_pkce"
   csrf_header: "x-csrf-token"
   redis_key_prefix: "bff:sess"
   rate_limit_key_prefix: "rl:bff"

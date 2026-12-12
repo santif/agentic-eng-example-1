@@ -21,8 +21,11 @@ change to business behavior or external wire contracts.
     `add-building-block` (or `build-ui-kit` for `<kit_root>/typescript/`) so
     self-contained manifests and `specctl extract-check` purity are enforced.
   - Restructuring portal slices under `<web_root>/` without changing business
-    behavior -> execute via `implement-ui-feature` keeping `# Design:` and
-    `@implements` traceability intact.
+    behavior -> execute via `implement-ui-feature` keeping pure `.feature` UX
+    specifications, `# Design:` <-> `@implements` traceability, deterministic
+    `createContractTestServer` + `axe` `*.test.ts(x)` floors, and zero `*.steps.*`
+    files intact (and re-verify affected portal flows via `acceptance-test` in
+    `portal-browser` mode when routing or interactive structure changes).
   - Updating architectural decisions or technical design guides (`<kb_root>/decisions/`,
     `<kb_root>/design/`) -> execute via `record-decision`.
 
@@ -44,8 +47,8 @@ change to business behavior or external wire contracts.
    - Maintain strict Cargo layer isolation (`domain` pure/synchronous without
      `serde`/`async`/I/O; `application` free of drivers/HTTP/`serde`; `infra`
      and `presentation` isolated; zero cross-context crate imports).
-   - Carry `//! @implements ...` headers onto every split, renamed, or relocated
-     Rust module so `specctl trace` never loses coverage.
+   - Carry `//! @implements ...` / `// @implements ...` headers onto every split,
+     renamed, or relocated module so `specctl trace` never loses coverage.
    - Never rewrite already-applied SQL migrations.
    - When refactoring test suites or in-memory harnesses, verify that test
      assertions still fail under real mutations (no tautological assertions or

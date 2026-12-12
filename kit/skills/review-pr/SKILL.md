@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: "Read-only adversarial four-layer and test-coverage Pull Request reviewer orchestrated via flow (or explicit /review-pr): inspect a remote PR or base...head branch diff across <kb_root>/, <contracts_root>/, <services_root>/, <tests_root>/, and <kit_root>/ purity, probe for silent coverage gaps or tautological tests, and report severity-ranked actionable findings without editing the working tree or merging."
+description: "Read-only adversarial four-layer and test-coverage Pull Request reviewer orchestrated via flow (or explicit /review-pr): inspect a remote PR or base...head branch diff across <kb_root>/, <contracts_root>/, <services_root>/, <tests_root>/, <web_root>/, and <kit_root>/ purity, probe for silent coverage gaps or tautological tests, and report severity-ranked actionable findings without editing the working tree or merging."
 ---
 
 # Review Pull Request
@@ -43,8 +43,8 @@ branch diff using the repository's four-layer architecture and coverage standard
      limits vs production storage/transport guarantees.
 3. **Contracts (`<contracts_root>/`):**
    - Strict OpenAPI 3.1 (`additionalProperties: false`, UTC RFC 3339 patterns),
-     matching `refusals.yaml` priorities and `edge.yaml` auth routes, zero
-     `json`/`jsonb` domain columns in `data/*.yaml`, complete `samples/manifest.json`.
+     matching `refusals.yaml` priorities and `edge.yaml` / `bff.yaml` auth routes,
+     zero `json`/`jsonb` domain columns in `data/*.yaml`, complete `samples/manifest.json`.
 4. **Rust Services, Coverage Quality & `<kit_root>/` Purity (`<services_root>/`, `<tests_root>/`, `<kit_root>/`):**
    - Layer isolation (`domain` pure/sync; `application` free of drivers/`serde`;
      `infra` <-> `presentation` isolated; zero cross-context imports), accurate
@@ -56,13 +56,20 @@ branch diff using the repository's four-layer architecture and coverage standard
    - `<kit_root>/` maintains zero project vocabulary, valid single-line skill
      frontmatter, and self-contained `Cargo.toml` and `<kit_root>/typescript/`
      `package.json` manifests passing `specctl extract-check`.
-5. **BFF Gateways and Gherkin-First Portals (`<web_root>/`, when touched):**
+5. **BFF Gateways and Hybrid Gherkin Portals (`<web_root>/`, when touched):**
    - Declarative BFF configurations contain zero embedded domain logic and keep
      existing per-context gateways and attestations intact.
-   - Macro-components carry `# Design:` Gherkin `.feature` files paired with
-     `@implements` modules, bind MSW strictly to `<contracts_root>/samples/` and
-     `<contracts_root>/refusals.yaml` (no hand-rolled drifting mocks), pass
-     `vitest-axe`, and never hardcode arbitrary hex colors or cross-portal imports.
+   - Macro-components carry pure business/UX `# Design:` Gherkin `.feature` files
+     (zero `*.steps.*` files, zero selector/HTTP/wire/framework leaks, `>= 1 Then`
+     per scenario, zero weakening of `.feature` expectations to hide UI bugs)
+     paired with `@implements` modules covering every portal `use_case` in
+     `<contracts_root>/bff.yaml`.
+   - Deterministic `*.test.ts(x)` suites bind `createContractTestServer` strictly
+     to `<contracts_root>/samples/` and `<contracts_root>/refusals.yaml` (no
+     hand-rolled mocks or `page.route` interception), pass `vitest-axe`, and never
+     hardcode arbitrary hex colors or cross-portal imports; and touched portal UI
+     slices are backed by verified independent real-browser evidence
+     (`specctl evidence verify --check-tree`).
 
 ## Output Format
 

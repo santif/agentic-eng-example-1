@@ -101,7 +101,7 @@ cargo run --quiet --package specctl -- contracts check
 - Run `design-domain` to model or evolve pure DMMF types, invariants, synchronous `decide` functions, `@implements` headers, and domain `# Examples` unit tests in `<services_root>/crates/<context>-domain/`.
 - Run `implement-service` to wire application ports and workflows, forward-only SQL migrations and persistence/event adapters, HTTP presentation and gateway/BFF policy, binaries/compose/env docs, and fast zero-container in-memory + golden-sample tests.
 - Run `implement-adapter` if real external I/O adapters (HTTP client, SMTP, Redis, JetStream, scheduler) are added or modified.
-- When `<web_root>/` is active and portal UI behavior is affected, run `implement-ui-feature` to author/update co-located Gherkin `.feature` specs (`# Design: ...`), golden-sample MSW tests, and `<DesignSystemProvider>`-scoped components (`// @implements ...`).
+- When `<web_root>/` is active and portal UI behavior is affected, run `implement-ui-feature` to author/update co-located pure business/UX Gherkin `.feature` specs (`# Design: ...`, zero persistent `*.steps.*` files), fast deterministic `createContractTestServer` + `vitest-axe` `*.test.ts(x)` suites, and `<DesignSystemProvider>`-scoped components (`// @implements ...`).
 
 **Gate:**
 
@@ -125,8 +125,9 @@ make web-check
 2. **End-to-end and race verification (`e2e`):** update or extend Hurl
    scenarios (and deterministic race scripts when fault or ordering semantics
    change) and execute them against the local stack.
-3. **Optional stakeholder acceptance (`acceptance-test`):** run plain-language
-   Gherkin validation (strictly outside OKF attestation).
+3. **Real-browser portal & stakeholder Gherkin verification (`acceptance-test` — strictly outside OKF §10 attestation):**
+   - **Mandatory `portal-browser` verification** whenever `<web_root>/apps/<portal>/` UI slices or `.feature` files were added or modified: run an independent fresh-context read-only Verifier Agent against `make up`, emit `target/evidence/<run-id>/`, and validate with `cargo run --quiet --package specctl -- evidence verify target/evidence/<run-id> --check-tree`.
+   - **Optional `cross-actor-journey` run** on `<tests_root>/acceptance/features/*.feature` when stakeholder-level end-to-end journey validation is requested.
 4. **Cross-layer drift audit (`check-drift`):** audit alignment across all
    layers and remediate any genuine divergence (re-running affected checks and
    updating `attest` preparation if rules or examples changed).
@@ -175,9 +176,9 @@ follow the same 4 phases and 3 human checkpoints with closed-world cleanup:
    `<contracts_root>/samples/manifest.json` and `<tests_root>/fixtures/`.
 4. **Phases 3–4 (`design-domain` -> `implement-service` -> `implement-ui-feature` -> `attest` -> `e2e` -> `check-drift` -> `review-change`):**
    Remove retired domain/application/presentation code and `@implements` tags,
-   remove retired portal Gherkin `.feature` slices and `<web_root>/` `@implements`
-   modules when `<web_root>/` is active, use **new forward-only SQL migrations**
-   if retiring database columns/tables (never edit historical migrations), update
+   remove retired portal Gherkin `.feature` slices, `*.test.ts(x)` contract suites,
+   and `<web_root>/` `@implements` modules when `<web_root>/` is active, use
+   **new forward-only SQL migrations** if retiring database columns/tables (never edit historical migrations), update
    the deterministic rule executor, `<kb_root>/computations/`, `<tests_root>/e2e/`,
    `<tests_root>/races/`, and `<tests_root>/acceptance/features/*.feature`
    (`# Design:` headers and retired scenarios), and verify zero dangling IDs via

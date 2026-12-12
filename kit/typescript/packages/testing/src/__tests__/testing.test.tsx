@@ -371,6 +371,7 @@ describe('@kit/testing disk catalog sealing, strict Gherkin parser, negative gua
       reset: () => {},
       useSample: () => {},
       useRefusal: () => {},
+      useNoContent: () => {},
       beginScenario: () => {},
       endScenarioVerification: () => {},
       getConsumedHandlers: () => [],
@@ -660,7 +661,7 @@ Feature: Non-adjacent no-http comment
     ).toThrow(ContractAntiDriftError);
   });
 
-  it('NEGATIVE GUARD 4 + M3: rejects non-2xx useSample status, unregistered samples, event samples, mismatched refusal codes, and drifted request bodies', async () => {
+  it('NEGATIVE GUARD 4 + M3: rejects non-2xx or 204 useSample status, unregistered samples, event samples, mismatched refusal codes, and drifted request bodies; supports 204 via useNoContent', async () => {
     expect(() =>
       isolatedServer.useSample({
         method: 'get',
@@ -669,6 +670,55 @@ Feature: Non-adjacent no-http comment
         status: 422,
       }),
     ).toThrow(/2xx HTTP status code/i);
+
+    expect(() =>
+      isolatedServer.useSample({
+        method: 'delete',
+        path: 'http://localhost/api/entries/ENT-1',
+        sample: 'http/entries-list.json',
+        status: 204,
+      }),
+    ).toThrow(/useNoContent/i);
+
+    const noContentFeature = parseFeature(`# Design: UC-101
+Feature: Empty 204 response contract guard
+  Scenario: Delete operation completes with 204 No Content and records consumed handler
+    When the client deletes an entry via 204 No Content
+`);
+    let seenCsrf: string | null = null;
+    await executeScenarioWithGuards({
+      scenario: noContentFeature.scenarios[0]!,
+      contractServer: isolatedServer,
+      registeredScenarioSteps: [
+        {
+          pattern: 'the client deletes an entry via 204 No Content',
+          handler: async () => {
+            isolatedServer.useNoContent({
+              method: 'delete',
+              path: 'http://localhost/api/entries/ENT-1',
+              onRequest: ({ request }) => {
+                seenCsrf = request.headers.get('x-csrf-token');
+              },
+            });
+            const client = createHttpClient({
+              baseUrl: 'http://localhost',
+              getCsrfToken: () => 'csrf-204-token',
+            });
+            const result = await client.delete<void>('/api/entries/ENT-1');
+            expect(result).toBeUndefined();
+            expect(isolatedServer.getConsumedHandlers()).toEqual([
+              {
+                kind: 'no-content',
+                identifier: '204-no-content',
+                method: 'DELETE',
+                path: 'http://localhost/api/entries/ENT-1',
+              },
+            ]);
+          },
+        },
+      ],
+    });
+    expect(seenCsrf).toBe('csrf-204-token');
 
     expect(() => TEST_CATALOG.resolveOpenApiSample('http/invented.json')).toThrow(
       ContractAntiDriftError,

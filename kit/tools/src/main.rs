@@ -6,7 +6,8 @@ use clap::{Parser, Subcommand};
 
 use specctl::attest::{AttestFilter, DEFAULT_RECEIPTS_DIR, VerifyOptions};
 use specctl::config::WorkspacePaths;
-use specctl::{attest, contracts, extract, invariants, okf, profile, trace};
+use specctl::evidence::VerifyEvidenceOptions;
+use specctl::{attest, contracts, evidence, extract, invariants, okf, profile, trace};
 
 #[derive(Parser)]
 #[command(
@@ -47,6 +48,11 @@ enum Commands {
     Attest {
         #[command(subcommand)]
         action: AttestAction,
+    },
+    /// Deterministically validate real-browser UI verification evidence outside OKF §10 attestation.
+    Evidence {
+        #[command(subcommand)]
+        action: EvidenceAction,
     },
     /// Verify kit/ purity, self-contained manifests, and standalone compilation.
     ExtractCheck,
@@ -113,6 +119,21 @@ enum AttestAction {
         receipts_dir: PathBuf,
         #[arg(long)]
         strict_commit: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum EvidenceAction {
+    /// Validate an evidence.json file or directory against live .feature hashes, 1:1 steps, mechanical Then assertions, and secret redaction.
+    Verify {
+        /// Path to an evidence.json file or directory containing evidence.json run artifacts.
+        path: PathBuf,
+        /// Also verify that evidence `tree_sha256` matches the current workspace `<web_root>` + `<contracts_root>` files.
+        #[arg(long)]
+        check_tree: bool,
+        /// Validate schema, hashes, 1:1 coverage, and secret redaction even when run status is FAIL, BLOCKED, or INCONCLUSIVE.
+        #[arg(long)]
+        allow_non_pass: bool,
     },
 }
 
@@ -215,6 +236,28 @@ fn run() -> Result<bool> {
                     },
                 )?;
                 report_gate("attest verify", &errors)
+            }
+        },
+        Commands::Evidence { action } => match action {
+            EvidenceAction::Verify {
+                path,
+                check_tree,
+                allow_non_pass,
+            } => {
+                let target = if path.is_absolute() {
+                    path
+                } else {
+                    ws.root.join(path)
+                };
+                let errors = evidence::verify_evidence(
+                    &ws,
+                    &target,
+                    VerifyEvidenceOptions {
+                        check_tree,
+                        allow_non_pass,
+                    },
+                )?;
+                report_gate("evidence verify", &errors)
             }
         },
         Commands::ExtractCheck => {

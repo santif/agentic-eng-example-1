@@ -152,6 +152,96 @@
       "schema": "CatalogueProductListResponse"
     },
     {
+      "file": "http/ordering-catalogue-products-page-2.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products-empty.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products-withdrawn.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products-unit.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products-price-desc.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products-after-add.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products-after-price-update.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-catalogue-products-after-offer-toggle.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CatalogueProductListResponse"
+    },
+    {
+      "file": "http/ordering-add-product-request.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "AddProductRequest"
+    },
+    {
+      "file": "http/ordering-add-product-confirmation.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "ProductConfirmationResponse"
+    },
+    {
+      "file": "http/ordering-set-product-price-request.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "ProductPriceRequest"
+    },
+    {
+      "file": "http/ordering-product-pear-confirmation.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "ProductConfirmationResponse"
+    },
+    {
+      "file": "http/ordering-change-offer-status-request.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "OfferStatusRequest"
+    },
+    {
+      "file": "http/ordering-withdraw-offer-status-request.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "OfferStatusRequest"
+    },
+    {
+      "file": "http/ordering-product-appl-confirmation.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "ProductConfirmationResponse"
+    },
+    {
       "file": "http/ordering-customer-orders.json",
       "kind": "openapi",
       "spec": "http/ordering.openapi.yaml",
@@ -218,6 +308,36 @@
       "schema": "InstructionReply"
     },
     {
+      "file": "http/bff-session-dev-token-request.json",
+      "kind": "openapi",
+      "spec": "external/bff-session.openapi.yaml",
+      "schema": "DevTokenExchangeRequest"
+    },
+    {
+      "file": "http/bff-session-merchandiser.json",
+      "kind": "openapi",
+      "spec": "external/bff-session.openapi.yaml",
+      "schema": "BffSessionResponse"
+    },
+    {
+      "file": "http/bff-session-customer.json",
+      "kind": "openapi",
+      "spec": "external/bff-session.openapi.yaml",
+      "schema": "BffSessionResponse"
+    },
+    {
+      "file": "http/bff-session-picker.json",
+      "kind": "openapi",
+      "spec": "external/bff-session.openapi.yaml",
+      "schema": "BffSessionResponse"
+    },
+    {
+      "file": "http/bff-session-carrier.json",
+      "kind": "openapi",
+      "spec": "external/bff-session.openapi.yaml",
+      "schema": "BffSessionResponse"
+    },
+    {
       "file": "http/refusal-request-unreadable.json",
       "kind": "refusal"
     },
@@ -279,6 +399,30 @@
     },
     {
       "file": "http/refusal-csrf-rejected.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-not-authenticated.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-not-authorised.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-product-code-taken.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-product-not-found.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-product-price-below-one-cent.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-ordering-unavailable.json",
       "kind": "refusal"
     }
   ]
