@@ -4,7 +4,7 @@ PROD_IMAGES := migrator outbox-relay ordering-gateway billing-gateway shipping-g
 	ordering-api ordering-worker billing-api billing-worker billing-scheduler \
 	shipping-api shipping-worker notifications-worker notifications-mailer
 
-.PHONY: check build fmt lint test okf-check profile-check contracts-check trace invariants extract-check up down images test-e2e test-races attest-rules attest-all attest-verify
+.PHONY: check build fmt lint test okf-check profile-check contracts-check trace invariants extract-check up down up-keycloak down-keycloak images test-e2e test-races test-keycloak-e2e attest-rules attest-all attest-verify
 
 check: fmt lint test
 	$(SPECCTL) check
@@ -45,6 +45,12 @@ up:
 down:
 	docker compose down -v
 
+up-keycloak:
+	docker compose -f compose.yaml -f compose.keycloak.yaml up -d --build --wait
+
+down-keycloak:
+	docker compose -f compose.yaml -f compose.keycloak.yaml down -v
+
 images:
 	@for target in $(PROD_IMAGES); do \
 	  echo "==> Building production image: the-shop/$$target:prod"; \
@@ -56,6 +62,9 @@ test-e2e:
 
 test-races:
 	./tests/races/run.sh
+
+test-keycloak-e2e:
+	./tests/e2e/verify-keycloak.sh
 
 attest-rules:
 	$(SPECCTL) attest run --kind rule

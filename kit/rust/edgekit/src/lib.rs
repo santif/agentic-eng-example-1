@@ -394,11 +394,7 @@ async fn handle_gateway_request(State(state): State<Arc<GatewayState>>, req: Req
     };
 
     // 3. Enforce route role & required claims
-    let token_role = claims
-        .get(&state.jwt.role_claim)
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if token_role != rule.role {
+    if !claim_matches_role(&claims, &state.jwt.role_claim, &rule.role) {
         return httpkit::refusal(StatusCode::FORBIDDEN, "not-authorised");
     }
     for claim_name in &rule.required_claims {
@@ -604,6 +600,75 @@ fn unauthenticated() -> Response {
         "not-authenticated",
         &[(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))],
     )
+}
+
+/// Resolves a claim from a JWT payload by flat top-level key or dot-delimited object path.
+///
+/// Exact top-level keys take precedence over dot-splitting so namespaced claims such as
+/// `https://idp.example/roles` work alongside nested paths such as `realm_access.roles`.
+pub fn extract_claim_value<'a>(
+    claims: &'a serde_json::Map<String, Value>,
+    claim_path: &str,
+) -> Option<&'a Value> {
+    if claim_path.trim().is_empty() {
+        return None;
+    }
+    if let Some(direct) = claims.get(claim_path) {
+        return Some(direct);
+    }
+    if !claim_path.contains('.') {
+        return None;
+    }
+    let mut segments = claim_path.split('.');
+    let first = segments.next()?;
+    if first.is_empty() {
+        return None;
+    }
+    let mut current = claims.get(first)?;
+    for segment in segments {
+        if segment.is_empty() {
+            return None;
+        }
+        current = current.as_object()?.get(segment)?;
+    }
+    Some(current)
+}
+
+/// Extracts all non-empty string roles from the configured claim (single string or string array).
+pub fn extract_roles(claims: &serde_json::Map<String, Value>, role_claim: &str) -> Vec<String> {
+    match extract_claim_value(claims, role_claim) {
+        Some(Value::String(role)) if !role.trim().is_empty() => vec![role.clone()],
+        Some(Value::Array(items)) => {
+            let mut roles = Vec::new();
+            for item in items {
+                if let Some(role) = item.as_str()
+                    && !role.trim().is_empty()
+                    && !roles.iter().any(|existing| existing == role)
+                {
+                    roles.push(role.to_owned());
+                }
+            }
+            roles
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Returns `true` when the configured role claim equals `required_role` or is a JSON array
+/// containing `required_role`.
+pub fn claim_matches_role(
+    claims: &serde_json::Map<String, Value>,
+    role_claim: &str,
+    required_role: &str,
+) -> bool {
+    if required_role.trim().is_empty() {
+        return false;
+    }
+    match extract_claim_value(claims, role_claim) {
+        Some(Value::String(role)) => role == required_role,
+        Some(Value::Array(items)) => items.iter().any(|v| v.as_str() == Some(required_role)),
+        _ => false,
+    }
 }
 
 /// Matches a parameterized OpenAPI-style path template (`/items/{id}/status`) against a concrete path.
@@ -1174,5 +1239,276 @@ uLUfs4hr+2fg6Gc1XFRsX9aFg1imfe3WcHITuvw+T0kPR4rmuLmuFytG
             2,
             "single-flight must collapse concurrent recovery fetches into one"
         );
+    }
+
+    #[test]
+    fn role_claim_matching_supports_single_array_nested_and_namespaced_claims() {
+        let flat_single: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"role": "buyer"})).unwrap();
+        assert!(claim_matches_role(&flat_single, "role", "buyer"));
+        assert!(!claim_matches_role(&flat_single, "role", "inspector"));
+        assert_eq!(extract_roles(&flat_single, "role"), vec!["buyer"]);
+
+        let flat_array: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"roles": ["inspector", "buyer", "buyer", 42, null, ""]}))
+                .unwrap();
+        assert!(claim_matches_role(&flat_array, "roles", "buyer"));
+        assert!(claim_matches_role(&flat_array, "roles", "inspector"));
+        assert!(!claim_matches_role(&flat_array, "roles", "operator"));
+        assert_eq!(
+            extract_roles(&flat_array, "roles"),
+            vec!["inspector", "buyer"]
+        );
+
+        let nested: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"realm_access": {"roles": ["auditor", "buyer"]}}))
+                .unwrap();
+        assert!(claim_matches_role(&nested, "realm_access.roles", "buyer"));
+        assert!(claim_matches_role(&nested, "realm_access.roles", "auditor"));
+        assert!(!claim_matches_role(
+            &nested,
+            "realm_access.roles",
+            "operator"
+        ));
+        assert!(!claim_matches_role(&nested, ".realm_access.roles", "buyer"));
+        assert!(!claim_matches_role(&nested, "realm_access.", "buyer"));
+        assert!(!claim_matches_role(&nested, "realm_access..roles", "buyer"));
+        assert!(!claim_matches_role(&nested, "", "buyer"));
+        assert!(!claim_matches_role(&nested, "realm_access.roles", ""));
+
+        let namespaced: serde_json::Map<String, Value> =
+            serde_json::from_value(json!({"https://idp.example/roles": ["buyer", "inspector"]}))
+                .unwrap();
+        assert!(claim_matches_role(
+            &namespaced,
+            "https://idp.example/roles",
+            "buyer"
+        ));
+        assert!(!claim_matches_role(
+            &namespaced,
+            "https://idp.example/roles",
+            "operator"
+        ));
+
+        let malformed: serde_json::Map<String, Value> = serde_json::from_value(json!({
+            "realm_access": "not-an-object",
+            "empty_roles": [],
+            "num_role": 7
+        }))
+        .unwrap();
+        assert!(!claim_matches_role(
+            &malformed,
+            "realm_access.roles",
+            "buyer"
+        ));
+        assert!(!claim_matches_role(&malformed, "empty_roles", "buyer"));
+        assert!(!claim_matches_role(&malformed, "num_role", "buyer"));
+    }
+
+    #[tokio::test]
+    async fn gateway_authorizes_multi_role_array_and_dot_path_claims() {
+        const MULTI_ROLE_POLICY: &str = r#"
+jwt:
+  default_role_claim: "role"
+roles:
+  buyer:
+    headers:
+      x-buyer-id: "sub"
+      x-buyer-email: "email"
+  inspector:
+    headers:
+      x-inspector-id: "sub"
+  operator:
+    headers:
+      x-operator-id: "sub"
+strip_incoming_headers:
+  - "x-buyer-id"
+  - "x-buyer-email"
+  - "x-inspector-id"
+  - "x-operator-id"
+forwarded_headers:
+  - "x-request-id"
+routes:
+  - context: "alpha"
+    method: "POST"
+    path: "/alpha/items"
+    role: "buyer"
+    required_claims: ["sub", "email"]
+  - context: "alpha"
+    method: "POST"
+    path: "/alpha/reviews"
+    role: "inspector"
+    required_claims: ["sub"]
+  - context: "alpha"
+    method: "POST"
+    path: "/alpha/dispatch"
+    role: "operator"
+    required_claims: ["sub"]
+"#;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let upstream = Router::new()
+            .route(
+                "/alpha/items",
+                post(|headers: HeaderMap| async move {
+                    let id = headers
+                        .get("x-buyer-id")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let email = headers
+                        .get("x-buyer-email")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    httpkit::json_value(StatusCode::CREATED, &json!({"id": id, "email": email}))
+                }),
+            )
+            .route(
+                "/alpha/reviews",
+                post(|headers: HeaderMap| async move {
+                    let id = headers
+                        .get("x-inspector-id")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    httpkit::json_value(StatusCode::OK, &json!({"inspector": id}))
+                }),
+            )
+            .route(
+                "/alpha/dispatch",
+                post(|| async { httpkit::json_value(StatusCode::OK, &json!({"ok": true})) }),
+            );
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, upstream).await;
+        });
+
+        let policy = EdgePolicy::from_yaml(MULTI_ROLE_POLICY).unwrap();
+        let secret = "multi-role-secret";
+        let future_exp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+
+        // 1. Flat `roles` array claim
+        let flat_state = GatewayState::new(
+            "alpha",
+            format!("http://{addr}"),
+            Duration::from_secs(2),
+            &policy,
+            JwtVerifierConfig {
+                algorithm: Algorithm::HS256,
+                key_source: JwtKeySource::Static(DecodingKey::from_secret(secret.as_bytes())),
+                issuer: None,
+                audience: None,
+                role_claim: "roles".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let flat_app = router(flat_state, httpkit::always_ready());
+        let multi_tok = sign_token(
+            secret,
+            json!({
+                "sub": "U-MULTI",
+                "email": "multi@example.test",
+                "roles": ["buyer", "inspector"],
+                "exp": future_exp
+            }),
+        );
+
+        let r_buyer = flat_app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {multi_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_buyer.status(), StatusCode::CREATED);
+        let buyer_body: Value =
+            serde_json::from_slice(&to_bytes(r_buyer.into_body(), 1024).await.unwrap()).unwrap();
+        assert_eq!(
+            buyer_body,
+            json!({"id": "U-MULTI", "email": "multi@example.test"})
+        );
+
+        let r_inspector = flat_app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/reviews")
+                    .header(header::AUTHORIZATION, format!("Bearer {multi_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_inspector.status(), StatusCode::OK);
+        let insp_body: Value =
+            serde_json::from_slice(&to_bytes(r_inspector.into_body(), 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(insp_body, json!({"inspector": "U-MULTI"}));
+
+        let r_forbidden = flat_app
+            .oneshot(
+                Request::post("/alpha/dispatch")
+                    .header(header::AUTHORIZATION, format!("Bearer {multi_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_forbidden.status(), StatusCode::FORBIDDEN);
+
+        // 2. Nested dot-path `realm_access.roles` claim
+        let nested_state = GatewayState::new(
+            "alpha",
+            format!("http://{addr}"),
+            Duration::from_secs(2),
+            &policy,
+            JwtVerifierConfig {
+                algorithm: Algorithm::HS256,
+                key_source: JwtKeySource::Static(DecodingKey::from_secret(secret.as_bytes())),
+                issuer: None,
+                audience: None,
+                role_claim: "realm_access.roles".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let nested_app = router(nested_state, httpkit::always_ready());
+        let nested_tok = sign_token(
+            secret,
+            json!({
+                "sub": "U-NESTED",
+                "email": "nested@example.test",
+                "realm_access": { "roles": ["buyer"] },
+                "exp": future_exp
+            }),
+        );
+
+        let r_nested_ok = nested_app
+            .clone()
+            .oneshot(
+                Request::post("/alpha/items")
+                    .header(header::AUTHORIZATION, format!("Bearer {nested_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_nested_ok.status(), StatusCode::CREATED);
+
+        let r_nested_403 = nested_app
+            .oneshot(
+                Request::post("/alpha/reviews")
+                    .header(header::AUTHORIZATION, format!("Bearer {nested_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_nested_403.status(), StatusCode::FORBIDDEN);
     }
 }

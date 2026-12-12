@@ -1,5 +1,9 @@
 # Update Log
 
+## 2026-12-12
+
+- Added `ADR-0015` standardizing local and integration OIDC authentication on a declarative Keycloak realm (`compose.keycloak.yaml`, `infra/keycloak/realm-the-shop.json`, `make up-keycloak`) and extending `edgekit` role matching to accept single-string or string-array claims across flat or dot-delimited paths (`JWT_ROLE_CLAIM`), updating `decisions/index.md`, `design/modeling-guide.md`, `design/edge-and-adapters.md`, and `design/reference-architecture.md`.
+
 ## 2026-12-11
 
 - Added `ADR-0012` superseding `ADR-0001` to consolidate DMMF domain modeling, sub-second zero-container in-memory multi-context verification (`in_memory_shop_test.rs` with optimistic-revision conflict detection and injection), centralized 100% golden-sample round-trip coverage (`contract_samples_test.rs`), and distributed services onto a single Rust workspace; removed `design/`, `kit/gleam/`, and BEAM dependencies, aligned `order-cut-off.md` and `ADR-0003`/`ADR-0006`/`ADR-0008`/`ADR-0011` details, and hardened `kit/skills/` and `specctl`.

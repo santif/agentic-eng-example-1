@@ -1,0 +1,319 @@
+{
+  "realm": "the-shop",
+  "displayName": "The Shop",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "accessTokenLifespan": 3600,
+  "ssoSessionIdleTimeout": 3600,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      {
+        "name": "customer",
+        "description": "Shop customer placing, paying, tracking, cancelling, and refunding orders."
+      },
+      {
+        "name": "merchandiser",
+        "description": "Catalogue administrator adding products and updating prices and offer status."
+      },
+      {
+        "name": "picker",
+        "description": "Warehouse picker viewing eligible picking lists and recording picking results."
+      },
+      {
+        "name": "carrier",
+        "description": "Delivery carrier recording shipment dispatches and delivery outcomes."
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "storefront-bff",
+      "name": "Storefront Web BFF",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "dev-storefront-bff-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8071/auth/callback",
+        "http://localhost:8071/auth/callback"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:8071",
+        "http://localhost:8071"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm-roles-flat",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "merchandising-bff",
+      "name": "Merchandising Web BFF",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "dev-merchandising-bff-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8072/auth/callback",
+        "http://localhost:8072/auth/callback"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:8072",
+        "http://localhost:8072"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm-roles-flat",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "picking-bff",
+      "name": "Picking Web BFF",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "dev-picking-bff-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8073/auth/callback",
+        "http://localhost:8073/auth/callback"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:8073",
+        "http://localhost:8073"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm-roles-flat",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "carrier-bff",
+      "name": "Carrier Web BFF",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "dev-carrier-bff-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8074/auth/callback",
+        "http://localhost:8074/auth/callback"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:8074",
+        "http://localhost:8074"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm-roles-flat",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "shop-cli",
+      "name": "The Shop Terminal Client (TUI/CLI)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1",
+        "http://localhost"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "true",
+        "oauth2.device.polling.interval": "2"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm-roles-flat",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Customer",
+      "email": "alice@theshop.example",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "alice-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["customer"]
+    },
+    {
+      "username": "marta",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Marta",
+      "lastName": "Merchandiser",
+      "email": "marta@theshop.example",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "marta-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["merchandiser"]
+    },
+    {
+      "username": "paco",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Paco",
+      "lastName": "Picker",
+      "email": "paco@theshop.example",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "paco-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["picker"]
+    },
+    {
+      "username": "carlos",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Carlos",
+      "lastName": "Carrier",
+      "email": "carlos@theshop.example",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "carlos-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["carrier"]
+    },
+    {
+      "username": "multi",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Morgan",
+      "lastName": "Multi",
+      "email": "multi@theshop.example",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "multi-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["customer", "merchandiser", "picker", "carrier"]
+    }
+  ]
+}

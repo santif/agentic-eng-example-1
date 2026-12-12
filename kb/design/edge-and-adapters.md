@@ -4,18 +4,18 @@ title: "Edge security and external adapter contracts"
 description: "This guide specifies gateway authentication, uniform malformed-input refusals, payment provider protocol semantics, and mail delivery guarantees."
 tags: [ordering, billing, shipping, notifications, design, edge, payment, notification]
 status: draft
-generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T12:10:00Z" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-12T02:18:00Z" }
 ---
 
 # Overview
 
-Edge gateways and external system adapters form the anti-corruption boundaries of the production system. Their normative route/role policies live in `contracts/edge.yaml` and refusal shapes in `contracts/refusals.yaml` ([ADR-0005](../decisions/adr-0005-gateway-edge-authentication.md), [ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md)).
+Edge gateways and external system adapters form the anti-corruption boundaries of the production system. Their normative route/role policies live in `contracts/edge.yaml` and refusal shapes in `contracts/refusals.yaml` ([ADR-0005](../decisions/adr-0005-gateway-edge-authentication.md), [ADR-0007](../decisions/adr-0007-external-adapter-failure-semantics.md), [ADR-0015](../decisions/adr-0015-keycloak-idp-and-multi-role-edge-claims.md)).
 
 # Edge gateways and authentication
 
 Every HTTP-facing context (`Ordering`, `Billing`, `Shipping`) is exposed exclusively through its dedicated gateway (`<context>-gateway`); backend API containers bind only on the internal network.
 
-- **JWT verification:** Gateways accept `authorization: Bearer <JWT>` signed under the single configured algorithm (`HS256`, `RS256`, or `ES256`), verified either via a static key (`JWT_KEY`) or a cached remote JWKS endpoint (`JWKS_URL`, with `kid` lookup, key-rotation refetch on cache miss, and `503 authentication-unavailable` when the JWKS endpoint cannot be fetched and no cached key exists). Gateways require `exp`, validate `nbf` when present, validate `iss`/`aud` when configured, and match the route's required role (`customer`, `merchandiser`, `picker`, `carrier`) plus mandatory claims (`email` for [UC-001](../use-cases/uc-001-place-an-order.md)).
+- **JWT verification:** Gateways accept `authorization: Bearer <JWT>` signed under the single configured algorithm (`HS256`, `RS256`, or `ES256`), verified either via a static key (`JWT_KEY`) or a cached remote JWKS endpoint (`JWKS_URL`, with `kid` lookup, key-rotation refetch on cache miss, and `503 authentication-unavailable` when the JWKS endpoint cannot be fetched and no cached key exists). Gateways require `exp`, validate `nbf` when present, validate `iss`/`aud` when configured, and match the route's required role (`customer`, `merchandiser`, `picker`, `carrier`) from `JWT_ROLE_CLAIM` (supporting flat claim names such as `role`/`roles` or dot-delimited nested paths such as `realm_access.roles`, matching either a single string or membership in a JSON array of strings per [ADR-0015](../decisions/adr-0015-keycloak-idp-and-multi-role-edge-claims.md)) plus mandatory claims (`email` for [UC-001](../use-cases/uc-001-place-an-order.md)).
 - **Header sanitization and injection:** Gateways strip any incoming identity headers (`x-customer-id`, `x-customer-email`, `x-merchandiser-id`, `x-picker-id`, `x-carrier-id`) before injecting verified values from `sub` and `email`.
 - **Rate limiting:** Sliding-window per-caller (`sub`) counter stored in Redis (`kit/rust/rediskit`) with configurable fail-open/fail-closed behavior.
 - **Uniform edge and malformed-input refusals:**
@@ -57,5 +57,6 @@ Notifications separates **composing & recording letters** from **transport deliv
 In development and automated verification builds (`--features ops/dev-clock`):
 
 - `ops` provides `GET/PUT/DELETE /clock` (supporting `"stopped": true` frozen instants shared via a NATS KV bucket), `POST /tokens`, `GET/POST /events`, `GET /settled`, and `POST /reset` (multi-pass clean slate including external simulator and Mailpit reset hooks).
+- An optional local Keycloak OIDC overlay (`compose.keycloak.yaml`, `infra/keycloak/realm-the-shop.json`, `make up-keycloak`) provisions realm `the-shop` (confidential BFF clients, public PKCE + Device Flow `shop-cli` client, and single/multi-role seed users) and switches gateways to `RS256` JWKS verification while keeping the default `ops` `HS256` stack intact for deterministic OKF §10 attestations ([ADR-0015](../decisions/adr-0015-keycloak-idp-and-multi-role-edge-claims.md)).
 - `payment-provider-sim` implements the exact payment provider protocol in memory with scriptable control endpoints (`PUT /scripts/...`, `GET /instructed`, `POST /reset`).
 - Production `release` builds compile without `dev-clock`, excluding both the mutable clock and `ops`.
