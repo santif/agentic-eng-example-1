@@ -385,7 +385,11 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
       {authProblem ? (
         <ProblemBanner
           problem={authProblem}
-          heading="Session action refused"
+          heading={
+            authProblem.title === 'Session security token synchronized'
+              ? authProblem.title
+              : 'Session action refused'
+          }
           onRetry={
             authProblem.code === 'csrf-rejected'
               ? () => {

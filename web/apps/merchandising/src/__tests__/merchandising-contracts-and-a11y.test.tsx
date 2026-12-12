@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   createContractTestServer,
   expectNoAxeViolations,
+  fireEvent,
   loadContractSampleCatalog,
   renderWithDesignSystem,
   screen,
@@ -346,6 +347,9 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         // First sign-out gets 403 csrf-rejected -> re-queries GET /auth/session once and surfaces synchronized banner
         await user.click(screen.getByRole('button', { name: 'Sign out' }));
         const csrfAlert = await screen.findByRole('alert');
+        expect(
+          within(csrfAlert).getByText('Session security token synchronized'),
+        ).toBeInTheDocument();
         expect(within(csrfAlert).getByText('csrf-rejected')).toBeInTheDocument();
         expect(within(csrfAlert).getByText(/refreshed from the active session/i)).toBeInTheDocument();
         expect(sessionProbeCount).toBe(2);
@@ -572,6 +576,51 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         expect(searchReqUrl).toContain('sort=price_desc');
         expect(searchReqUrl).toContain('limit=10');
         expect(searchReqUrl).not.toContain('cursor=');
+
+        // 8. L5 + W7c: Clear filters from EmptyState restores Page 1, and Clear filters FROM Page 2 with active filter strips cursor
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+        const clearButtonsOnEmpty = screen.getAllByRole('button', { name: 'Clear filters' });
+        await user.click(clearButtonsOnEmpty[clearButtonsOnEmpty.length - 1]!);
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+        expect(screen.getByText(/Page 1/)).toBeInTheDocument();
+
+        // Activate Offer status = Withdrawn, advance to Page 2 (cursor active), then click Clear filters (W7c)
+        await user.click(screen.getByLabelText('Offer status'));
+        await user.click(await screen.findByRole('option', { name: 'Withdrawn' }));
+        await waitFor(() => {
+          expect(observedUrls[observedUrls.length - 1]).toContain('offer_status=withdrawn');
+        });
+        await advanceToPage2();
+        expect(observedUrls[observedUrls.length - 1]).toContain('cursor=');
+        expect(observedUrls[observedUrls.length - 1]).toContain('offer_status=withdrawn');
+
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+        await waitFor(() => {
+          expect(observedUrls[observedUrls.length - 1]).not.toContain('offer_status=');
+        });
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+        expect(screen.getByText(/Page 1/)).toBeInTheDocument();
+        const clearedFromPage2Url = observedUrls[observedUrls.length - 1]!;
+        expect(clearedFromPage2Url).not.toContain('cursor=');
+        expect(clearedFromPage2Url).not.toContain('offer_status=');
+        expect(clearedFromPage2Url).not.toContain('selling_method=');
+        expect(clearedFromPage2Url).not.toContain('q=');
+        expect(clearedFromPage2Url).toContain('sort=name_asc');
       },
     );
 
@@ -691,6 +740,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           const validationAlert = await within(dialog).findByRole('alert');
           expect(validationAlert).toHaveTextContent(/valid decimal price/i);
           expect(dialog.textContent).not.toMatch(/HTTP\s+\d+/);
+          expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
         }
 
         // Submitting "0.00" sends wire request -> 422 product-price-below-one-cent with descriptive detail and zero optimistic status
@@ -703,7 +753,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         expect(
           within(zeroPriceAlert).getByText('Product price must be at least one cent (0.01).'),
         ).toBeInTheDocument();
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
 
         // 1. Valid 4.50 first hits transient 503 ordering-unavailable
         await user.clear(initialPriceInput);
@@ -794,7 +844,14 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         ).toBeInTheDocument();
         expect(duplicateAttemptIdem).toBeTruthy();
         expect(duplicateAttemptIdem).not.toBe(capturedAddHeaders[0]!.idem);
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
+
+        await user.click(within(dupDialog).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: /Add product/i }));
       },
     );
   });
@@ -865,6 +922,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           const fieldAlert = await within(invalidDialog).findByRole('alert');
           expect(fieldAlert).toHaveTextContent(/valid decimal price/i);
           expect(invalidDialog.textContent).not.toMatch(/HTTP\s+\d+/);
+          expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
         }
 
         await user.click(within(invalidDialog).getByRole('button', { name: 'Cancel' }));
@@ -875,29 +933,44 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           screen.getByRole('button', { name: 'Set price for PEAR-CONF' }),
         );
         expect(screen.getAllByText('2.01 / kg')).toHaveLength(2);
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
 
         // 1. UC-012: Update price for PEAR-CONF -> "0.00" -> 422 product-price-below-one-cent (with REFUSAL_DESCRIPTIONS & zero optimistic status)
+        await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
+        const price422Dialog = await screen.findByRole('dialog', {
+          name: 'Update price for PEAR-CONF',
+        });
+        const price422Input = within(price422Dialog).getByLabelText('New price');
+
+        await user.clear(price422Input);
+        await user.type(price422Input, '0.00');
+        await user.click(within(price422Dialog).getByRole('button', { name: 'Save price' }));
+        expect(putPriceCalls).toBe(1);
+
+        const priceAlert = await within(price422Dialog).findByRole('alert');
+        expect(within(priceAlert).getByText('product-price-below-one-cent')).toBeInTheDocument();
+        expect(
+          within(priceAlert).getByText('Product price must be at least one cent (0.01).'),
+        ).toBeInTheDocument();
+        // L1 (W13): queryAllByRole with { hidden: true } inspects background workspace behind aria-modal Dialog
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
+        await expectNoAxeViolations(container);
+
+        await user.click(within(price422Dialog).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Set price for PEAR-CONF' }),
+        );
+
+        // Re-open dialog for M1.3: Valid 2.45 hits transient 503 ordering-unavailable first, then Retry preserves exact Idempotency-Key -> 200
         await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
         const priceDialog = await screen.findByRole('dialog', {
           name: 'Update price for PEAR-CONF',
         });
         const priceInput = within(priceDialog).getByLabelText('New price');
-
-        await user.clear(priceInput);
-        await user.type(priceInput, '0.00');
-        await user.click(within(priceDialog).getByRole('button', { name: 'Save price' }));
-        expect(putPriceCalls).toBe(1);
-
-        const priceAlert = await within(priceDialog).findByRole('alert');
-        expect(within(priceAlert).getByText('product-price-below-one-cent')).toBeInTheDocument();
-        expect(
-          within(priceAlert).getByText('Product price must be at least one cent (0.01).'),
-        ).toBeInTheDocument();
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
-        await expectNoAxeViolations(container);
-
-        // M1.3: Valid 2.45 hits transient 503 ordering-unavailable first, then Retry preserves exact Idempotency-Key -> 200
         const capturedPriceRequests: Array<{
           pathname: string;
           csrf: string | null;
@@ -1091,7 +1164,25 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
             'The requested product code is not registered in the catalogue.',
           ),
         ).toBeInTheDocument();
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
+
+        // Cancel after 404 to verify zero confirmation notice once closed + focus restoration, then re-open to verify 404->200 key rotation
+        await user.click(within(returnDialog).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Return to offer for APPL-GALA' }),
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Return to offer for APPL-GALA' }));
+        const reopenedReturnDialog = await screen.findByRole('dialog');
+        await user.click(
+          within(reopenedReturnDialog).getByRole('button', { name: 'Confirm return to offer' }),
+        );
+        await within(reopenedReturnDialog).findByRole('alert');
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
 
         server.useSample({
           method: 'put',
@@ -1112,7 +1203,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           sample: 'http/ordering-catalogue-products-after-offer-toggle.json',
         });
         await user.click(
-          within(returnDialog).getByRole('button', { name: 'Confirm return to offer' }),
+          within(reopenedReturnDialog).getByRole('button', { name: 'Confirm return to offer' }),
         );
         await waitFor(() => {
           expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1121,7 +1212,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         expect(capturedOfferRequests[2]!.pathname).toBe(
           '/api/ordering/products/APPL-GALA/offer-status',
         );
-        expect(capturedOfferRequests[3]!.idem).not.toBe(capturedOfferRequests[2]!.idem);
+        expect(capturedOfferRequests[4]!.idem).not.toBe(capturedOfferRequests[3]!.idem);
 
         // M1.1: Reserved slash/dot product codes are percent-encoded via encodeURIComponent in both price and offer-status paths
         let encodedOfferPathname = '';
@@ -1182,6 +1273,9 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         await user.click(within(priceDialog).getByRole('button', { name: 'Save price' }));
 
         const syncAlert = await within(priceDialog).findByRole('alert');
+        expect(
+          within(syncAlert).getByText('Session security token synchronized'),
+        ).toBeInTheDocument();
         expect(within(syncAlert).getByText('csrf-rejected')).toBeInTheDocument();
         expect(within(syncAlert).getByText(/refreshed from the active session/i)).toBeInTheDocument();
         expect(sessionCheckCalls).toBe(2);
@@ -1256,6 +1350,141 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
         const expiredAlert = await screen.findByRole('alert');
         expect(within(expiredAlert).getByText('Session expired')).toBeInTheDocument();
         expect(api.getCsrfToken()).toBeNull();
+      },
+    );
+
+    // L2 (N12): POST /api/ordering/products returning 401 not-authenticated closes Add product dialog and transitions to Session expired sign-in
+    await withContractTest(
+      server,
+      'L2 (N12) Add product POST 401 closes dialog, clears CSRF, and transitions to Session expired sign-in',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-merchandiser.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products.json',
+        });
+        server.useRefusal({
+          method: 'post',
+          path: '/api/ordering/products',
+          refusal: 'not-authenticated',
+          sample: 'http/refusal-not-authenticated.json',
+        });
+
+        const api = createMerchandisingApiClient();
+        const user = userEvent.setup();
+        renderMerchandisingPortal('light', api);
+        await screen.findByText('Conference pears');
+        expect(api.getCsrfToken()).toBe('csrf-merchandiser-01');
+
+        await user.click(screen.getByRole('button', { name: /Add product/i }));
+        const addDialog = await screen.findByRole('dialog', { name: 'Add catalogue product' });
+        await user.type(within(addDialog).getByLabelText('Product code'), 'BERRY-RASP');
+        await user.type(within(addDialog).getByLabelText('Product name'), 'Raspberries');
+        await user.type(within(addDialog).getByLabelText('Initial price'), '4.50');
+        await user.click(within(addDialog).getByRole('button', { name: 'Create product' }));
+
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to Merchandising' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        const expiredAlert = await screen.findByRole('alert');
+        expect(within(expiredAlert).getByText('Session expired')).toBeInTheDocument();
+        expect(api.getCsrfToken()).toBeNull();
+      },
+    );
+  });
+
+  it('keeps mutation dialog open on Escape while PUT is in flight (N8) and suppresses late responses after session epoch changes (N9)', async () => {
+    await withContractTest(
+      server,
+      'L2 (N8 & N9) in-flight Escape dismissal guard and post-logout/re-login epoch isolation',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-merchandiser.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+        });
+
+        let markPutInFlight!: () => void;
+        let releaseInFlightPut!: () => void;
+        const putInFlight = new Promise<void>((resolve) => {
+          markPutInFlight = resolve;
+        });
+        const holdPut = new Promise<void>((resolve) => {
+          releaseInFlightPut = resolve;
+        });
+
+        server.useSample({
+          method: 'put',
+          path: '/api/ordering/products/:code/price',
+          sample: 'http/ordering-product-pear-confirmation.json',
+          assertRequestSample: 'http/ordering-set-product-price-request.json',
+          onRequest: async () => {
+            markPutInFlight();
+            await holdPut;
+          },
+        });
+
+        const user = userEvent.setup();
+        renderMerchandisingPortal('light');
+        await screen.findByText('Conference pears');
+
+        await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
+        const priceDialog = await screen.findByRole('dialog', {
+          name: 'Update price for PEAR-CONF',
+        });
+        const priceInput = within(priceDialog).getByLabelText('New price');
+        await user.clear(priceInput);
+        await user.type(priceInput, '2.45');
+        await user.click(within(priceDialog).getByRole('button', { name: 'Save price' }));
+
+        await putInFlight;
+        expect(
+          within(priceDialog).getByRole('button', { name: 'Saving price...' }),
+        ).toBeDisabled();
+
+        // L2 (N8): Pressing Escape while PUT is in flight must NOT close the dialog
+        await user.keyboard('{Escape}');
+        expect(
+          screen.getByRole('dialog', { name: 'Update price for PEAR-CONF' }),
+        ).toBeInTheDocument();
+
+        // L2 (N9): Session closes while PUT is still in flight, and operator signs into a new session
+        // before the stale PUT resolves -> late resolution must NOT emit a confirmation notice
+        server.useNoContent({
+          method: 'delete',
+          path: '/auth/session',
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Sign out', hidden: true }));
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to Merchandising' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+        server.useSample({
+          method: 'post',
+          path: '/auth/session',
+          sample: 'http/bff-session-merchandiser.json',
+        });
+        await user.type(screen.getByLabelText('Operator access token'), 'fresh-merchandiser-jwt');
+        await user.click(screen.getByRole('button', { name: /Sign in with operator token/i }));
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+
+        releaseInFlightPut();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        expect(screen.queryAllByRole('status', { hidden: true })).toHaveLength(0);
+        expect(screen.queryByText(/Updated price for PEAR-CONF/i)).not.toBeInTheDocument();
       },
     );
   });

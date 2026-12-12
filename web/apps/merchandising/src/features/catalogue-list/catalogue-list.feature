@@ -15,10 +15,17 @@ Feature: Full catalogue listing, filtering, sorting, and cursor pagination
       Then products appear sorted by ascending product name
       And each row displays its product code, product name, selling method, offer status, and exact decimal price
 
-    Scenario: Empty catalogue or unmatched search displays an actionable empty state
+    Scenario: Empty catalogue displays an empty state when no products are registered
+      Given no products are registered in the catalogue
+      When the merchandiser views the default catalogue table
+      Then an empty catalogue state explains that no products have been registered yet
+
+    Scenario: Unmatched catalogue search displays an empty results state and clearing filters restores the list
       Given the catalogue contains registered products
       When the merchandiser searches the catalogue for a term matching zero products
-      Then an empty catalogue message is displayed with an option to clear active filters
+      Then an empty results message is displayed with an option to clear active filters
+      When the merchandiser clears active filters
+      Then the registered products are listed in the catalogue table
 
   Rule: Search, filters, sort order, and page size narrow the catalogue and reset pagination to the first page
 
@@ -28,9 +35,10 @@ Feature: Full catalogue listing, filtering, sorting, and cursor pagination
       Then only withdrawn unit products are listed in the catalogue table
 
     Scenario: Sorting by descending price orders higher-priced products first with code tie-breaking
-      Given the catalogue contains products at distinct and tied prices
+      Given the catalogue contains "OIL-OLIV" at "7.50 / unit", "PEAR-CONF" at "2.01 / kg", "APPL-GALA" at "2.01 / kg", and "KIWI-GRN" at "1.20 / unit" registered with "PEAR-CONF" before "APPL-GALA"
       When the merchandiser changes the catalogue sort order to "Price: high to low"
-      Then the listed products appear ordered from highest price to lowest price
+      Then the listed products appear ordered from highest price to lowest price with "OIL-OLIV" first and "KIWI-GRN" last
+      And products sharing the same price appear in ascending product code order with "APPL-GALA" listed before "PEAR-CONF"
 
     Scenario: Cursor pagination advances to the next page and returns to the first page
       Given the catalogue contains more products than the selected page size

@@ -21,6 +21,8 @@ Feature: Update product prices and manage offer availability
       Then a refusal alert inside the update price dialog states that the product price must be at least one cent
       When the merchandiser cancels the update price dialog
       Then the catalogue row for "PEAR-CONF" displays price "2.01 / kg"
+      And no confirmation notice is displayed
+      And keyboard focus returns to the price action for "PEAR-CONF"
 
     Scenario: Entering a malformed decimal price shows a validation alert without overwriting the current price
       Given product "PEAR-CONF" is listed on offer at price "2.01 / kg"
@@ -28,6 +30,8 @@ Feature: Update product prices and manage offer availability
       Then a validation alert inside the update price dialog requests a valid decimal price using a dot separator
       When the merchandiser cancels the update price dialog
       Then the catalogue row for "PEAR-CONF" displays price "2.01 / kg"
+      And no confirmation notice is displayed
+      And keyboard focus returns to the price action for "PEAR-CONF"
 
   Rule: Merchandisers can withdraw products from offer and return withdrawn products to offer
 
@@ -37,7 +41,7 @@ Feature: Update product prices and manage offer availability
       Then a confirmation notice announces that "APPL-GALA" is now withdrawn
       And the catalogue row for "APPL-GALA" displays offer status "Withdrawn"
 
-    Scenario: Merchandiser reprises and returns a withdrawn product to offer
+    Scenario: Merchandiser updates the price of a withdrawn product and returns it to offer
       Given product "BERRY-RASP" is listed in status "Withdrawn"
       When the merchandiser updates the price of "BERRY-RASP" to "4.95" and returns "BERRY-RASP" to offer
       Then the catalogue row for "BERRY-RASP" displays offer status "On offer" and price "4.95 / unit"

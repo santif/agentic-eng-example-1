@@ -171,6 +171,7 @@ fn is_valid_assertion_kind(kind: &str) -> bool {
     matches!(
         kind,
         "expectVisibleByRole"
+            | "expectFocusedByRole"
             | "expectTextVisible"
             | "expectHidden"
             | "expectElementCount"
@@ -416,10 +417,26 @@ fn verify_single_evidence_file(
         ));
     }
 
-    if !doc.started_at.ends_with('Z') || !doc.finished_at.ends_with('Z') {
-        errors.push(format!(
-            "{ev_label}: 'started_at' and 'finished_at' must be UTC RFC 3339 timestamps ending with 'Z'"
-        ));
+    match (
+        chrono::DateTime::parse_from_rfc3339(&doc.started_at),
+        chrono::DateTime::parse_from_rfc3339(&doc.finished_at),
+    ) {
+        (Ok(started), Ok(finished))
+            if doc.started_at.ends_with('Z') && doc.finished_at.ends_with('Z') =>
+        {
+            if finished < started {
+                errors.push(format!(
+                    "{ev_label}: 'finished_at' ('{}') must not precede 'started_at' ('{}')",
+                    doc.finished_at, doc.started_at
+                ));
+            }
+        }
+        _ => {
+            errors.push(format!(
+                "{ev_label}: 'started_at' ('{}') and 'finished_at' ('{}') must be valid UTC RFC 3339 timestamps ending with 'Z'",
+                doc.started_at, doc.finished_at
+            ));
+        }
     }
 
     if !is_valid_sha256_hex(&doc.feature_sha256) {
@@ -699,6 +716,17 @@ fn verify_single_evidence_file(
                         assertion.kind
                     ));
                 }
+            }
+
+            if step.phase == "Then" && !step.actions.is_empty() {
+                errors.push(format!(
+                    "{ev_label}: scenario '{}' Then-phase step #{} ('{} {}') records forbidden browser/setup action(s) {:?} (Then steps must be strictly observational with empty 'actions')",
+                    ev_scen.title,
+                    s_idx + 1,
+                    step.keyword,
+                    step.text,
+                    step.actions
+                ));
             }
 
             let has_browser_ui_action = step.actions.iter().any(|a| {

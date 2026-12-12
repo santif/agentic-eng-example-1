@@ -66,6 +66,7 @@ export type AriaRoleName = Parameters<Page['getByRole']>[0];
 
 export const VALID_ASSERTION_KINDS = [
   'expectVisibleByRole',
+  'expectFocusedByRole',
   'expectTextVisible',
   'expectHidden',
   'expectElementCount',
@@ -387,6 +388,13 @@ export interface RoleObservation {
   readonly texts: ReadonlyArray<string>;
 }
 
+export interface FocusObservation {
+  readonly count: number;
+  readonly focused: boolean;
+  readonly activeTag: string | null;
+  readonly activeAriaLabel: string | null;
+}
+
 export interface TextObservation {
   readonly visible: boolean;
   readonly count: number;
@@ -436,6 +444,10 @@ export interface BrowserScenarioDriver {
     }>,
   ): Promise<void>;
   observeByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<RoleObservation>;
+  observeFocusByRole?(
+    role: AriaRoleName,
+    options?: AccessibleQueryOptions,
+  ): Promise<FocusObservation>;
   observeText(text: string | RegExp, options?: { exact?: boolean }): Promise<TextObservation>;
   observeInputValueByLabel(
     label: string | RegExp,
@@ -798,6 +810,47 @@ export function createPlaywrightChromiumDriverFactory(
           const texts = rawTexts.map((t) => t.replace(/\s+/g, ' ').trim());
           return { visible, count, texts };
         },
+        async observeFocusByRole(
+          role: AriaRoleName,
+          opts?: AccessibleQueryOptions,
+        ): Promise<FocusObservation> {
+          const loc = pickRoleLocator(role, opts);
+          const count = await loc.count();
+          if (count === 0) {
+            const activeMeta = await page
+              .evaluate(() => {
+                const active = document.activeElement;
+                return {
+                  activeTag: active ? active.tagName.toLowerCase() : null,
+                  activeAriaLabel: active ? active.getAttribute('aria-label') : null,
+                };
+              })
+              .catch(() => ({ activeTag: null, activeAriaLabel: null }));
+            return {
+              count: 0,
+              focused: false,
+              activeTag: activeMeta.activeTag,
+              activeAriaLabel: activeMeta.activeAriaLabel,
+            };
+          }
+          const focusInfo = await loc
+            .first()
+            .evaluate((el) => {
+              const active = document.activeElement;
+              return {
+                focused: el === active,
+                activeTag: active ? active.tagName.toLowerCase() : null,
+                activeAriaLabel: active ? active.getAttribute('aria-label') : null,
+              };
+            })
+            .catch(() => ({ focused: false, activeTag: null, activeAriaLabel: null }));
+          return {
+            count,
+            focused: focusInfo.focused,
+            activeTag: focusInfo.activeTag,
+            activeAriaLabel: focusInfo.activeAriaLabel,
+          };
+        },
         async observeText(
           text: string | RegExp,
           opts?: { exact?: boolean },
@@ -1032,6 +1085,7 @@ export interface StepExecutionContext {
   allowHttpStatus(status: number, urlSubstring?: string): void;
   allowRequestFailure(urlSubstring?: string): void;
   expectVisibleByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<void>;
+  expectFocusedByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<void>;
   expectTextVisible(text: string | RegExp, options?: { exact?: boolean }): Promise<void>;
   expectHidden(text: string | RegExp, options?: { exact?: boolean }): Promise<void>;
   expectElementCount(
@@ -1393,13 +1447,15 @@ export function createBrowserVerificationSession(
                   await driver.waitForSettled?.();
                 },
                 async reload(): Promise<void> {
-                  // Read-only reload() is explicitly allowed in Given, When, AND Then to verify persistence across reloads.
+                  // reload() is permitted solely in Given and When steps; Then steps are strictly observational.
+                  ensureNotThenMutation('reload');
                   actions.push('reload()');
                   uiActionCount += 1;
                   await driver.reload();
                   await driver.waitForSettled?.();
                 },
                 async setColorScheme(scheme: BrowserColorScheme): Promise<void> {
+                  ensureNotThenMutation('setColorScheme');
                   actions.push(`setColorScheme(${scheme})`);
                   uiActionCount += 1;
                   await driver.setColorScheme?.(scheme);
@@ -1506,6 +1562,48 @@ export function createBrowserVerificationSession(
                     observed,
                     passed,
                     `Expected accessible role "${formatQueryTarget(role, queryOpts)}" to be visible, observed count=${String(observed.count)}, visible=${String(observed.visible)}.`,
+                  );
+                },
+                async expectFocusedByRole(
+                  role: AriaRoleName,
+                  queryOpts?: AccessibleQueryOptions,
+                ): Promise<void> {
+                  ensureThenAssertionPhase('expectFocusedByRole');
+                  const { observed, passed } = await pollAssertion(async () => {
+                    if (!driver.observeFocusByRole) {
+                      return {
+                        observed: {
+                          count: 0,
+                          focused: false,
+                          activeTag: null,
+                          activeAriaLabel: null,
+                        },
+                        passed: false,
+                      };
+                    }
+                    const obs = await driver.observeFocusByRole(role, queryOpts);
+                    return {
+                      observed: {
+                        ...obs,
+                        activeAriaLabel:
+                          obs.activeAriaLabel !== null
+                            ? redactSensitiveText(obs.activeAriaLabel)
+                            : null,
+                      },
+                      passed: obs.count > 0 && obs.focused,
+                    };
+                  });
+                  const expected = {
+                    role,
+                    ...(queryOpts?.name !== undefined ? { name: String(queryOpts.name) } : {}),
+                    focused: true,
+                  };
+                  recordAndEnforceAssertion(
+                    'expectFocusedByRole',
+                    expected,
+                    observed,
+                    passed,
+                    `Expected accessible role "${formatQueryTarget(role, queryOpts)}" to hold document focus (el === document.activeElement), observed count=${String(observed.count)}, focused=${String(observed.focused)}, activeTag=${String(observed.activeTag)}.`,
                   );
                 },
                 async expectTextVisible(

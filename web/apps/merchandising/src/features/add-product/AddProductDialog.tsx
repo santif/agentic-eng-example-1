@@ -1,5 +1,5 @@
 // @implements UC-011, BR-ORD-001, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-GEN-001
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import type { StructuredProblem } from '@kit/http';
 import {
@@ -61,6 +61,12 @@ export function AddProductDialog({
 
   const idempotencyRef = useRef(createIdempotencyKeyTracker());
   const submissionEpochRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      submissionEpochRef.current += 1;
+    };
+  }, []);
 
   function resetForm(): void {
     submissionEpochRef.current += 1;
@@ -183,23 +189,7 @@ export function AddProductDialog({
         </Button>
       </DialogTrigger>
 
-      <DialogContent
-        onEscapeKeyDown={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
-        onPointerDownOutside={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
-        onInteractOutside={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
-      >
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Add catalogue product</DialogTitle>
           <DialogDescription>
@@ -210,7 +200,11 @@ export function AddProductDialog({
         {problem ? (
           <ProblemBanner
             problem={problem}
-            heading="Unable to add product"
+            heading={
+              problem.title === 'Session security token synchronized'
+                ? problem.title
+                : 'Unable to add product'
+            }
             onRetry={
               isTransientRetryableStatus(problem.status) || problem.code === 'csrf-rejected'
                 ? () => {

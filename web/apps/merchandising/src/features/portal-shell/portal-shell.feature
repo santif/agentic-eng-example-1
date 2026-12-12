@@ -41,3 +41,20 @@ Feature: Merchandising portal access and workspace shell
       Then the merchandising sign-in screen is restored
       When the visitor reloads the merchandising portal
       Then the merchandising sign-in screen remains displayed
+
+  Rule: Expired sessions and out-of-date session security tokens recover cleanly
+
+    Scenario: Expired active session returns the merchandiser to sign-in with a session expired notice
+      Given an authenticated merchandiser is viewing the catalogue administration workspace
+      And the active merchandising session has expired on the server
+      When the merchandiser filters or updates the product catalogue
+      Then the merchandising sign-in screen is restored
+      And an alert informs the merchandiser that the session expired and asks to sign in again
+
+    Scenario: Out-of-date session security token resynchronizes with a renewed session and succeeds on retry
+      Given an authenticated merchandiser is viewing the catalogue administration workspace
+      And the active session security token is out of date relative to a renewed merchandiser session
+      When the merchandiser attempts to save a price update for a catalogue product
+      Then an alert informs the merchandiser that the session security token was refreshed and invites them to retry
+      When the merchandiser confirms retrying the price update
+      Then a confirmation notice announces the updated product price

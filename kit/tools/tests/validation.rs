@@ -5033,6 +5033,36 @@ portals:
             "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the workspace displays a 422 refusal message\n",
             "HTTP status phrase '422 refusal'",
         ),
+        (
+            "L4 rejects it with 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the service rejects it with 422\n",
+            "HTTP status phrase 'rejects it with 422'",
+        ),
+        (
+            "L4 receives 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the operator receives 422\n",
+            "HTTP status phrase 'receives 422'",
+        ),
+        (
+            "L4 gets 404 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the visitor gets 404\n",
+            "HTTP status phrase 'gets 404'",
+        ),
+        (
+            "L4 401 Unauthorized reason phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then an alert indicates 401 Unauthorized\n",
+            "HTTP status phrase '401 Unauthorized'",
+        ),
+        (
+            "L4 409 Conflict reason phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then an alert indicates 409 Conflict\n",
+            "HTTP status phrase '409 Conflict'",
+        ),
+        (
+            "L4 503 Service Unavailable reason phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then an alert indicates 503 Service Unavailable\n",
+            "HTTP status phrase '503 Service Unavailable'",
+        ),
     ] {
         tmp.write(
             "web/apps/intake-portal/src/features/intake/intake.feature",
@@ -5087,6 +5117,7 @@ Feature: Portal intake search and returns
       And the requester returns 300 with a receipt
       And the coordinator returns 200 because of a recall
       Then the directory search returns 200 records
+      And the legacy import summary lists 500 errors across 401 codes
       And operators react promptly to the updated count
 "##,
     );
@@ -5242,6 +5273,12 @@ Feature: Intake ticket verification
                     "status": "PASS",
                     "actions": [],
                     "assertions": [
+                        {
+                            "kind": "expectFocusedByRole",
+                            "expected": { "role": "button", "name": "Filter", "focused": true },
+                            "observed": { "count": 1, "focused": true, "activeTag": "button", "activeAriaLabel": null },
+                            "passed": true
+                        },
                         {
                             "kind": "expectElementCount",
                             "expected": 1,
@@ -5437,6 +5474,41 @@ Feature: Intake ticket verification
                     serde_json::json!("inventedAssertion");
             }),
             &["has unsupported kind 'inventedAssertion'"],
+        ),
+        (
+            "Then step with non-empty actions (reload() forbidden in Then)",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["actions"] = serde_json::json!(["reload()"]);
+            }),
+            &[
+                "Then-phase step #4",
+                "records forbidden browser/setup action(s)",
+                "Then steps must be strictly observational with empty 'actions'",
+            ],
+        ),
+        (
+            "T34 degenerate started_at 'Z' rejected",
+            Box::new(|d| {
+                d["started_at"] = serde_json::json!("Z");
+            }),
+            &["must be valid UTC RFC 3339 timestamps ending with 'Z'"],
+        ),
+        (
+            "T34 impossible calendar date in finished_at rejected",
+            Box::new(|d| {
+                d["finished_at"] = serde_json::json!("2026-02-30T10:00:05Z");
+            }),
+            &["must be valid UTC RFC 3339 timestamps ending with 'Z'"],
+        ),
+        (
+            "T34 finished_at preceding started_at rejected",
+            Box::new(|d| {
+                d["started_at"] = serde_json::json!("2026-12-12T10:00:10Z");
+                d["finished_at"] = serde_json::json!("2026-12-12T10:00:05Z");
+            }),
+            &[
+                "'finished_at' ('2026-12-12T10:00:05Z') must not precede 'started_at' ('2026-12-12T10:00:10Z')",
+            ],
         ),
         (
             "When PASS without browser action in portal-browser mode (L8)",

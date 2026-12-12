@@ -627,6 +627,28 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           }
         }),
       ).rejects.toThrow(PhaseBoundaryViolationError);
+      await expect(
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            await ctx.capability('seedAuth');
+          } else if (ctx.step.phase === 'When') {
+            await ctx.navigate('/queue');
+          } else if (ctx.step.phase === 'Then') {
+            await ctx.reload();
+          }
+        }),
+      ).rejects.toThrow(PhaseBoundaryViolationError);
+      await expect(
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            await ctx.capability('seedAuth');
+          } else if (ctx.step.phase === 'When') {
+            await ctx.navigate('/queue');
+          } else if (ctx.step.phase === 'Then') {
+            await ctx.setColorScheme('dark');
+          }
+        }),
+      ).rejects.toThrow(PhaseBoundaryViolationError);
 
       // M5.2: allowHttpStatus(>= 500) is strictly rejected (5xx can never be allowlisted to PASS),
       // while allowHttpStatus(403) / allowRequestFailure(...) record auditable entries in step.actions
@@ -743,14 +765,14 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       ).rejects.toThrow(BrowserVerificationIntegrityError);
       writeFileSync(featureAbs, featureText, 'utf8');
 
-      // Happy-path PASS including reload() inside Then (M1)
+      // Happy-path PASS with reload() in When and strictly observational Then (zero actions in Then)
       const runCleanSteps = async (ctx: Parameters<Parameters<typeof phaseSession.run>[0]>[0]) => {
         if (ctx.step.text === 'the operator is authenticated') {
           await ctx.capability('seedAuth');
         } else if (ctx.step.text === 'the operator opens the queue page') {
           await ctx.navigate('/queue');
-        } else if (ctx.step.text === 'the heading "Workspace Queue" is visible') {
           await ctx.reload();
+        } else if (ctx.step.text === 'the heading "Workspace Queue" is visible') {
           await ctx.expectPathname('/queue');
           await ctx.expectVisibleByRole('heading', { name: 'Workspace Queue' });
           await ctx.expectTextVisible('reloaded:true');
@@ -791,7 +813,8 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       expect(passRes.evidence.scenarios[0]!.network_trace[0]!.url).toBe(
         'http://127.0.0.1:4173/api/records?token=[REDACTED]',
       );
-      expect(passRes.evidence.scenarios[0]!.steps[2]!.actions).toContain('reload()');
+      expect(passRes.evidence.scenarios[0]!.steps[1]!.actions).toContain('reload()');
+      expect(passRes.evidence.scenarios[0]!.steps[2]!.actions).toEqual([]);
 
       // LC: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
       expect(() =>
@@ -958,6 +981,14 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         'Then the operation fails with 409 due to a duplicate key',
         'Then the form displays a 422 refusal to the operator',
         'Then the form displays a 409 rejection banner',
+        'Then the service rejects it with 422',
+        'Then the operator receives 422',
+        'Then the visitor gets 404',
+        'Then the dialog reports 400 Bad Request',
+        'Then the gate reports 401 Unauthorized and 403 Forbidden',
+        'Then the lookup reports 404 Not Found or 409 Conflict',
+        'Then validation reports 422 Unprocessable',
+        'Then outage reports 503 Service Unavailable or 500 Internal Server Error',
       ]) {
         writeFileSync(
           fPath,
@@ -976,7 +1007,7 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         );
       }
 
-      // Business quantities such as "200 items", "300 entries", and "404 grams" MUST pass without false positives
+      // Business quantities and generic count nouns such as "200 items", "300 entries", "404 grams", "500 errors", and "401 codes" MUST pass without false positives
       writeFileSync(
         fPath,
         [
@@ -984,6 +1015,7 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           'Feature: Pure business quantities',
           '  Scenario: Large batch counts',
           '    Given the warehouse holds 200 items and 300 entries',
+          '    And the legacy import summary lists 500 errors across 401 codes',
           '    When the operator weighs 404 grams into a 500 gram container',
           '    Then the batch returns 200 items to the active shelf',
           '',

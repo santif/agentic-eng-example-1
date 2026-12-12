@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  PhaseBoundaryViolationError,
   createBrowserVerificationSession,
   loadFeatureSpec,
   resolveChromiumExecutablePath,
@@ -367,7 +368,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         expect(harRaw1).not.toContain('raw_url_secret_999');
         expect(harRaw1).not.toContain('live_cookie_secret_777');
 
-        // 2. Delayed 200 + post-response 120ms DOM render + reload() inside Then + light/dark axe MUST PASS
+        // 2. Delayed 200 + post-response 120ms DOM render + reload() in When + observational Then + light/dark axe MUST PASS
         persistedSavedRecord = false;
         const passFeatureAbs = join(
           ws,
@@ -387,7 +388,9 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
             '  Scenario: Delayed save settles cleanly and survives page reload',
             '    Given the live queue page is open',
             '    When the operator clicks save valid',
-            '    Then the confirmation is visible and persists across reload',
+            '    Then the confirmation is visible',
+            '    When the operator reloads the queue page',
+            '    Then the confirmation persists after reload',
             '',
           ].join('\n'),
           'utf8',
@@ -408,14 +411,31 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           },
         });
 
+        // Calling reload() inside Then MUST throw PhaseBoundaryViolationError
+        await expect(
+          passSession.run(async (ctx) => {
+            if (ctx.step.text === 'the live queue page is open') {
+              await ctx.navigate('/app');
+            } else if (ctx.step.text === 'the operator clicks save valid') {
+              await ctx.clickByRole('button', { name: 'Save Valid' });
+            } else if (ctx.step.text === 'the confirmation is visible') {
+              await ctx.reload();
+            }
+          }),
+        ).rejects.toThrow(PhaseBoundaryViolationError);
+
+        persistedSavedRecord = false;
         const passRes = await passSession.run(async (ctx) => {
           if (ctx.step.text === 'the live queue page is open') {
             await ctx.navigate('/app');
           } else if (ctx.step.text === 'the operator clicks save valid') {
             await ctx.clickByRole('button', { name: 'Save Valid' });
-          } else if (ctx.step.text === 'the confirmation is visible and persists across reload') {
+          } else if (ctx.step.text === 'the confirmation is visible') {
             await ctx.expectTextVisible('Entry saved to server');
+            await ctx.expectFocusedByRole('button', { name: 'Save Valid' });
+          } else if (ctx.step.text === 'the operator reloads the queue page') {
             await ctx.reload();
+          } else if (ctx.step.text === 'the confirmation persists after reload') {
             await ctx.expectTextVisible('Entry saved to server');
             await ctx.expectAxeClean();
           }
@@ -431,13 +451,49 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         expect(passScen.axe.serious_or_critical_violations).toBe(0);
         expect(passScen.failed_requests).toEqual([]);
         expect(passScen.dangling_requests).toEqual([]);
-        expect(passScen.steps[2]!.actions).toContain('reload()');
-        expect(passScen.steps[2]!.screenshots).toHaveLength(1);
-        const pngBytes = readFileSync(join(passOutDir, passScen.steps[2]!.screenshots[0]!));
+        expect(passScen.steps[2]!.actions).toEqual([]);
+        expect(passScen.steps[2]!.assertions[1]!.kind).toBe('expectFocusedByRole');
+        expect(passScen.steps[2]!.assertions[1]!.passed).toBe(true);
+        expect(passScen.steps[3]!.actions).toContain('reload()');
+        expect(passScen.steps[4]!.actions).toEqual([]);
+        expect(passScen.steps[4]!.screenshots).toHaveLength(1);
+        const pngBytes = readFileSync(join(passOutDir, passScen.steps[4]!.screenshots[0]!));
         expect(pngBytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(
           true,
         );
-        expect(passScen.steps[2]!.aria_snapshot).toContain('Live Queue');
+        expect(passScen.steps[4]!.aria_snapshot).toContain('Live Queue');
+
+        // Negative expectFocusedByRole check: asserting focus on an unfocused button records passed: false -> FAIL
+        const wrongFocusOutDir = join(ws, 'target', 'evidence', 'wrong-focus');
+        const wrongFocusSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(failFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: wrongFocusOutDir,
+          assertionTimeoutMs: 180,
+          pollIntervalMs: 30,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+        const wrongFocusRes = await wrongFocusSession.run(async (ctx) => {
+          if (ctx.step.text === 'the live queue page is open') {
+            await ctx.navigate('/app');
+          } else if (ctx.step.text === 'the operator clicks submit invalid') {
+            ctx.allowHttpStatus(422, '/api/submit-422');
+            await ctx.clickByRole('button', { name: 'Submit Invalid' });
+          } else if (ctx.step.text === 'the refusal message remains hidden') {
+            await ctx.expectFocusedByRole('button', { name: 'Save Valid' });
+          }
+        });
+        expect(wrongFocusRes.evidence.status).toBe('FAIL');
+        const wrongFocusStep = wrongFocusRes.evidence.scenarios[0]!.steps[2]!;
+        expect(wrongFocusStep.status).toBe('FAIL');
+        expect(wrongFocusStep.assertions[0]!.kind).toBe('expectFocusedByRole');
+        expect(wrongFocusStep.assertions[0]!.passed).toBe(false);
 
         // 3. M5(a): Expected delayed 422 business refusal renders alert cleanly -> status: 'PASS', console_errors: []
         const expected422FeatureAbs = join(

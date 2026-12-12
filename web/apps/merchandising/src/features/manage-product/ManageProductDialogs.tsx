@@ -95,6 +95,9 @@ export function UpdateProductPriceDialog({
     setProblem(null);
     setSubmitting(false);
     idempotencyRef.current.markSettled();
+    return () => {
+      submissionEpochRef.current += 1;
+    };
   }, [product, returnFocusTo]);
 
   async function submitPriceUpdate(): Promise<void> {
@@ -193,21 +196,6 @@ export function UpdateProductPriceDialog({
       }}
     >
       <DialogContent
-        onEscapeKeyDown={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
-        onPointerDownOutside={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
-        onInteractOutside={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const code = lastProductCodeRef.current;
@@ -231,7 +219,11 @@ export function UpdateProductPriceDialog({
         {problem ? (
           <ProblemBanner
             problem={problem}
-            heading="Unable to update product price"
+            heading={
+              problem.title === 'Session security token synchronized'
+                ? problem.title
+                : 'Unable to update product price'
+            }
             onRetry={
               isTransientRetryableStatus(problem.status) || problem.code === 'csrf-rejected'
                 ? () => {
@@ -334,6 +326,9 @@ export function ChangeOfferStatusDialog({
     setProblem(null);
     setSubmitting(false);
     idempotencyRef.current.markSettled();
+    return () => {
+      submissionEpochRef.current += 1;
+    };
   }, [product, returnFocusTo]);
 
   const targetStatus: OfferStatus =
@@ -419,21 +414,6 @@ export function ChangeOfferStatusDialog({
       }}
     >
       <DialogContent
-        onEscapeKeyDown={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
-        onPointerDownOutside={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
-        onInteractOutside={(event) => {
-          if (submitting) {
-            event.preventDefault();
-          }
-        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const code = lastProductCodeRef.current;
@@ -463,7 +443,11 @@ export function ChangeOfferStatusDialog({
         {problem ? (
           <ProblemBanner
             problem={problem}
-            heading="Unable to change offer status"
+            heading={
+              problem.title === 'Session security token synchronized'
+                ? problem.title
+                : 'Unable to change offer status'
+            }
             onRetry={
               isTransientRetryableStatus(problem.status) || problem.code === 'csrf-rejected'
                 ? () => {
