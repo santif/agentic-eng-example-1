@@ -6,6 +6,7 @@ kb_root = "kb"
 profile = "kit/kb-profile/profile.toml"
 contracts_root = "contracts"
 services_root = "services"
+web_root = "web"
 tests_root = "tests"
 kit_root = "kit"
 

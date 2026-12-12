@@ -1,7 +1,20 @@
 # syntax=docker/dockerfile:1.7
 
 ARG RUST_IMAGE=rust:1-bookworm
+ARG NODE_IMAGE=node:22-bookworm-slim
 ARG DISTROLESS_IMAGE=gcr.io/distroless/cc-debian12:nonroot
+
+FROM ${NODE_IMAGE} AS build-web
+WORKDIR /workspace
+ENV CI=true
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
+COPY kit/typescript ./kit/typescript
+COPY web ./web
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm --dir web install --frozen-lockfile --ignore-pnpmfile \
+    && pnpm --dir web --filter @the-shop/merchandising-portal run build \
+    && mkdir -p /out/static/merchandising \
+    && cp -R /workspace/web/apps/merchandising/dist/. /out/static/merchandising/
 
 FROM ${RUST_IMAGE} AS base-src
 WORKDIR /workspace
@@ -19,7 +32,8 @@ FROM base-src AS build-prod
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/workspace/target-prod \
-    CARGO_TARGET_DIR=/workspace/target-prod \
+    find kit services \( -name '*.rs' -o -name 'Cargo.toml' \) -exec touch {} + \
+    && CARGO_TARGET_DIR=/workspace/target-prod \
     cargo build --release --locked \
       --bin migrator \
       --bin outbox-relay \
@@ -53,7 +67,8 @@ FROM base-src AS build-dev
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/workspace/target-dev \
-    CARGO_TARGET_DIR=/workspace/target-dev \
+    find kit services \( -name '*.rs' -o -name 'Cargo.toml' \) -exec touch {} + \
+    && CARGO_TARGET_DIR=/workspace/target-dev \
     cargo build --profile dev-image --locked \
       --features shop-runtime/dev-clock,ops/dev-clock \
       --bin migrator \
@@ -93,6 +108,11 @@ USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/service"]
 
+# Merchandising BFF dev target (layers compiled SPA bundle without coupling the other 19 Rust dev containers to build-web)
+FROM dev-service AS dev-merchandising-bff
+COPY --from=build-web /out/static/merchandising /srv/static/merchandising
+ENV STATIC_DIR=/srv/static/merchandising
+
 # --- 18 explicit distroless production image targets ---
 FROM ${DISTROLESS_IMAGE} AS migrator
 COPY --from=build-prod /out/prod/migrator /usr/local/bin/service
@@ -131,6 +151,8 @@ ENTRYPOINT ["/usr/local/bin/service"]
 
 FROM ${DISTROLESS_IMAGE} AS merchandising-bff
 COPY --from=build-prod /out/prod/merchandising-bff /usr/local/bin/service
+COPY --from=build-web /out/static/merchandising /srv/static/merchandising
+ENV STATIC_DIR=/srv/static/merchandising
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/service"]

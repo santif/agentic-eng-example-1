@@ -52,6 +52,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
     <label for="search-input">Search batch</label>
     <input id="search-input" type="text" />
     <button type="button" id="btn-422">Submit Invalid</button>
+    <button type="button" id="btn-optimistic-422">Optimistic Save</button>
     <button type="button" id="btn-200">Save Valid</button>
     <div id="status-slot">${persistedBanner}</div>
   </main>
@@ -69,7 +70,13 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           el.textContent = body.message;
           document.getElementById('status-slot').appendChild(el);
         }
-      }, 90);
+      }, 245);
+    });
+    document.getElementById('btn-optimistic-422').addEventListener('click', async () => {
+      const p = document.createElement('p');
+      p.textContent = 'Optimistic save complete';
+      document.getElementById('status-slot').appendChild(p);
+      await fetch('/api/submit-422', { method: 'POST' });
     });
     document.getElementById('btn-422').addEventListener('click', async () => {
       const r = await fetch('/api/submit-422?token=raw_url_secret_999', { method: 'POST' });
@@ -124,7 +131,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         setTimeout(() => {
           res.writeHead(422, { 'Content-Type': 'application/problem+json' });
           res.end(JSON.stringify({ message: 'Debounced filter rejected' }));
-        }, 120);
+        }, 25);
         return;
       }
 
@@ -164,6 +171,95 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           res.writeHead(401, { 'Content-Type': 'application/problem+json' });
           res.end(JSON.stringify({ title: 'Unauthorized', status: 401 }));
         }, 80);
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/transition-contrast') {
+        const brokenDark = url.searchParams.get('brokenDark') === '1';
+        const darkForeground = brokenDark ? '#475569' : '#f8fafc';
+        const transitionHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" href="data:," />
+  <title>Theme Transition Surface</title>
+  <style>
+    :root, [data-mode="light"] {
+      --surface-bg: #f8fafc;
+      --surface-fg: #10171e;
+      --control-bg: #e2e8f0;
+      --control-fg: #10171e;
+    }
+    [data-mode="dark"] {
+      --surface-bg: #131920;
+      --surface-fg: ${darkForeground};
+      --control-bg: #1e293b;
+      --control-fg: ${darkForeground};
+    }
+    body {
+      background-color: var(--surface-bg);
+      color: var(--surface-fg);
+      margin: 0;
+      padding: 16px;
+    }
+    .transition-badge {
+      display: inline-flex;
+      padding: 4px 10px;
+      background-color: var(--surface-bg);
+      color: var(--surface-fg);
+      transition: color 600ms linear;
+    }
+    .transition-action {
+      padding: 8px 14px;
+      border: 1px solid currentColor;
+      background-color: var(--control-bg);
+      color: var(--control-fg);
+      transition: background-color 600ms linear 400ms, color 0ms linear;
+    }
+  </style>
+</head>
+<body data-mode="light">
+  <main>
+    <h1>Theme Transition Check</h1>
+    <p><span id="badge-under-test" class="transition-badge">Active record</span></p>
+    <button type="button" class="transition-action">Archive record</button>
+    <p id="post-axe-probe">Post-axe state: pending</p>
+  </main>
+  <script>
+    const badgeEl = document.getElementById('badge-under-test');
+    const probeEl = document.getElementById('post-axe-probe');
+    const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function refreshProbe() {
+      const freezeCount = document.querySelectorAll('[data-kit-axe-freeze]').length;
+      const mode = document.body.getAttribute('data-mode');
+      const duration = getComputedStyle(badgeEl).transitionDuration;
+      const nextText =
+        'Post-axe state: freeze=' +
+        freezeCount +
+        ' mode=' +
+        mode +
+        ' transition=' +
+        duration +
+        ' reducedMotion=' +
+        String(mql.matches);
+      if (probeEl.textContent !== nextText) {
+        probeEl.textContent = nextText;
+      }
+    }
+    refreshProbe();
+    new MutationObserver(refreshProbe).observe(document.head, {
+      childList: true,
+    });
+    new MutationObserver(refreshProbe).observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-mode'],
+    });
+    mql.addEventListener('change', refreshProbe);
+  </script>
+</body>
+</html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(transitionHtml);
         return;
       }
 
@@ -387,6 +483,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           if (ctx.step.text === 'the live queue page is open') {
             await ctx.navigate('/app');
           } else if (ctx.step.text === 'the operator clicks submit invalid') {
+            ctx.allowHttpStatus(422, '/api/submit-422');
             await ctx.clickByRole('button', { name: 'Submit Invalid' });
           } else if (ctx.step.text === 'the refusal notice is displayed accessibly') {
             await ctx.expectVisibleByRole('alert');
@@ -403,11 +500,69 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         expect(expected422Scen.status).toBe('PASS');
         expect(expected422Scen.console_errors).toEqual([]);
         expect(expected422Scen.unexpected_http_statuses).toEqual([]);
+        expect(expected422Scen.steps[1]!.actions).toContain(
+          "allowHttpStatus(422, '/api/submit-422')",
+        );
         expect(
           expected422Scen.network_trace.some(
             (n) => n.method === 'POST' && n.url.includes('/api/submit-422') && n.status === 422,
           ),
         ).toBe(true);
+
+        // 3b. LA: Unallowlisted 422 in an optimistic UI MUST FAIL even when all Then UI assertions pass!
+        const optimisticFailFeatureAbs = join(
+          ws,
+          'web',
+          'apps',
+          'ops-portal',
+          'src',
+          'features',
+          'live',
+          'optimistic-unallowlisted-422.feature',
+        );
+        writeFileSync(
+          optimisticFailFeatureAbs,
+          [
+            '# Design: UC-101',
+            'Feature: Optimistic UI masking unexpected refusal',
+            '  Scenario: Silent 422 without allowHttpStatus fails scenario post-check',
+            '    Given the live queue page is open',
+            '    When the operator triggers optimistic save',
+            '    Then the optimistic confirmation appears',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        const optimisticOutDir = join(ws, 'target', 'evidence', 'optimistic-422-fail');
+        const optimisticSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(optimisticFailFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: optimisticOutDir,
+          assertionTimeoutMs: 2_500,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+        const optimisticRes = await optimisticSession.run(async (ctx) => {
+          if (ctx.step.text === 'the live queue page is open') {
+            await ctx.navigate('/app');
+          } else if (ctx.step.text === 'the operator triggers optimistic save') {
+            await ctx.clickByRole('button', { name: 'Optimistic Save' });
+          } else if (ctx.step.text === 'the optimistic confirmation appears') {
+            await ctx.expectTextVisible('Optimistic save complete');
+            await ctx.expectAxeClean();
+          }
+        });
+        expect(optimisticRes.evidence.status).toBe('FAIL');
+        const optimisticScen = optimisticRes.evidence.scenarios[0]!;
+        expect(optimisticScen.status).toBe('FAIL');
+        expect(optimisticScen.unexpected_http_statuses.some((u) => u.status === 422)).toBe(true);
+        expect(optimisticScen.diagnostic).toContain('unallowlisted 4xx status');
 
         // 4. M5(b): Anonymous initial load with GET /auth/session -> 401 renders sign-in gate -> status: 'PASS', console_errors: []
         const anon401FeatureAbs = join(
@@ -451,6 +606,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
 
         const anon401Res = await anon401Session.run(async (ctx) => {
           if (ctx.step.text === 'the visitor opens the protected workspace') {
+            ctx.allowHttpStatus(401, '/auth/session');
             await ctx.navigate('/login-gate');
           } else if (ctx.step.text === 'the sign-in screen finishes loading') {
             await ctx.pressKey('Tab');
@@ -475,7 +631,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           ),
         ).toBe(true);
 
-        // 5. L1: Debounced input (90ms debounce -> 120ms 422 response) is caught by negativeStabilityMs in expectHidden
+        // 5. LB: Debounced input (150ms debounce -> 120ms 422 response) is caught by default negativeStabilityMs (280ms)
         const debounceFeatureAbs = join(
           ws,
           'web',
@@ -491,7 +647,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           [
             '# Design: UC-101',
             'Feature: Debounced search validation',
-            '  Scenario: Debounced refusal banner is caught by negative stability window',
+            '  Scenario: Debounced refusal banner is caught by default negative stability window',
             '    Given the live queue page is open',
             '    When the operator types an invalid search filter',
             '    Then no debounced refusal banner appears',
@@ -509,7 +665,6 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           outputDir: debounceOutDir,
           assertionTimeoutMs: 400,
           pollIntervalMs: 40,
-          negativeStabilityMs: 180,
           playwright: {
             executablePath: detectedChromiumPath!,
             headless: true,
@@ -520,6 +675,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
           if (ctx.step.text === 'the live queue page is open') {
             await ctx.navigate('/app');
           } else if (ctx.step.text === 'the operator types an invalid search filter') {
+            ctx.allowHttpStatus(422, '/api/debounced-search');
             await ctx.fillByLabel('Search batch', 'bad-query');
           } else if (ctx.step.text === 'no debounced refusal banner appears') {
             await ctx.expectHidden('Debounced filter rejected');
@@ -533,6 +689,126 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         expect(debounceScen.steps[2]!.status).toBe('FAIL');
         expect(debounceScen.steps[2]!.assertions[0]!.kind).toBe('expectHidden');
         expect(debounceScen.steps[2]!.assertions[0]!.passed).toBe(false);
+      } finally {
+        rmSync(ws, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(!detectedChromiumPath)(
+    'freezes slow CSS color transitions during runAxe light/dark switching without suppressing genuine dark-mode contrast defects',
+    async () => {
+      const ws = mkdtempSync(join(tmpdir(), 'kit-live-chromium-axe-freeze-'));
+      try {
+        mkdirSync(join(ws, 'contracts'), { recursive: true });
+        mkdirSync(join(ws, 'web', 'apps', 'ops-portal', 'src', 'features', 'live'), {
+          recursive: true,
+        });
+
+        // 1. CSS color-transition race during runAxe light/dark scheme switching MUST NOT trigger false transient color-contrast violations, and MUST clean up freeze style afterward
+        const transitionFeatureAbs = join(
+          ws,
+          'web',
+          'apps',
+          'ops-portal',
+          'src',
+          'features',
+          'live',
+          'theme-transition-axe.feature',
+        );
+        writeFileSync(
+          transitionFeatureAbs,
+          [
+            '# Design: UC-101',
+            'Feature: Theme transition accessibility stability',
+            '  Scenario: Slow CSS color transitions settle cleanly across light and dark axe passes',
+            '    Given the transition surface is open',
+            '    When the operator views the active controls',
+            '    Then light and dark accessibility checks pass with zero transient contrast violations',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        const transitionOutDir = join(ws, 'target', 'evidence', 'transition-axe');
+        const transitionSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(transitionFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: transitionOutDir,
+          assertionTimeoutMs: 2_000,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+
+        const transitionRes = await transitionSession.run(async (ctx) => {
+          if (ctx.step.text === 'the transition surface is open') {
+            await ctx.navigate('/transition-contrast');
+          } else if (ctx.step.text === 'the operator views the active controls') {
+            await ctx.clickByRole('button', { name: 'Archive record' });
+          } else if (
+            ctx.step.text ===
+            'light and dark accessibility checks pass with zero transient contrast violations'
+          ) {
+            await ctx.expectTextVisible('Active record');
+            await ctx.expectAxeClean();
+            await ctx.expectTextVisible(
+              'Post-axe state: freeze=0 mode=light transition=0.6s reducedMotion=false',
+            );
+            await ctx.expectVisibleByRole('button', { name: 'Archive record' });
+          }
+        });
+
+        const transitionScen = transitionRes.evidence.scenarios[0]!;
+        expect(
+          transitionRes.evidence.status,
+          `diagnostic=${String(transitionScen.diagnostic)} axe=${JSON.stringify(transitionScen.axe)}`,
+        ).toBe('PASS');
+        expect(transitionScen.axe.ran).toBe(true);
+        expect(transitionScen.axe.serious_or_critical_violations).toBe(0);
+        expect(transitionScen.axe.total_violations).toBe(0);
+
+        // 7. Genuine settled dark-mode contrast defect with CSS transitions STILL fails expectAxeClean (no dark-mode suppression)
+        const brokenDarkOutDir = join(ws, 'target', 'evidence', 'transition-broken-dark');
+        const brokenDarkSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(transitionFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: brokenDarkOutDir,
+          assertionTimeoutMs: 1_500,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+
+        const brokenDarkRes = await brokenDarkSession.run(async (ctx) => {
+          if (ctx.step.text === 'the transition surface is open') {
+            await ctx.navigate('/transition-contrast?brokenDark=1');
+          } else if (ctx.step.text === 'the operator views the active controls') {
+            await ctx.clickByRole('button', { name: 'Archive record' });
+          } else if (
+            ctx.step.text ===
+            'light and dark accessibility checks pass with zero transient contrast violations'
+          ) {
+            await ctx.expectAxeClean();
+          }
+        });
+
+        expect(brokenDarkRes.evidence.status).toBe('FAIL');
+        const brokenDarkScen = brokenDarkRes.evidence.scenarios[0]!;
+        expect(brokenDarkScen.axe.serious_or_critical_violations).toBeGreaterThanOrEqual(1);
+        expect(brokenDarkScen.axe.violations.some((v) => v.id === 'color-contrast [dark]')).toBe(
+          true,
+        );
       } finally {
         rmSync(ws, { recursive: true, force: true });
       }

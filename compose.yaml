@@ -475,7 +475,7 @@ services:
   merchandising-bff:
     build:
       context: .
-      target: dev-service
+      target: dev-merchandising-bff
       args:
         BIN: merchandising-bff
     restart: unless-stopped
@@ -484,6 +484,7 @@ services:
     environment:
       RUST_LOG: ${RUST_LOG:-info}
       ORDERING_UPSTREAM_URL: http://ordering-api:8080
+      STATIC_DIR: /srv/static/merchandising
       JWT_ALG: ${JWT_ALG:-HS256}
       JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
       REDIS_URL: redis://redis:6379

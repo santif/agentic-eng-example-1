@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import * as RootTestingExports from '../index.js';
+import { assertPureGherkinHttpProse } from '../gherkin-spec.js';
 import {
   BrowserVerificationIntegrityError,
   PhaseBoundaryViolationError,
@@ -792,6 +793,110 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       );
       expect(passRes.evidence.scenarios[0]!.steps[2]!.actions).toContain('reload()');
 
+      // LC: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    Then the server responds with 422 because the amount is invalid\n',
+          'probe.feature',
+        ),
+      ).toThrow(/responds with 422/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    Then the gateway returns 503 with an outage banner\n',
+          'probe.feature',
+        ),
+      ).toThrow(/returns 503/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    When the requester returns 300 with a receipt\n    Then the directory search returns 200 records\n',
+          'probe.feature',
+        ),
+      ).not.toThrow();
+
+      // LB: Discriminating negativeStabilityMs anti-mutant tests for expectHidden AND expectElementCount(..., 0)
+      // (kills mutant negativeStabilityMs = 0: element is absent on initial poll and appears 35ms later!)
+      let hiddenAppearAt = 0;
+      const delayedAppearHiddenFactory: BrowserDriverFactory = {
+        async createScenarioDriver() {
+          const base = await createStubDriverFactory({
+            visibleTexts: new Set(['Workspace Queue']),
+            roleItems: { heading: ['Workspace Queue'] },
+          }).createScenarioDriver({
+            baseUrl: 'http://127.0.0.1:4173',
+            scenarioTitle: 'S',
+            scenarioIndex: 0,
+            outputDir: outDir,
+            recordHar: false,
+          });
+          return {
+            ...base,
+            async observeText(txt) {
+              const str = String(txt);
+              if (str === 'Delayed Alert') {
+                const visible = Date.now() >= hiddenAppearAt;
+                return { visible, count: visible ? 1 : 0 };
+              }
+              return base.observeText(txt);
+            },
+            async observeByRole(role, qOpts) {
+              if (role === 'listitem') {
+                const appeared = Date.now() >= hiddenAppearAt;
+                return {
+                  visible: appeared,
+                  count: appeared ? 1 : 0,
+                  texts: appeared ? ['LATE-ROW'] : [],
+                };
+              }
+              return base.observeByRole(role, qOpts);
+            },
+          };
+        },
+        async dispose() {},
+      };
+
+      const negStabilitySession = createBrowserVerificationSession({
+        ...fastBaseOpts,
+        pollIntervalMs: 15,
+        negativeStabilityMs: 90,
+        driverFactory: delayedAppearHiddenFactory,
+      });
+
+      const delayedHiddenRes = await negStabilitySession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          hiddenAppearAt = Date.now() + 35;
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text.includes('heading')) {
+          await ctx.expectHidden('Delayed Alert');
+        }
+      });
+      expect(delayedHiddenRes.evidence.status).toBe('FAIL');
+      expect(delayedHiddenRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
+        kind: 'expectHidden',
+        expected: { text: 'Delayed Alert', visible: false },
+        observed: { visible: true, count: 1 },
+        passed: false,
+      });
+
+      const delayedZeroCountRes = await negStabilitySession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          hiddenAppearAt = Date.now() + 35;
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text.includes('heading')) {
+          await ctx.expectElementCount('listitem', 0);
+        }
+      });
+      expect(delayedZeroCountRes.evidence.status).toBe('FAIL');
+      expect(delayedZeroCountRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
+        kind: 'expectElementCount',
+        expected: 0,
+        observed: 1,
+        passed: false,
+      });
+
       // M4(c): Each post-scenario health check fails INDEPENDENTLY (killing || -> && mutants!)
       const healthyDom = {
         visibleTexts: new Set(['Workspace Queue']),
@@ -826,6 +931,67 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           'FAIL',
         );
       }
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('L2: assertPureGherkinHttpProse rejects answers 422, fails with 409, and a 422 refusal while permitting business quantities', () => {
+    const ws = createTempWorkspace('kit-http-prose-parity-');
+    try {
+      const fPath = join(
+        ws,
+        'web',
+        'apps',
+        'ops-portal',
+        'src',
+        'features',
+        'queue',
+        'prose.feature',
+      );
+      mkdirSync(join(ws, 'web', 'apps', 'ops-portal', 'src', 'features', 'queue'), {
+        recursive: true,
+      });
+
+      for (const badLine of [
+        'Then the workspace answers 422 for the invalid entry',
+        'Then the operation fails with 409 due to a duplicate key',
+        'Then the form displays a 422 refusal to the operator',
+        'Then the form displays a 409 rejection banner',
+      ]) {
+        writeFileSync(
+          fPath,
+          [
+            '# Design: UC-101',
+            'Feature: Prose parity',
+            '  Scenario: Leak check',
+            '    Given open',
+            `    ${badLine}`,
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        expect(() => loadFeatureSpec(fPath), `expected rejection for: ${badLine}`).toThrow(
+          ContractAntiDriftError,
+        );
+      }
+
+      // Business quantities such as "200 items", "300 entries", and "404 grams" MUST pass without false positives
+      writeFileSync(
+        fPath,
+        [
+          '# Design: UC-101',
+          'Feature: Pure business quantities',
+          '  Scenario: Large batch counts',
+          '    Given the warehouse holds 200 items and 300 entries',
+          '    When the operator weighs 404 grams into a 500 gram container',
+          '    Then the batch returns 200 items to the active shelf',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      const validSpec = loadFeatureSpec(fPath);
+      expect(validSpec.feature.scenarios).toHaveLength(1);
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }

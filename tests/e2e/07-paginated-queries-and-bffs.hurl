@@ -64,8 +64,30 @@ HTTP 200
 carr2_tok: jsonpath "$.token"
 
 # =============================================================================
-# 3. Merchandising BFF: Login-CSRF guards, session cookie, CSRF, and UC-015
+# 3. Merchandising BFF: Static SPA hosting, Login-CSRF guards, session cookie, CSRF, and UC-015
 # =============================================================================
+
+# 3.0. Static SPA index and client-route fallback on merchandising-bff (`STATIC_DIR`)
+GET {{merchandising_bff}}/
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<div id=\"root\"></div>"
+
+GET {{merchandising_bff}}/catalogue
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<div id=\"root\"></div>"
+
+GET {{merchandising_bff}}/assets/missing-bundle.js
+HTTP 404
+[Asserts]
+jsonpath "$.refusal" == "route-not-found"
 
 # 3a. Form-encoded POST /auth/session -> 415 unsupported-media-type
 POST {{merchandising_bff}}/auth/session
@@ -254,6 +276,7 @@ Sec-Fetch-Site: same-origin
 HTTP 200
 [Captures]
 cust_csrf: jsonpath "$.csrf_token"
+cust_sid: cookie "bff_session"
 [Asserts]
 jsonpath "$.authenticated" == true
 jsonpath "$.role" == "customer"
@@ -426,6 +449,12 @@ DELETE {{storefront_bff}}/auth/session
 X-CSRF-Token: {{cust_csrf}}
 HTTP 204
 
+GET {{storefront_bff}}/auth/session
+Cookie: bff_session={{cust_sid}}
+HTTP 401
+[Asserts]
+jsonpath "$.refusal" == "not-authenticated"
+
 # =============================================================================
 # 5. Picking BFF: Pick O-1001 and O-1002 (leaving O-1003 awaiting-picking)
 # =============================================================================
@@ -442,6 +471,7 @@ Sec-Fetch-Site: same-origin
 HTTP 200
 [Captures]
 picker_csrf: jsonpath "$.csrf_token"
+picker_sid: cookie "bff_session"
 
 GET {{picking_bff}}/api/shipping/picking-list
 HTTP 200
@@ -466,6 +496,12 @@ DELETE {{picking_bff}}/auth/session
 X-CSRF-Token: {{picker_csrf}}
 HTTP 204
 
+GET {{picking_bff}}/auth/session
+Cookie: bff_session={{picker_sid}}
+HTTP 401
+[Asserts]
+jsonpath "$.refusal" == "not-authenticated"
+
 GET {{ops}}/settled
 [Options]
 retry: 40
@@ -485,6 +521,7 @@ Sec-Fetch-Site: same-origin
 HTTP 200
 [Captures]
 carr1_csrf: jsonpath "$.csrf_token"
+carr1_sid: cookie "bff_session"
 
 # 6a. CARR-1 sees picked O-1001 and O-1002; awaiting-picking O-1003 is excluded (BR-SHP-016)
 GET {{carrier_bff}}/api/shipping/shipments?limit=1
@@ -560,6 +597,12 @@ HTTP 200
 DELETE {{carrier_bff}}/auth/session
 X-CSRF-Token: {{carr1_csrf}}
 HTTP 204
+
+GET {{carrier_bff}}/auth/session
+Cookie: bff_session={{carr1_sid}}
+HTTP 401
+[Asserts]
+jsonpath "$.refusal" == "not-authenticated"
 
 # 7. Verify full convergence and coexisting ordering-gateway UC-016 post-settlement summary
 GET {{ops}}/settled

@@ -40,9 +40,11 @@ export function ProblemBanner({
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-foreground">{heading ?? problem.title}</span>
               <Badge tone="danger">{problem.code}</Badge>
-              <Badge tone="outline" className="tabular-nums">
-                HTTP {problem.status}
-              </Badge>
+              {problem.status >= 100 ? (
+                <Badge tone="outline" className="tabular-nums">
+                  HTTP {problem.status}
+                </Badge>
+              ) : null}
             </div>
             {problem.detail ? (
               <p className="text-sm text-muted-foreground">{problem.detail}</p>
