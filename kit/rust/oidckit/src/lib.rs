@@ -253,12 +253,14 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, OidcError::StateMismatch));
 
-        // 5. Device Authorization Grant (pending -> ok)
+        // 5. Device Authorization Grant (with PKCE S256, pending -> ok)
+        let dev_pkce = PkcePair::generate();
         let dev_auth = request_device_authorization(
             &client,
             disc.device_authorization_endpoint.as_deref().unwrap(),
             "demo-cli",
             &[],
+            Some(&dev_pkce),
         )
         .await
         .unwrap();
@@ -269,6 +271,7 @@ mod tests {
             &disc.token_endpoint,
             "demo-cli",
             &dev_auth,
+            Some(&dev_pkce),
             Some(Duration::from_millis(20)),
         )
         .await

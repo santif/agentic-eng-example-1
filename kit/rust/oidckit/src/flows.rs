@@ -423,21 +423,27 @@ fn default_device_interval() -> u64 {
     5
 }
 
-/// Initiates an RFC 8628 Device Authorization Grant request.
+/// Initiates an RFC 8628 Device Authorization Grant request (with optional PKCE `S256` challenge).
 pub async fn request_device_authorization(
     client: &reqwest::Client,
     device_endpoint: &str,
     client_id: &str,
     scopes: &[String],
+    pkce: Option<&PkcePair>,
 ) -> Result<DeviceAuthorization, OidcError> {
     let scope = if scopes.is_empty() {
         "openid profile email".to_owned()
     } else {
         scopes.join(" ")
     };
+    let mut form: Vec<(&str, &str)> = vec![("client_id", client_id), ("scope", scope.as_str())];
+    if let Some(pair) = pkce {
+        form.push(("code_challenge", pair.challenge.as_str()));
+        form.push(("code_challenge_method", "S256"));
+    }
     let resp = client
         .post(device_endpoint)
-        .form(&[("client_id", client_id), ("scope", scope.as_str())])
+        .form(&form)
         .send()
         .await
         .map_err(|e| OidcError::Transport(e.to_string()))?;
@@ -470,28 +476,28 @@ pub async fn poll_device_token(
     token_endpoint: &str,
     client_id: &str,
     device_auth: &DeviceAuthorization,
+    pkce: Option<&PkcePair>,
     initial_interval: Option<Duration>,
 ) -> Result<TokenSet, OidcError> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(device_auth.expires_in.max(1));
     let mut interval =
         initial_interval.unwrap_or_else(|| Duration::from_secs(device_auth.interval.max(1)));
 
+    let mut form: Vec<(&str, &str)> = vec![
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("client_id", client_id),
+        ("device_code", &device_auth.device_code),
+    ];
+    if let Some(pair) = pkce {
+        form.push(("code_verifier", pair.verifier.as_str()));
+    }
+
     loop {
         if tokio::time::Instant::now() >= deadline {
             return Err(OidcError::DeviceExpired);
         }
 
-        match post_token_form(
-            client,
-            token_endpoint,
-            &[
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("client_id", client_id),
-                ("device_code", &device_auth.device_code),
-            ],
-        )
-        .await
-        {
+        match post_token_form(client, token_endpoint, &form).await {
             Ok(tokens) => return Ok(tokens),
             Err(OidcError::TokenExchangeFailed { error, .. })
                 if error == "authorization_pending" =>
