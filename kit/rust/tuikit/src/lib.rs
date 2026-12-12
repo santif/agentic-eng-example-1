@@ -165,4 +165,44 @@ mod tests {
         assert!(ref_out.contains("validation-failed"));
         assert!(ref_out.contains("value out of bounds"));
     }
+
+    #[test]
+    fn wraps_footer_keybinding_hints_without_clipping_trailing_items() {
+        let theme = Theme::new(ThemeId::Atelier, ColorMode::NoColor);
+        let header = ShellHeader {
+            app_title: "Compact Console".to_owned(),
+            ..Default::default()
+        };
+        let hints = vec![
+            KeyHint::new("1/2", "Tabs"),
+            KeyHint::new("n", "Create"),
+            KeyHint::new("t", "Inspect"),
+            KeyHint::new("p", "Submit"),
+            KeyHint::new("c", "Cancel"),
+            KeyHint::new("r", "Refresh"),
+            KeyHint::new("W", "Switch role"),
+            KeyHint::new("?", "Help"),
+            KeyHint::new("L", "Logout"),
+            KeyHint::new("q", "Quit"),
+        ];
+        let out = testing::render_to_string(64, 16, |f| {
+            let area = f.area();
+            let _ = render_shell(
+                f,
+                area,
+                &theme,
+                &ShellProps {
+                    header: &header,
+                    nav_items: &[],
+                    active_nav: 0,
+                    nav_focused: false,
+                    toast: None,
+                    hints: &hints,
+                },
+            );
+        });
+        assert!(out.contains("1/2 Tabs"));
+        assert!(out.contains("L Logout"));
+        assert!(out.contains("q Quit"));
+    }
 }

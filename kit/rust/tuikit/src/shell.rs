@@ -75,7 +75,9 @@ pub fn render_shell(frame: &mut Frame, area: Rect, theme: &Theme, props: &ShellP
     let nav_focused = props.nav_focused;
     let toast = props.toast;
     let hints = props.hints;
-    let footer_height = if toast.is_some() { 2 } else { 1 };
+    let hint_lines = build_wrapped_hint_lines(hints, theme, area.width as usize);
+    let toast_rows: u16 = if toast.is_some() { 1 } else { 0 };
+    let footer_height = toast_rows + (hint_lines.len().max(1) as u16);
     let vertical = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -176,19 +178,59 @@ pub fn render_shell(frame: &mut Frame, area: Rect, theme: &Theme, props: &ShellP
         ]));
     }
 
-    let mut hint_spans = Vec::new();
-    for (idx, h) in hints.iter().enumerate() {
-        if idx > 0 {
-            hint_spans.push(Span::styled("  •  ", theme.muted_style()));
-        }
-        hint_spans.push(Span::styled(
-            h.key.clone(),
-            theme.accent_style().add_modifier(Modifier::BOLD),
-        ));
-        hint_spans.push(Span::raw(format!(" {}", h.action)));
-    }
-    footer_lines.push(Line::from(hint_spans));
+    footer_lines.extend(hint_lines);
     frame.render_widget(Paragraph::new(footer_lines), vertical[2]);
 
     body_rect
+}
+
+/// Packs keybinding hints into as many lines as needed to fit `max_width` without splitting
+/// any `key action` pair across lines.
+fn build_wrapped_hint_lines(
+    hints: &[KeyHint],
+    theme: &Theme,
+    max_width: usize,
+) -> Vec<Line<'static>> {
+    if hints.is_empty() {
+        return vec![Line::raw("")];
+    }
+
+    let limit = max_width.max(20);
+    let sep = " • ";
+    let sep_width = sep.chars().count();
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut current_spans: Vec<Span<'static>> = Vec::new();
+    let mut current_width: usize = 0;
+
+    for h in hints {
+        let item_width = h.key.chars().count() + 1 + h.action.chars().count();
+        let needed = if current_spans.is_empty() {
+            item_width
+        } else {
+            sep_width + item_width
+        };
+
+        if !current_spans.is_empty() && current_width + needed > limit {
+            lines.push(Line::from(std::mem::take(&mut current_spans)));
+            current_width = 0;
+        }
+
+        if !current_spans.is_empty() {
+            current_spans.push(Span::styled(sep.to_owned(), theme.muted_style()));
+            current_width += sep_width;
+        }
+
+        current_spans.push(Span::styled(
+            h.key.clone(),
+            theme.accent_style().add_modifier(Modifier::BOLD),
+        ));
+        current_spans.push(Span::raw(format!(" {}", h.action)));
+        current_width += item_width;
+    }
+
+    if !current_spans.is_empty() {
+        lines.push(Line::from(current_spans));
+    }
+
+    lines
 }
