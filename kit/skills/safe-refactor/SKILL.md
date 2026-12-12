@@ -18,8 +18,11 @@ change to business behavior or external wire contracts.
     HTTP OpenAPI specs, or Event JSON Schemas -> **stop and escalate to
     `add-requirement`**.
   - Extracting or modifying reusable assets under `<kit_root>/` -> execute via
-    `add-building-block` so self-contained manifests and `specctl extract-check`
-    purity are enforced.
+    `add-building-block` (or `build-ui-kit` for `<kit_root>/typescript/`) so
+    self-contained manifests and `specctl extract-check` purity are enforced.
+  - Restructuring portal slices under `<web_root>/` without changing business
+    behavior -> execute via `implement-ui-feature` keeping `# Design:` and
+    `@implements` traceability intact.
   - Updating architectural decisions or technical design guides (`<kb_root>/decisions/`,
     `<kb_root>/design/`) -> execute via `record-decision`.
 

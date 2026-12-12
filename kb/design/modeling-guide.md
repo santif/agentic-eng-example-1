@@ -4,7 +4,7 @@ title: "DMMF modeling guide"
 description: "This guide maps the classified OKF v0.3 taxonomy to Domain Modeling Made Functional constructs in Rust and links every resolved architectural decision."
 tags: [ordering, billing, shipping, notifications, design, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T12:10:00Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T18:16:00Z" }
 ---
 
 # Overview
@@ -54,3 +54,5 @@ This guide maps the classified OKF v0.3 artifacts of this knowledge bundle to th
 - **Weight tolerance computation, pre-opening refusal, and escalations:** [ADR-0009](../decisions/adr-0009-weight-tolerance-and-escalation-handling.md)
 - **Deterministic attested computations:** [ADR-0010](../decisions/adr-0010-deterministic-attested-computations.md)
 - **Shop time zone, DST, and UTC wire format:** [ADR-0011](../decisions/adr-0011-shop-time-zone-and-wire-timestamps.md)
+- **Declarative Rust BFF gateways per actor portal:** [ADR-0013](../decisions/adr-0013-declarative-rust-bff-gateways.md)
+- **Multi-design-system TypeScript UI kit and Gherkin-driven frontends:** [ADR-0014](../decisions/adr-0014-multi-design-system-ui-kit-and-gherkin-frontends.md)

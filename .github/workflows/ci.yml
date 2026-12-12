@@ -15,12 +15,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Check Rust formatting
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Rust workspace tests
         run: cargo test --workspace
+      - name: Frontend toolkit and portal checks
+        run: make web-check
       - name: Specctl checks (OKF, profile, contracts, trace, invariants, extract-check, rule attestations)
         run: cargo run --package specctl -- check
       - name: Verify production Docker stage (build-prod)

@@ -2,6 +2,7 @@
 
 ## 2026-12-11
 
+- Added `ADR-0013` (declarative Rust BFF gateways coexisting with per-context edge gateways) and `ADR-0014` (extractable multi-design-system `kit/typescript` UI library and Gherkin-driven per-BFF web frontends); updated `modeling-guide.md` and `translation-guide.md`, extended `specctl` (`extract-check`, `trace`, `invariants`) for TypeScript toolkit purity and `web_root` Gherkin/portal invariants, and added `build-ui-kit` and `implement-ui-feature` skills.
 - Added `ADR-0012` superseding `ADR-0001` to consolidate DMMF domain modeling, sub-second zero-container in-memory multi-context verification (`in_memory_shop_test.rs` with optimistic-revision conflict detection and injection), centralized 100% golden-sample round-trip coverage (`contract_samples_test.rs`), and distributed services onto a single Rust workspace; removed `design/`, `kit/gleam/`, and BEAM dependencies, aligned `order-cut-off.md` and `ADR-0003`/`ADR-0006`/`ADR-0008`/`ADR-0011` details, and hardened `kit/skills/` and `specctl`.
 
 ## 2026-12-10

@@ -48,8 +48,9 @@ Inspect each boundary for subtle drift not fully covered by static checks:
    - Every context-owned `Business Rule` is covered in `<context>-domain` `@implements` and backed by `# Examples` unit tests, and 100% of `<contracts_root>/samples/manifest.json` round-trips cleanly.
 3. **KB `# Examples` <-> Rule Executor <-> Attestation Receipts:**
    - Every `# Examples` row in `<kb_root>/rules/*.md` is implemented with matching canonical row text and SHA-256 in the rule executor and verified without drift.
-4. **Runtime env vars & deployment:**
+4. **Runtime env vars, BFF portals, & deployment:**
    - Every `envcfg` key is documented in `<kb_root>/design/reference-architecture.md` with accurate default and scope.
+   - When `<web_root>/` is configured, every portal macro-component `.feature` `# Design:` header matches implementing `.ts`/`.tsx` `@implements` annotations and drives MSW exclusively from `<contracts_root>/samples/` and `<contracts_root>/refusals.yaml` without bypassing `<kit_root>/typescript/` semantic design-system tokens.
 5. **Adapter boundary filter:**
    - Classify each observed difference as either:
      - **Expected adapter boundary** (in-memory test harness store/bus/clock vs PostgreSQL/NATS/Redis/SMTP/gateways documented in `translation-guide.md`) -> document as expected.

@@ -35,9 +35,10 @@ Definition of Done review across all layers.
    - Strict crate layer and bounded-context isolation; zero `unsafe` code; zero `serde`/`async`/I/O in `<context>-domain`.
    - Every module declares valid `@implements` IDs; every context-owned `Business Rule` is covered in `<context>-domain` `@implements` with unit tests covering every `# Examples` row; 100% of `<contracts_root>/samples/manifest.json` round-trips cleanly and fast in-memory multi-context tests pass.
    - Forward-only relational SQL migrations only (never mutating historical migrations); every `envcfg` variable documented; production Dockerfile stage excludes dev features and dev binaries.
-4. **Verification, Attestation, and Kit Purity (`<tests_root>/`, `<kit_root>/`):**
+4. **Verification, Portals, Attestation, and Kit Purity (`<tests_root>/`, `<web_root>/`, `<kit_root>/`):**
    - Rule executor binds every `# Examples` row text & hash; receipts live outside `<kb_root>/` (`target/receipts/`) and pass `--strict-commit` with `git_dirty = false` after final commit.
-   - `<kit_root>/` contains zero project vocabulary or workspace inheritance (`.workspace = true`).
+   - When `<web_root>/` is present, portal Gherkin `.feature` tests, `vitest-axe` checks, and TypeScript typechecks pass via `make check` with zero cross-portal imports or raw hex token bypasses.
+   - `<kit_root>/` contains zero project vocabulary, zero Cargo workspace inheritance (`.workspace = true`), and self-contained `<kit_root>/typescript/` packages passing `specctl extract-check`.
    - No lingering paused containers, temp scratch files, or secrets in tracked files.
 
 ## Verification Gate (Definition of Done)

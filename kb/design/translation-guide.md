@@ -4,7 +4,7 @@ title: "Specification-to-service projection guide"
 description: "This guide specifies the deterministic mapping from OKF concepts, rules, and operations to Rust bounded-context crates, traceability headers, and in-memory vs production adapter boundaries."
 tags: [ordering, billing, shipping, notifications, design, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T13:40:00Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-11T18:16:00Z" }
 ---
 
 # Overview
@@ -25,8 +25,9 @@ Projection from the OKF v0.3 knowledge bundle (`kb/`) and machine-readable contr
 | `contracts/samples/manifest.json`, `tests/fixtures/*.json` | `services/crates/shop-runtime/tests/contract_samples_test.rs` |
 | Worked example, cross-context idempotence & races (in-memory) | `services/crates/shop-runtime/tests/in_memory_shop_test.rs` |
 | Live stack deterministic scenarios & process-control races | `tests/e2e/**/*.hurl`, `tests/races/*.sh`, `services/bins/{ops,payment-provider-sim,rule-executor}` |
+| Actor portal macro-components & golden-sample UI Gherkin (when `web_root` is active) | `web/apps/<portal>/src/**/*.feature`, `web/apps/<portal>/src/**/*.{ts,tsx}` ([ADR-0013](../decisions/adr-0013-declarative-rust-bff-gateways.md), [ADR-0014](../decisions/adr-0014-multi-design-system-ui-kit-and-gherkin-frontends.md)) |
 
-Reusable project-agnostic primitives live under `kit/rust/` with zero business vocabulary.
+Reusable project-agnostic primitives live under `kit/rust/` and `kit/typescript/` with zero business vocabulary.
 
 # Structured traceability headers (`@implements`)
 
@@ -36,7 +37,7 @@ Every source, binary, and integration-test module under `services/` declares its
 //! @implements UC-006, BR-SHP-004, BR-SHP-005, BR-SHP-006
 ```
 
-`specctl trace` extracts these structured annotations mechanically across `contracts/`, `services/`, and `tests/` (`# Design:` in Hurl/Gherkin and `@race:` in race scripts) to detect unimplemented rules/operations, dangling IDs, uncovered context domain rules in `<context>-domain`, or domain unit-test counts below the KB `# Examples` floor.
+`specctl trace` extracts these structured annotations mechanically across `contracts/`, `services/`, `tests/` (`# Design:` in Hurl/Gherkin and `@race:` in race scripts), and `web/` when configured (`# Design:` in co-located macro-component `.feature` files paired with `// @implements ...` headers on implementing TypeScript modules) to detect unimplemented rules/operations, dangling IDs, uncovered context domain rules in `<context>-domain`, or domain unit-test counts below the KB `# Examples` floor.
 
 # Rust DMMF idioms by layer
 

@@ -95,12 +95,13 @@ contracts or services.
 cargo run --quiet --package specctl -- contracts check
 ```
 
-### Phase 3 — Rust Domain and Service Implementation (`<services_root>/`)
+### Phase 3 — Domain, Service, and Portal Implementation (`<services_root>/`, `<web_root>/`)
 
-- If a reusable project-agnostic primitive is required first, run `add-building-block`.
+- If a reusable project-agnostic Rust/tool primitive is required first, run `add-building-block`; if a reusable TypeScript design-system token or `shadcn/ui` primitive is required first, run `build-ui-kit`.
 - Run `design-domain` to model or evolve pure DMMF types, invariants, synchronous `decide` functions, `@implements` headers, and domain `# Examples` unit tests in `<services_root>/crates/<context>-domain/`.
-- Run `implement-service` to wire application ports and workflows, forward-only SQL migrations and persistence/event adapters, HTTP presentation and gateway policy, binaries/compose/env docs, and fast zero-container in-memory + golden-sample tests.
+- Run `implement-service` to wire application ports and workflows, forward-only SQL migrations and persistence/event adapters, HTTP presentation and gateway/BFF policy, binaries/compose/env docs, and fast zero-container in-memory + golden-sample tests.
 - Run `implement-adapter` if real external I/O adapters (HTTP client, SMTP, Redis, JetStream, scheduler) are added or modified.
+- When `<web_root>/` is active and portal UI behavior is affected, run `implement-ui-feature` to author/update co-located Gherkin `.feature` specs (`# Design: ...`), golden-sample MSW tests, and `<DesignSystemProvider>`-scoped components (`// @implements ...`).
 
 **Gate:**
 
@@ -111,6 +112,7 @@ cargo test --workspace
 cargo run --quiet --package specctl -- contracts check
 cargo run --quiet --package specctl -- trace
 cargo run --quiet --package specctl -- invariants
+make web-check
 ```
 
 ### Phase 4 — Verification, Review, and Attestation
@@ -171,13 +173,15 @@ follow the same 4 phases and 3 human checkpoints with closed-world cleanup:
    `<contracts_root>/external/`, and `edge.yaml`, update `refusals.yaml` / event
    schemas / `data/<context>.yaml`, and delete obsolete payloads from
    `<contracts_root>/samples/manifest.json` and `<tests_root>/fixtures/`.
-4. **Phases 3–4 (`design-domain` -> `implement-service` -> `attest` -> `e2e` -> `check-drift` -> `review-change`):**
+4. **Phases 3–4 (`design-domain` -> `implement-service` -> `implement-ui-feature` -> `attest` -> `e2e` -> `check-drift` -> `review-change`):**
    Remove retired domain/application/presentation code and `@implements` tags,
-   use **new forward-only SQL migrations** if retiring database columns/tables
-   (never edit historical migrations), update the deterministic rule executor,
-   `<kb_root>/computations/`, `<tests_root>/e2e/`, `<tests_root>/races/`, and
-   `<tests_root>/acceptance/features/*.feature` (`# Design:` headers and retired
-   scenarios), and verify zero dangling IDs via `make check`.
+   remove retired portal Gherkin `.feature` slices and `<web_root>/` `@implements`
+   modules when `<web_root>/` is active, use **new forward-only SQL migrations**
+   if retiring database columns/tables (never edit historical migrations), update
+   the deterministic rule executor, `<kb_root>/computations/`, `<tests_root>/e2e/`,
+   `<tests_root>/races/`, and `<tests_root>/acceptance/features/*.feature`
+   (`# Design:` headers and retired scenarios), and verify zero dangling IDs via
+   `make check`.
 
 ## Completion Criteria
 

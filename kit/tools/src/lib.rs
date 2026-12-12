@@ -8,3 +8,4 @@ pub mod markdown;
 pub mod okf;
 pub mod profile;
 pub mod trace;
+pub mod web_common;

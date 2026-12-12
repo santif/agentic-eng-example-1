@@ -55,7 +55,7 @@ Inspect `target/traceability.json` for existing IDs related to the request.
    fingerprints, or existing test fixtures are affected.
 4. **Produce the bounded impact map:** Output a concise structured report with:
    - Affected contexts and candidate new/modified specification IDs (`BR-*`, `UC-*`, `*-R*`, `FR-*`, `ADR-*`, `AC-*`).
-   - Exact files to create or update per layer (`kb`, `contracts`, `services`, `tests`, `kit`).
+   - Exact files to create or update per layer (`kb`, `contracts`, `services`, `web` when configured, `tests`, `kit`).
    - Ordered list of skills to invoke next.
    - Open ambiguities or business decisions requiring confirmation before editing.
 

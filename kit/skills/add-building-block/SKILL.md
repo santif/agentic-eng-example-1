@@ -43,6 +43,7 @@ capability inside `<kit_root>/`.
    - Rust runtime/infra library -> `<kit_root>/rust/<crate>/` (add self-contained `Cargo.toml`, `src/`, unit tests, and register in root workspace `Cargo.toml` members if used by services).
    - CLI validator or workflow gate -> `<kit_root>/tools/` (`specctl`) with synthetic domain-neutral tests in `<kit_root>/tools/tests/validation.rs`.
    - Reusable OKF profile extension -> `<kit_root>/kb-profile/profile.toml` + `README.md`.
+   - Reusable multi-design-system tokens, `shadcn/ui` primitives, or frontend test harnesses -> `<kit_root>/typescript/` (delegate to `build-ui-kit`).
    - Reusable agent runbook -> `<kit_root>/skills/<skill-name>/SKILL.md` with single-line double-quoted `description: "..."` (exposed via `.agents/skills`, `.claude/skills`, and `.cursor/skills`).
 2. **Design clean, minimal public APIs:**
    - Prefer explicit inputs/traits over hidden globals.
