@@ -171,7 +171,7 @@ export function CatalogueList({
               <Button
                 variant="secondary"
                 size="sm"
-                aria-label={`Return ${row.code} to offer`}
+                aria-label={`Return to offer for ${row.code}`}
                 onClick={() => onSelectChangeOfferStatus(row)}
               >
                 Return to offer

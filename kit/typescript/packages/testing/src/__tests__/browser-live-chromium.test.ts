@@ -174,6 +174,95 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/transition-contrast') {
+        const brokenDark = url.searchParams.get('brokenDark') === '1';
+        const darkForeground = brokenDark ? '#475569' : '#f8fafc';
+        const transitionHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" href="data:," />
+  <title>Theme Transition Surface</title>
+  <style>
+    :root, [data-mode="light"] {
+      --surface-bg: #f8fafc;
+      --surface-fg: #10171e;
+      --control-bg: #e2e8f0;
+      --control-fg: #10171e;
+    }
+    [data-mode="dark"] {
+      --surface-bg: #131920;
+      --surface-fg: ${darkForeground};
+      --control-bg: #1e293b;
+      --control-fg: ${darkForeground};
+    }
+    body {
+      background-color: var(--surface-bg);
+      color: var(--surface-fg);
+      margin: 0;
+      padding: 16px;
+    }
+    .transition-badge {
+      display: inline-flex;
+      padding: 4px 10px;
+      background-color: var(--surface-bg);
+      color: var(--surface-fg);
+      transition: color 600ms linear;
+    }
+    .transition-action {
+      padding: 8px 14px;
+      border: 1px solid currentColor;
+      background-color: var(--control-bg);
+      color: var(--control-fg);
+      transition: background-color 600ms linear 400ms, color 0ms linear;
+    }
+  </style>
+</head>
+<body data-mode="light">
+  <main>
+    <h1>Theme Transition Check</h1>
+    <p><span id="badge-under-test" class="transition-badge">Active record</span></p>
+    <button type="button" class="transition-action">Archive record</button>
+    <p id="post-axe-probe">Post-axe state: pending</p>
+  </main>
+  <script>
+    const badgeEl = document.getElementById('badge-under-test');
+    const probeEl = document.getElementById('post-axe-probe');
+    const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function refreshProbe() {
+      const freezeCount = document.querySelectorAll('[data-kit-axe-freeze]').length;
+      const mode = document.body.getAttribute('data-mode');
+      const duration = getComputedStyle(badgeEl).transitionDuration;
+      const nextText =
+        'Post-axe state: freeze=' +
+        freezeCount +
+        ' mode=' +
+        mode +
+        ' transition=' +
+        duration +
+        ' reducedMotion=' +
+        String(mql.matches);
+      if (probeEl.textContent !== nextText) {
+        probeEl.textContent = nextText;
+      }
+    }
+    refreshProbe();
+    new MutationObserver(refreshProbe).observe(document.head, {
+      childList: true,
+    });
+    new MutationObserver(refreshProbe).observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-mode'],
+    });
+    mql.addEventListener('change', refreshProbe);
+  </script>
+</body>
+</html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(transitionHtml);
+        return;
+      }
+
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('not found');
     });
@@ -600,6 +689,126 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         expect(debounceScen.steps[2]!.status).toBe('FAIL');
         expect(debounceScen.steps[2]!.assertions[0]!.kind).toBe('expectHidden');
         expect(debounceScen.steps[2]!.assertions[0]!.passed).toBe(false);
+      } finally {
+        rmSync(ws, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(!detectedChromiumPath)(
+    'freezes slow CSS color transitions during runAxe light/dark switching without suppressing genuine dark-mode contrast defects',
+    async () => {
+      const ws = mkdtempSync(join(tmpdir(), 'kit-live-chromium-axe-freeze-'));
+      try {
+        mkdirSync(join(ws, 'contracts'), { recursive: true });
+        mkdirSync(join(ws, 'web', 'apps', 'ops-portal', 'src', 'features', 'live'), {
+          recursive: true,
+        });
+
+        // 1. CSS color-transition race during runAxe light/dark scheme switching MUST NOT trigger false transient color-contrast violations, and MUST clean up freeze style afterward
+        const transitionFeatureAbs = join(
+          ws,
+          'web',
+          'apps',
+          'ops-portal',
+          'src',
+          'features',
+          'live',
+          'theme-transition-axe.feature',
+        );
+        writeFileSync(
+          transitionFeatureAbs,
+          [
+            '# Design: UC-101',
+            'Feature: Theme transition accessibility stability',
+            '  Scenario: Slow CSS color transitions settle cleanly across light and dark axe passes',
+            '    Given the transition surface is open',
+            '    When the operator views the active controls',
+            '    Then light and dark accessibility checks pass with zero transient contrast violations',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+        const transitionOutDir = join(ws, 'target', 'evidence', 'transition-axe');
+        const transitionSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(transitionFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: transitionOutDir,
+          assertionTimeoutMs: 2_000,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+
+        const transitionRes = await transitionSession.run(async (ctx) => {
+          if (ctx.step.text === 'the transition surface is open') {
+            await ctx.navigate('/transition-contrast');
+          } else if (ctx.step.text === 'the operator views the active controls') {
+            await ctx.clickByRole('button', { name: 'Archive record' });
+          } else if (
+            ctx.step.text ===
+            'light and dark accessibility checks pass with zero transient contrast violations'
+          ) {
+            await ctx.expectTextVisible('Active record');
+            await ctx.expectAxeClean();
+            await ctx.expectTextVisible(
+              'Post-axe state: freeze=0 mode=light transition=0.6s reducedMotion=false',
+            );
+            await ctx.expectVisibleByRole('button', { name: 'Archive record' });
+          }
+        });
+
+        const transitionScen = transitionRes.evidence.scenarios[0]!;
+        expect(
+          transitionRes.evidence.status,
+          `diagnostic=${String(transitionScen.diagnostic)} axe=${JSON.stringify(transitionScen.axe)}`,
+        ).toBe('PASS');
+        expect(transitionScen.axe.ran).toBe(true);
+        expect(transitionScen.axe.serious_or_critical_violations).toBe(0);
+        expect(transitionScen.axe.total_violations).toBe(0);
+
+        // 7. Genuine settled dark-mode contrast defect with CSS transitions STILL fails expectAxeClean (no dark-mode suppression)
+        const brokenDarkOutDir = join(ws, 'target', 'evidence', 'transition-broken-dark');
+        const brokenDarkSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(transitionFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: brokenDarkOutDir,
+          assertionTimeoutMs: 1_500,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+
+        const brokenDarkRes = await brokenDarkSession.run(async (ctx) => {
+          if (ctx.step.text === 'the transition surface is open') {
+            await ctx.navigate('/transition-contrast?brokenDark=1');
+          } else if (ctx.step.text === 'the operator views the active controls') {
+            await ctx.clickByRole('button', { name: 'Archive record' });
+          } else if (
+            ctx.step.text ===
+            'light and dark accessibility checks pass with zero transient contrast violations'
+          ) {
+            await ctx.expectAxeClean();
+          }
+        });
+
+        expect(brokenDarkRes.evidence.status).toBe('FAIL');
+        const brokenDarkScen = brokenDarkRes.evidence.scenarios[0]!;
+        expect(brokenDarkScen.axe.serious_or_critical_violations).toBeGreaterThanOrEqual(1);
+        expect(brokenDarkScen.axe.violations.some((v) => v.id === 'color-contrast [dark]')).toBe(
+          true,
+        );
       } finally {
         rmSync(ws, { recursive: true, force: true });
       }

@@ -44,6 +44,69 @@ function renderMerchandisingPortal(colorMode: 'light' | 'dark' = 'light') {
   );
 }
 
+const INTERACTIVE_LABEL_IN_NAME_SELECTOR = [
+  'button',
+  'a[href]',
+  'input:not([type="hidden"])',
+  'select',
+  'textarea',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="tab"]',
+  '[role="switch"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+].join(', ');
+
+function extractVisibleControlText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.nodeValue ?? '';
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) {
+    return '';
+  }
+  const el = node as Element;
+  if (
+    el.getAttribute('aria-hidden') === 'true' ||
+    el.hasAttribute('hidden') ||
+    el.classList.contains('sr-only')
+  ) {
+    return '';
+  }
+  let acc = '';
+  for (const child of el.childNodes) {
+    acc += ` ${extractVisibleControlText(child)}`;
+  }
+  return acc;
+}
+
+function normalizeLabelPhrase(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function assertWcagLabelInName(root: ParentNode = document.body): number {
+  let checkedWithVisibleText = 0;
+  for (const el of root.querySelectorAll(INTERACTIVE_LABEL_IN_NAME_SELECTOR)) {
+    const rawAriaLabel = el.getAttribute('aria-label');
+    if (rawAriaLabel === null || rawAriaLabel.trim().length === 0) {
+      continue;
+    }
+    const visibleText = normalizeLabelPhrase(extractVisibleControlText(el));
+    if (visibleText.length === 0) {
+      continue;
+    }
+    const normalizedAriaLabel = normalizeLabelPhrase(rawAriaLabel);
+    expect(
+      normalizedAriaLabel,
+      `WCAG 2.5.3 label-content-name-mismatch on <${el.tagName.toLowerCase()}>: visible text "${visibleText}" must appear contiguously inside aria-label "${rawAriaLabel}"`,
+    ).toContain(visibleText);
+    checkedWithVisibleText += 1;
+  }
+  return checkedWithVisibleText;
+}
+
 describe('merchandising portal deterministic contract-sample & ledger light/dark accessibility floor', () => {
   beforeAll(() => {
     server.start();
@@ -546,11 +609,10 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           await screen.findByText('Product PEAR-CONF is now withdrawn from offer.'),
         ).toBeInTheDocument();
 
-        // Now click `Return to offer` on the withdrawn row shown in `ordering-catalogue-products-withdrawn.json`!
-        const returnButtons = await screen.findAllByRole('button', {
-          name: /Return .* to offer/i,
+        // Now click `Return to offer for APPL-GALA` on the withdrawn row shown in `ordering-catalogue-products-withdrawn.json`
+        const returnButton = await screen.findByRole('button', {
+          name: 'Return to offer for APPL-GALA',
         });
-        expect(returnButtons.length).toBeGreaterThan(0);
 
         server.useRefusal({
           method: 'put',
@@ -558,7 +620,7 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           refusal: 'product-not-found',
           sample: 'http/refusal-product-not-found.json',
         });
-        await user.click(returnButtons[0]!);
+        await user.click(returnButton);
         const returnDialog = await screen.findByRole('dialog');
         await user.click(
           within(returnDialog).getByRole('button', { name: 'Confirm return to offer' }),
@@ -585,6 +647,57 @@ describe('merchandising portal deterministic contract-sample & ledger light/dark
           expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         });
         expect(await screen.findByText(/returned to offer\./i)).toBeInTheDocument();
+      },
+    );
+  });
+
+  it('enforces WCAG 2.5.3 Label-in-Name across interactive controls on on-offer rows, withdrawn rows, and modal dialogs', async () => {
+    await withContractTest(
+      server,
+      'WCAG 2.5.3 label-content-name-mismatch regression across catalogue rows and dialogs',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-merchandiser.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/products',
+          sample: 'http/ordering-catalogue-products-page-1.json',
+        });
+
+        const user = userEvent.setup();
+        const { container } = renderMerchandisingPortal('light');
+
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+        expect(screen.getByText('Gala apples')).toBeInTheDocument();
+
+        // Both on-offer (PEAR-CONF) and withdrawn (APPL-GALA) row controls are rendered simultaneously
+        const checkedTableControls = assertWcagLabelInName(document.body);
+        expect(checkedTableControls).toBeGreaterThanOrEqual(5);
+        await expectNoAxeViolations(container);
+
+        // Open Return-to-offer modal on withdrawn row and verify WCAG 2.5.3 + axe
+        await user.click(screen.getByRole('button', { name: 'Return to offer for APPL-GALA' }));
+        const returnDialog = await screen.findByRole('dialog', {
+          name: 'Return APPL-GALA to offer',
+        });
+        assertWcagLabelInName(document.body);
+        await expectNoAxeViolations(container);
+        await user.click(within(returnDialog).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+
+        // Open Set-price modal on on-offer row and verify WCAG 2.5.3 + axe
+        await user.click(screen.getByRole('button', { name: 'Set price for PEAR-CONF' }));
+        const priceDialog = await screen.findByRole('dialog', {
+          name: 'Update price for PEAR-CONF',
+        });
+        assertWcagLabelInName(document.body);
+        await expectNoAxeViolations(container);
+        await user.click(within(priceDialog).getByRole('button', { name: 'Cancel' }));
       },
     );
   });
