@@ -30,6 +30,8 @@ pub struct ProjectMeta {
     #[serde(default)]
     pub services_root: Option<PathBuf>,
     #[serde(default)]
+    pub tui_root: Option<PathBuf>,
+    #[serde(default)]
     pub tests_root: Option<PathBuf>,
     pub kit_root: PathBuf,
 }
@@ -237,6 +239,14 @@ impl WorkspacePaths {
         self.project
             .project
             .services_root
+            .as_ref()
+            .map(|p| self.root.join(p))
+    }
+
+    pub fn tui_dir(&self) -> Option<PathBuf> {
+        self.project
+            .project
+            .tui_root
             .as_ref()
             .map(|p| self.root.join(p))
     }
