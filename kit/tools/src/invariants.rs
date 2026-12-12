@@ -22,6 +22,8 @@ const FORBIDDEN_DOMAIN_DEPS: &[&str] = &[
     "httpkit",
     "rediskit",
     "edgekit",
+    "oidckit",
+    "tuikit",
     "mailkit",
     "envcfg",
     "workflow",
@@ -39,6 +41,8 @@ const FORBIDDEN_APP_DEPS: &[&str] = &[
     "httpkit",
     "rediskit",
     "edgekit",
+    "oidckit",
+    "tuikit",
     "envcfg",
     "lettre",
     "redis",
@@ -46,7 +50,7 @@ const FORBIDDEN_APP_DEPS: &[&str] = &[
     "serde_json",
 ];
 
-const FORBIDDEN_INFRA_DEPS: &[&str] = &["axum", "httpkit", "edgekit"];
+const FORBIDDEN_INFRA_DEPS: &[&str] = &["axum", "httpkit", "edgekit", "oidckit", "tuikit"];
 
 const FORBIDDEN_PRESENTATION_DEPS: &[&str] = &[
     "sqlx",
@@ -54,6 +58,8 @@ const FORBIDDEN_PRESENTATION_DEPS: &[&str] = &[
     "natskit",
     "rediskit",
     "mailkit",
+    "oidckit",
+    "tuikit",
     "async-nats",
     "reqwest",
     "lettre",
@@ -78,6 +84,17 @@ pub fn check_invariants(ws: &WorkspacePaths) -> Result<Vec<String>> {
             errors.push(format!(
                 "invariants: configured services_root '{}' does not exist",
                 services_dir.display()
+            ));
+        }
+    }
+
+    if let Some(tui_dir) = ws.tui_dir() {
+        if tui_dir.is_dir() {
+            check_tui_isolation(ws, &tui_dir, &mut errors)?;
+        } else {
+            errors.push(format!(
+                "invariants: configured tui_root '{}' does not exist",
+                tui_dir.display()
             ));
         }
     }
@@ -543,4 +560,140 @@ fn check_compose(ws: &WorkspacePaths, path: &Path, errors: &mut Vec<String>) -> 
     }
 
     Ok(())
+}
+
+fn check_tui_isolation(
+    ws: &WorkspacePaths,
+    tui_dir: &Path,
+    errors: &mut Vec<String>,
+) -> Result<()> {
+    let services_dir = ws.services_dir();
+    let canonical_services = services_dir.as_ref().and_then(|d| d.canonicalize().ok());
+    let context_names: Vec<String> = ws.context_names().into_iter().collect();
+
+    for entry in WalkDir::new(tui_dir)
+        .into_iter()
+        .filter_entry(|e| {
+            !e.file_type().is_dir() || !matches!(e.file_name().to_str(), Some("target" | ".git"))
+        })
+        .filter_map(|e| e.ok())
+    {
+        if !entry.file_type().is_file() || entry.file_name() != "Cargo.toml" {
+            continue;
+        }
+        let manifest_path = entry.path();
+        let rel = manifest_path
+            .strip_prefix(&ws.root)
+            .unwrap_or(manifest_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let content = match fs::read_to_string(manifest_path) {
+            Ok(c) => c,
+            Err(err) => {
+                errors.push(format!("invariants: failed to read {rel}: {err}"));
+                continue;
+            }
+        };
+        let manifest: toml::Value = match toml::from_str(&content) {
+            Ok(v) => v,
+            Err(err) => {
+                errors.push(format!("invariants: invalid TOML in {rel}: {err}"));
+                continue;
+            }
+        };
+
+        let mut all_deps = BTreeSet::new();
+        let mut dep_paths = Vec::new();
+        collect_all_manifest_deps_and_paths(&manifest, &mut all_deps, &mut dep_paths);
+
+        for dep in &all_deps {
+            for ctx in &context_names {
+                if dep == &format!("{ctx}-domain")
+                    || dep == &format!("{ctx}-application")
+                    || dep == &format!("{ctx}-infra")
+                    || dep == &format!("{ctx}-presentation")
+                {
+                    errors.push(format!(
+                        "invariants: {rel} must not depend on service context crate '{dep}'"
+                    ));
+                }
+            }
+        }
+
+        if let Some(svc_dir) = &services_dir {
+            let manifest_dir = manifest_path.parent().unwrap_or(tui_dir);
+            for raw_path in dep_paths {
+                let joined = manifest_dir.join(&raw_path);
+                let normalized = normalize_lexically(&joined);
+                let points_into_services = match (&canonical_services, joined.canonicalize().ok()) {
+                    (Some(c_svc), Some(c_dep)) => c_dep.starts_with(c_svc),
+                    _ => normalized.starts_with(normalize_lexically(svc_dir)),
+                };
+                if points_into_services {
+                    errors.push(format!(
+                        "invariants: {rel} must not reference services path dependency '{raw_path}'"
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn collect_all_manifest_deps_and_paths(
+    manifest: &toml::Value,
+    deps: &mut BTreeSet<String>,
+    paths: &mut Vec<String>,
+) {
+    let mut visit_table = |table: &toml::map::Map<String, toml::Value>| {
+        collect_dep_table(table, deps);
+        for v in table.values() {
+            if let Some(p) = v
+                .as_table()
+                .and_then(|t| t.get("path"))
+                .and_then(toml::Value::as_str)
+            {
+                paths.push(p.to_owned());
+            }
+        }
+    };
+
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(table) = manifest.get(section).and_then(|v| v.as_table()) {
+            visit_table(table);
+        }
+    }
+    if let Some(ws_deps) = manifest
+        .get("workspace")
+        .and_then(|v| v.as_table())
+        .and_then(|t| t.get("dependencies"))
+        .and_then(|v| v.as_table())
+    {
+        visit_table(ws_deps);
+    }
+    if let Some(targets) = manifest.get("target").and_then(|v| v.as_table()) {
+        for target_cfg in targets.values() {
+            for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                if let Some(table) = target_cfg.get(section).and_then(|v| v.as_table()) {
+                    visit_table(table);
+                }
+            }
+        }
+    }
+}
+
+fn normalize_lexically(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }

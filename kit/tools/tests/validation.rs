@@ -2283,3 +2283,104 @@ fn extract_check_validates_skill_manifests() {
         "got: {err_list:?}"
     );
 }
+
+#[test]
+fn tui_root_enforces_traceability_and_service_isolation() {
+    let tmp = TempWorkspace::new("tui-governance");
+    seed_valid_workspace(&tmp);
+
+    // Register tui_root alongside services_root in synthetic project.toml
+    let proj_path = tmp.path().join("project.toml");
+    let proj_src = fs::read_to_string(&proj_path).unwrap();
+    let updated = proj_src.replace(
+        "kit_root = \"kit\"",
+        "tui_root = \"tui\"\nservices_root = \"services\"\nkit_root = \"kit\"",
+    );
+    fs::write(&proj_path, updated).unwrap();
+
+    // Minimal services/crates layout for alpha and beta so invariants passes
+    for ctx in ["alpha", "beta"] {
+        for layer in ["domain", "application", "infra"] {
+            tmp.write(
+                &format!("services/crates/{ctx}-{layer}/Cargo.toml"),
+                &format!(
+                    "[package]\nname = \"{ctx}-{layer}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+                ),
+            );
+        }
+        if ctx == "alpha" {
+            tmp.write(
+                "services/crates/alpha-presentation/Cargo.toml",
+                "[package]\nname = \"alpha-presentation\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            );
+        }
+    }
+    tmp.write(
+        "services/crates/alpha-domain/src/lib.rs",
+        "//! @implements BR-ALP-001, UC-001\n#[test] fn t1() {}\n#[test] fn t2() {}\n",
+    );
+    tmp.write(
+        "services/crates/beta-application/src/lib.rs",
+        "//! @implements BET-R001\n",
+    );
+
+    // 1. Valid TUI module referencing UC-001 and zero service dependencies
+    tmp.write(
+        "tui/Cargo.toml",
+        "[package]\nname = \"demo-tui\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    tmp.write(
+        "tui/src/lib.rs",
+        "//! @implements UC-001\npub fn run() {}\n",
+    );
+
+    let ws = WorkspacePaths::load(tmp.path()).expect("load workspace");
+    let report = trace::check_traceability(&ws).expect("trace");
+    assert!(
+        report.errors.is_empty(),
+        "trace errors: {:?}",
+        report.errors
+    );
+    assert_eq!(report.tui_modules_scanned, 1);
+    assert_eq!(
+        report.coverage["UC-001"].tui_modules,
+        vec!["tui/src/lib.rs"]
+    );
+
+    let inv_ok = invariants::check_invariants(&ws).expect("invariants");
+    assert!(inv_ok.is_empty(), "invariants errors: {inv_ok:?}");
+
+    // 2. Unknown spec ID in tui/ caught by trace, and service dependency caught by invariants
+    tmp.write(
+        "tui/src/bad.rs",
+        "//! @implements UC-999\npub fn bad() {}\n",
+    );
+    tmp.write(
+        "tui/Cargo.toml",
+        "[package]\nname = \"demo-tui\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nalpha-domain = { path = \"../services/crates/alpha-domain\" }\n",
+    );
+
+    let report_bad = trace::check_traceability(&ws).expect("trace bad");
+    assert!(
+        report_bad
+            .errors
+            .iter()
+            .any(|e| e.contains("tui/src/bad.rs") && e.contains("UC-999")),
+        "expected unknown ID error, got: {:?}",
+        report_bad.errors
+    );
+
+    let inv_bad = invariants::check_invariants(&ws).expect("invariants bad");
+    assert!(
+        inv_bad
+            .iter()
+            .any(|e| e.contains("must not depend on service context crate 'alpha-domain'")),
+        "expected context crate error, got: {inv_bad:?}"
+    );
+    assert!(
+        inv_bad
+            .iter()
+            .any(|e| e.contains("must not reference services path dependency")),
+        "expected services path dep error, got: {inv_bad:?}"
+    );
+}

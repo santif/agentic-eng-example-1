@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+- Added `ADR-0016` specifying the standalone Rust TUI and self-explaining `--json` CLI (`tui/`), extractable `kit/rust/oidckit` and `kit/rust/tuikit` building blocks, `tui_root` governance in `specctl`, multi-role workspace selection, and `cargo-dist` multiplatform installer distribution; updated `decisions/index.md` and `design/modeling-guide.md`.
 - Added `ADR-0015` standardizing local and integration OIDC authentication on a declarative Keycloak realm (`compose.keycloak.yaml`, `infra/keycloak/realm-the-shop.json`, `make up-keycloak`) and extending `edgekit` role matching to accept single-string or string-array claims across flat or dot-delimited paths (`JWT_ROLE_CLAIM`), updating `decisions/index.md`, `design/modeling-guide.md`, `design/edge-and-adapters.md`, and `design/reference-architecture.md`.
 
 ## 2026-12-11
