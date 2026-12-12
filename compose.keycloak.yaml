@@ -1,0 +1,61 @@
+# Additive local Keycloak OIDC overlay (ADR-0015).
+# Usage: docker compose -f compose.yaml -f compose.keycloak.yaml up -d --build --wait
+# Or:    make up-keycloak / make down-keycloak
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8085}:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: http://127.0.0.1:${KEYCLOAK_PORT:-8085}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    volumes:
+      - ./infra/keycloak/realm-the-shop.json:/opt/keycloak/data/import/realm-the-shop.json:ro
+    networks: [edge, internal]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q 'UP' <&3",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  ordering-gateway:
+    environment:
+      JWT_ALG: RS256
+      JWKS_URL: http://keycloak:8080/realms/the-shop/protocol/openid-connect/certs
+      JWT_ISSUER: http://127.0.0.1:${KEYCLOAK_PORT:-8085}/realms/the-shop
+      JWT_ROLE_CLAIM: roles
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  billing-gateway:
+    environment:
+      JWT_ALG: RS256
+      JWKS_URL: http://keycloak:8080/realms/the-shop/protocol/openid-connect/certs
+      JWT_ISSUER: http://127.0.0.1:${KEYCLOAK_PORT:-8085}/realms/the-shop
+      JWT_ROLE_CLAIM: roles
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  shipping-gateway:
+    environment:
+      JWT_ALG: RS256
+      JWKS_URL: http://keycloak:8080/realms/the-shop/protocol/openid-connect/certs
+      JWT_ISSUER: http://127.0.0.1:${KEYCLOAK_PORT:-8085}/realms/the-shop
+      JWT_ROLE_CLAIM: roles
+    depends_on:
+      keycloak:
+        condition: service_healthy

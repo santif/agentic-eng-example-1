@@ -4,6 +4,10 @@ jwt:
   required_claims: ["exp", "sub"]
   optional_claims: ["nbf", "iss", "aud", "email"]
   default_role_claim: "role"
+  # JWT_ROLE_CLAIM may name a flat claim (e.g. "role", "roles") or a dot-delimited nested path (e.g. "realm_access.roles")
+  # and matches either a single role string or membership in an array of role strings (ADR-0015).
+  role_claim_formats: ["string", "string-array"]
+  role_claim_path_separator: "."
   # Token expiry is evaluated against real system time even when dev-clock is active.
   clock_source: "system-real-time"
 
