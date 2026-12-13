@@ -1,7 +1,7 @@
 //! Headless `TestBackend` TUI integration tests verifying multi-role workspace selection,
 //! auto-entry for single-role users, live `W` role switching, golden-sample rendering across all
 //! four actor workspaces, modal form submission, and structured refusal display.
-//! @implements ADR-0015, ADR-0016, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements ADR-0016, ADR-0017, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, UC-017
 
 use std::fs;
 use std::path::PathBuf;
@@ -63,7 +63,7 @@ fn login_screen_device_flow_and_access_denied_render_cleanly() {
     let cmds = state.handle_key(key(KeyCode::Char('d')));
     assert!(matches!(cmds.as_slice(), [AsyncCommand::StartDeviceLogin]));
     state.apply_event(AsyncEvent::DevicePrompt(DevicePromptView {
-        verification_uri: "http://127.0.0.1:8085/realms/the-shop/device".to_owned(),
+        verification_uri: "http://127.0.0.1:8088/realms/the-shop/device".to_owned(),
         verification_uri_complete: None,
         user_code: "WXYZ-1234".to_owned(),
     }));
@@ -243,4 +243,73 @@ fn customer_merchandiser_picker_and_carrier_workspaces_render_golden_samples_and
     let car_out = testing::render_to_string(120, 28, |f| render_app(f, &carrier));
     assert!(car_out.contains("TRK-KC-999"));
     assert!(car_out.contains("delivered"));
+}
+
+#[test]
+fn renders_live_uc014_through_uc017_collection_tables_from_golden_samples() {
+    use shop_api_client::CollectionQueryOutcome;
+
+    let offered: serde_json::Value =
+        serde_json::from_str(&load_sample("ordering-offered-catalogue.json")).unwrap();
+    let products: serde_json::Value =
+        serde_json::from_str(&load_sample("ordering-catalogue-products.json")).unwrap();
+    let orders: serde_json::Value =
+        serde_json::from_str(&load_sample("ordering-customer-orders.json")).unwrap();
+    let shipments: serde_json::Value =
+        serde_json::from_str(&load_sample("shipping-carrier-shipments.json")).unwrap();
+
+    // Customer UC-014 (offered catalogue) & UC-016 (customer orders)
+    let mut cust = AppState::new(
+        "local".to_owned(),
+        ProfileConfig::default(),
+        None,
+        ColorMode::NoColor,
+    );
+    cust.enter_authenticated_session("tok".to_owned(), make_session(&["customer"]));
+    cust.apply_event(AsyncEvent::CustomerOrdersLoaded(
+        CollectionQueryOutcome::Available { data: orders },
+    ));
+    cust.apply_event(AsyncEvent::OfferedCatalogueLoaded(
+        CollectionQueryOutcome::Available { data: offered },
+    ));
+    let cust_orders_out = testing::render_to_string(120, 28, |f| render_app(f, &cust));
+    assert!(cust_orders_out.contains("O-1002"));
+    assert!(cust_orders_out.contains("O-1001"));
+
+    cust.handle_key(key(KeyCode::Char('2')));
+    let cust_cat_out = testing::render_to_string(120, 28, |f| render_app(f, &cust));
+    assert!(cust_cat_out.contains("PEAR-CONF"));
+    assert!(cust_cat_out.contains("OIL-OLIV-1L"));
+
+    // Merchandiser UC-015 (catalogue products with withdrawn status)
+    let mut merch = AppState::new(
+        "local".to_owned(),
+        ProfileConfig::default(),
+        None,
+        ColorMode::NoColor,
+    );
+    merch.enter_authenticated_session("tok".to_owned(), make_session(&["merchandiser"]));
+    merch.apply_event(AsyncEvent::MerchandiserProductsLoaded(
+        CollectionQueryOutcome::Available { data: products },
+    ));
+    let merch_out = testing::render_to_string(120, 28, |f| render_app(f, &merch));
+    assert!(merch_out.contains("APPL-GALA"));
+    assert!(merch_out.contains("withdrawn"));
+
+    // Carrier UC-017 (carrier shipments)
+    let mut car = AppState::new(
+        "local".to_owned(),
+        ProfileConfig::default(),
+        None,
+        ColorMode::NoColor,
+    );
+    car.enter_authenticated_session("tok".to_owned(), make_session(&["carrier"]));
+    car.apply_event(AsyncEvent::CarrierShipmentsLoaded(
+        CollectionQueryOutcome::Available { data: shipments },
+    ));
+    let car_out = testing::render_to_string(120, 28, |f| render_app(f, &car));
+    assert!(car_out.contains("O-1001"));
+    assert!(car_out.contains("TRK-1001"));
+    assert!(car_out.contains("O-1002"));
+    assert!(car_out.contains("picked"));
 }

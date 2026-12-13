@@ -1,5 +1,5 @@
 //! Complete `clap` CLI command tree with deterministic `--json` output, `--dry-run`, and semantic exit codes.
-//! @implements ADR-0015, ADR-0016, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements ADR-0016, ADR-0017, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, UC-017
 
 use std::fs;
 use std::io::{self, Read};
@@ -12,8 +12,9 @@ use oidckit::{FileTokenStore, TokenStore, fetch_discovery};
 use serde::Serialize;
 use serde_json::{Value, json};
 use shop_api_client::{
-    AddProductRequest, Address, ApiError, CollectionQueryOutcome, DeliveryOutcomeRequest,
-    DispatchRequest, GatewayEndpoints, LineRefundRequest, OfferStatusRequest,
+    AddProductRequest, Address, ApiError, CarrierShipmentsQuery, CatalogueProductsQuery,
+    CollectionQueryOutcome, CustomerOrdersQuery, DeliveryOutcomeRequest, DispatchRequest,
+    GatewayEndpoints, LineRefundRequest, OfferStatusRequest, OfferedCatalogueQuery,
     PaymentAttemptRequest, PickingResultLineRequest, PickingResultRequest, PlaceOrderLineRequest,
     PlaceOrderRequest, ProductPriceRequest, Quantity, ShopApiClient, format_cents,
     format_wire_utc_in_shop_time, new_idempotency_key, now_utc_wire,
@@ -197,8 +198,19 @@ pub enum OrdersAction {
         #[arg(long)]
         dry_run: bool,
     },
-    /// List own customer orders (requires upcoming backend read-query endpoint).
-    List,
+    /// UC-016: List own customer orders with optional search, stage filter, sort, and cursor pagination.
+    List {
+        #[arg(long)]
+        q: Option<String>,
+        #[arg(long)]
+        stage: Option<String>,
+        #[arg(long)]
+        sort: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// UC-010: Track consolidated order view.
     Track { order_number: String },
     /// UC-002: Pay for an order (authorize payment attempt).
@@ -239,14 +251,38 @@ pub enum OrdersAction {
 
 #[derive(Debug, Subcommand)]
 pub enum CatalogueAction {
-    /// List offered products (requires upcoming backend read-query endpoint).
-    List,
+    /// UC-014: Browse the offered catalogue (`on-offer` products only).
+    List {
+        #[arg(long)]
+        q: Option<String>,
+        #[arg(long)]
+        selling_method: Option<String>,
+        #[arg(long)]
+        sort: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
 pub enum ProductsAction {
-    /// List catalogue products (requires upcoming backend read-query endpoint).
-    List,
+    /// UC-015: List all catalogue products for merchandising.
+    List {
+        #[arg(long)]
+        q: Option<String>,
+        #[arg(long)]
+        offer_status: Option<String>,
+        #[arg(long)]
+        selling_method: Option<String>,
+        #[arg(long)]
+        sort: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// UC-011: Add a new product to the catalogue.
     Add {
         #[arg(long)]
@@ -308,8 +344,21 @@ pub enum PickingAction {
 
 #[derive(Debug, Subcommand)]
 pub enum ShipmentsAction {
-    /// List carrier shipments (requires upcoming backend read-query endpoint).
-    List,
+    /// UC-017: List carrier-eligible shipments (`picked` and own post-dispatch stages).
+    List {
+        #[arg(long)]
+        q: Option<String>,
+        #[arg(long)]
+        stage: Option<String>,
+        #[arg(long)]
+        delivery_date: Option<String>,
+        #[arg(long)]
+        sort: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// UC-007: Confirm carrier collection / dispatch of a picked shipment.
     Dispatch {
         order_number: String,
@@ -764,10 +813,25 @@ pub async fn execute(cli: Cli) -> CliExit {
                 Err(exit) => return exit,
             };
             match action {
-                CatalogueAction::List => match client.list_products().await {
-                    Ok(out) => emit_collection(out, json_mode),
-                    Err(err) => emit_api_error(err, json_mode),
-                },
+                CatalogueAction::List {
+                    q,
+                    selling_method,
+                    sort,
+                    limit,
+                    cursor,
+                } => {
+                    let query = OfferedCatalogueQuery {
+                        q,
+                        selling_method,
+                        sort,
+                        limit,
+                        cursor,
+                    };
+                    match client.list_offered_catalogue(&query).await {
+                        Ok(out) => emit_collection(out, json_mode),
+                        Err(err) => emit_api_error(err, json_mode),
+                    }
+                }
             }
         }
         Commands::Products { action } => {
@@ -1142,7 +1206,13 @@ async fn handle_orders(
                 Err(err) => emit_api_error(err, json_mode),
             }
         }
-        OrdersAction::List => {
+        OrdersAction::List {
+            q,
+            stage,
+            sort,
+            limit,
+            cursor,
+        } => {
             let client =
                 match authenticated_client(explicit_token, profile_name, profile, store, json_mode)
                     .await
@@ -1150,7 +1220,14 @@ async fn handle_orders(
                     Ok(c) => c,
                     Err(exit) => return exit,
                 };
-            match client.list_orders().await {
+            let query = CustomerOrdersQuery {
+                q,
+                stage,
+                sort,
+                limit,
+                cursor,
+            };
+            match client.list_orders(&query).await {
                 Ok(out) => emit_collection(out, json_mode),
                 Err(err) => emit_api_error(err, json_mode),
             }
@@ -1356,7 +1433,14 @@ async fn handle_products(
     json_mode: bool,
 ) -> CliExit {
     match action {
-        ProductsAction::List => {
+        ProductsAction::List {
+            q,
+            offer_status,
+            selling_method,
+            sort,
+            limit,
+            cursor,
+        } => {
             let client =
                 match authenticated_client(explicit_token, profile_name, profile, store, json_mode)
                     .await
@@ -1364,7 +1448,15 @@ async fn handle_products(
                     Ok(c) => c,
                     Err(exit) => return exit,
                 };
-            match client.list_products().await {
+            let query = CatalogueProductsQuery {
+                q,
+                offer_status,
+                selling_method,
+                sort,
+                limit,
+                cursor,
+            };
+            match client.list_products(&query).await {
                 Ok(out) => emit_collection(out, json_mode),
                 Err(err) => emit_api_error(err, json_mode),
             }
@@ -1630,7 +1722,14 @@ async fn handle_shipments(
     json_mode: bool,
 ) -> CliExit {
     match action {
-        ShipmentsAction::List => {
+        ShipmentsAction::List {
+            q,
+            stage,
+            delivery_date,
+            sort,
+            limit,
+            cursor,
+        } => {
             let client =
                 match authenticated_client(explicit_token, profile_name, profile, store, json_mode)
                     .await
@@ -1638,7 +1737,15 @@ async fn handle_shipments(
                     Ok(c) => c,
                     Err(exit) => return exit,
                 };
-            match client.list_shipments().await {
+            let query = CarrierShipmentsQuery {
+                q,
+                stage,
+                delivery_date,
+                sort,
+                limit,
+                cursor,
+            };
+            match client.list_shipments(&query).await {
                 Ok(out) => emit_collection(out, json_mode),
                 Err(err) => emit_api_error(err, json_mode),
             }

@@ -1,5 +1,5 @@
 //! Pure TEA/Elm state machine for the multi-role interactive TUI (100% headlessly testable).
-//! @implements ADR-0015, ADR-0016, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements ADR-0016, ADR-0017, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, UC-017
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
@@ -194,7 +194,8 @@ pub enum AsyncCommand {
         req: LineRefundRequest,
     },
     RefreshCustomerOrders,
-    RefreshCatalogue,
+    RefreshOfferedCatalogue,
+    RefreshMerchandiserProducts,
     AddProduct(AddProductRequest),
     SetProductPrice {
         code: String,
@@ -240,7 +241,8 @@ pub enum AsyncEvent {
     OrderCancelled(CancellationResponse),
     RefundGranted(RefundResponse),
     CustomerOrdersLoaded(CollectionQueryOutcome),
-    CatalogueLoaded(CollectionQueryOutcome),
+    OfferedCatalogueLoaded(CollectionQueryOutcome),
+    MerchandiserProductsLoaded(CollectionQueryOutcome),
     ProductAdded {
         req: AddProductRequest,
         resp: ProductConfirmationResponse,
@@ -419,10 +421,10 @@ impl AppState {
             ActorRole::Customer => {
                 vec![
                     AsyncCommand::RefreshCustomerOrders,
-                    AsyncCommand::RefreshCatalogue,
+                    AsyncCommand::RefreshOfferedCatalogue,
                 ]
             }
-            ActorRole::Merchandiser => vec![AsyncCommand::RefreshCatalogue],
+            ActorRole::Merchandiser => vec![AsyncCommand::RefreshMerchandiserProducts],
             ActorRole::Carrier => vec![AsyncCommand::RefreshCarrierShipments],
         }
     }
@@ -741,7 +743,7 @@ impl AppState {
             KeyCode::Char('r') => {
                 let mut cmds = vec![
                     AsyncCommand::RefreshCustomerOrders,
-                    AsyncCommand::RefreshCatalogue,
+                    AsyncCommand::RefreshOfferedCatalogue,
                 ];
                 if let Some(ord) = self.selected_customer_order() {
                     self.busy = true;
@@ -821,7 +823,7 @@ impl AppState {
             }
             KeyCode::Char('r') => {
                 self.busy = true;
-                vec![AsyncCommand::RefreshCatalogue]
+                vec![AsyncCommand::RefreshMerchandiserProducts]
             }
             _ => Vec::new(),
         }
@@ -1439,60 +1441,41 @@ impl AppState {
                 }
                 Vec::new()
             }
-            AsyncEvent::CatalogueLoaded(outcome) => {
+            AsyncEvent::OfferedCatalogueLoaded(outcome) => {
                 self.busy = false;
                 match outcome {
                     CollectionQueryOutcome::Available { data } => {
                         self.catalogue_notice = None;
+                        if let Some(arr) = data
+                            .get("products")
+                            .and_then(Value::as_array)
+                            .or_else(|| data.as_array())
+                        {
+                            self.catalogue_items = parse_product_rows(arr);
+                            self.catalogue_list.clamp(self.catalogue_items.len());
+                        }
+                    }
+                    CollectionQueryOutcome::NotYetSupported { message, .. } => {
+                        self.catalogue_notice = Some(message);
+                    }
+                }
+                Vec::new()
+            }
+            AsyncEvent::MerchandiserProductsLoaded(outcome) => {
+                self.busy = false;
+                match outcome {
+                    CollectionQueryOutcome::Available { data } => {
                         self.merch_notice = None;
                         if let Some(arr) = data
                             .get("products")
                             .and_then(Value::as_array)
                             .or_else(|| data.as_array())
                         {
-                            let mut parsed = Vec::new();
-                            for item in arr {
-                                let code = item
-                                    .get("product_code")
-                                    .or_else(|| item.get("code"))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned();
-                                if code.is_empty() {
-                                    continue;
-                                }
-                                parsed.push(ProductRow {
-                                    code,
-                                    name: item
-                                        .get("product_name")
-                                        .or_else(|| item.get("name"))
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .to_owned(),
-                                    selling_method: item
-                                        .get("selling_method")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")
-                                        .to_owned(),
-                                    price_cents: item
-                                        .get("price_cents")
-                                        .and_then(Value::as_i64)
-                                        .unwrap_or(0),
-                                    offer_status: item
-                                        .get("offer_status")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("on-offer")
-                                        .to_owned(),
-                                });
-                            }
-                            self.catalogue_items = parsed.clone();
-                            self.merch_products = parsed;
-                            self.catalogue_list.clamp(self.catalogue_items.len());
+                            self.merch_products = parse_product_rows(arr);
                             self.merch_list.clamp(self.merch_products.len());
                         }
                     }
                     CollectionQueryOutcome::NotYetSupported { message, .. } => {
-                        self.catalogue_notice = Some(message.clone());
                         self.merch_notice = Some(message);
                     }
                 }
@@ -1579,18 +1562,17 @@ impl AppState {
                             .and_then(Value::as_array)
                             .or_else(|| data.as_array())
                         {
+                            let mut parsed = Vec::new();
                             for item in arr {
                                 let ord = item
                                     .get("order_number")
                                     .and_then(Value::as_str)
                                     .unwrap_or("")
                                     .to_owned();
-                                if ord.is_empty()
-                                    || self.carrier_shipments.iter().any(|r| r.order_number == ord)
-                                {
+                                if ord.is_empty() {
                                     continue;
                                 }
-                                self.carrier_shipments.push(CarrierRow {
+                                parsed.push(CarrierRow {
                                     order_number: ord,
                                     tracking_number: item
                                         .get("tracking_number")
@@ -1604,12 +1586,15 @@ impl AppState {
                                         .unwrap_or("picked")
                                         .to_owned(),
                                     updated_at: item
-                                        .get("handed_over_at")
+                                        .get("delivered_at")
+                                        .or_else(|| item.get("handed_over_at"))
+                                        .or_else(|| item.get("delivery_date"))
                                         .and_then(Value::as_str)
                                         .unwrap_or("-")
                                         .to_owned(),
                                 });
                             }
+                            self.carrier_shipments = parsed;
                             self.carrier_list.clamp(self.carrier_shipments.len());
                         }
                     }
@@ -1712,6 +1697,42 @@ impl AppState {
             }
         }
     }
+}
+
+fn parse_product_rows(arr: &[Value]) -> Vec<ProductRow> {
+    let mut parsed = Vec::new();
+    for item in arr {
+        let code = item
+            .get("product_code")
+            .or_else(|| item.get("code"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if code.is_empty() {
+            continue;
+        }
+        parsed.push(ProductRow {
+            code,
+            name: item
+                .get("product_name")
+                .or_else(|| item.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            selling_method: item
+                .get("selling_method")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            price_cents: item.get("price_cents").and_then(Value::as_i64).unwrap_or(0),
+            offer_status: item
+                .get("offer_status")
+                .and_then(Value::as_str)
+                .unwrap_or("on-offer")
+                .to_owned(),
+        });
+    }
+    parsed
 }
 
 pub fn api_refusal_to_structured(refusal: &ApiRefusal) -> StructuredRefusal {

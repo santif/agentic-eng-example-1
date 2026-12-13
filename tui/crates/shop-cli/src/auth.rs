@@ -1,5 +1,5 @@
 //! OIDC authentication flows (PKCE loopback, RFC 8628 Device Flow, token refresh, and role resolution).
-//! @implements ADR-0015, ADR-0016
+//! @implements ADR-0016, ADR-0017
 
 use std::process::Command;
 use std::time::Duration;

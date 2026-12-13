@@ -1,5 +1,5 @@
 //! Wire DTOs strictly aligned with `contracts/http/{ordering,billing,shipping}.openapi.yaml`.
-//! @implements ADR-0004, ADR-0016, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements ADR-0004, ADR-0017, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, UC-017
 
 use serde::{Deserialize, Serialize};
 
@@ -327,4 +327,158 @@ pub struct DeliveryOutcomeRequest {
 pub struct DeliveryConfirmationResponse {
     pub order_number: String,
     pub shipment_stage: String,
+}
+
+// --- Paginated read-query DTOs (UC-014..UC-017) ---
+
+/// Query parameters for `GET /ordering/catalogue` (`UC-014`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct OfferedCatalogueQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selling_method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+/// Query parameters for `GET /ordering/products` (`UC-015`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct CatalogueProductsQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offer_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selling_method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+/// Query parameters for `GET /ordering/orders` (`UC-016`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct CustomerOrdersQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+/// Query parameters for `GET /shipping/shipments` (`UC-017`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct CarrierShipmentsQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferedProductItem {
+    pub code: String,
+    pub name: String,
+    pub selling_method: String,
+    pub price_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferedCatalogueResponse {
+    pub products: Vec<OfferedProductItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogueProductItem {
+    pub code: String,
+    pub name: String,
+    pub selling_method: String,
+    pub price_cents: i64,
+    pub offer_status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogueProductListResponse {
+    pub products: Vec<CatalogueProductItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomerOrderSummaryItem {
+    pub order_number: String,
+    pub stage: String,
+    pub placed_at: String,
+    pub delivery_date: String,
+    pub order_cut_off: String,
+    pub line_count: i64,
+    pub delivery_fee_cents: i64,
+    pub estimated_total_cents: i64,
+    pub maximum_total_cents: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_total_cents: Option<i64>,
+    pub payment_status: String,
+    pub cancellable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomerOrderListResponse {
+    pub orders: Vec<CustomerOrderSummaryItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CarrierShipmentSummaryItem {
+    pub order_number: String,
+    pub shipment_stage: String,
+    pub delivery_date: String,
+    pub order_cut_off: String,
+    pub delivery_address: Address,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_note: Option<String>,
+    pub line_count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carrier_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracking_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_over_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CarrierShipmentListResponse {
+    pub shipments: Vec<CarrierShipmentSummaryItem>,
+    pub next_cursor: Option<String>,
 }

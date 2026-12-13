@@ -1,5 +1,5 @@
 //! Interactive terminal runtime (crossterm raw mode + alternate screen + Tokio async worker loop).
-//! @implements ADR-0015, ADR-0016
+//! @implements ADR-0016, ADR-0017, UC-014, UC-015, UC-016, UC-017
 
 pub mod render;
 pub mod state;
@@ -310,22 +310,47 @@ fn spawn_command(
                             }
                         }
                     }
-                    AsyncCommand::RefreshCustomerOrders => match client.list_orders().await {
-                        Ok(out) => {
-                            let _ = tx.send(AsyncEvent::CustomerOrdersLoaded(out));
+                    AsyncCommand::RefreshCustomerOrders => {
+                        match client
+                            .list_orders(&shop_api_client::CustomerOrdersQuery::default())
+                            .await
+                        {
+                            Ok(out) => {
+                                let _ = tx.send(AsyncEvent::CustomerOrdersLoaded(out));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::ApiFailed(e));
+                            }
                         }
-                        Err(e) => {
-                            let _ = tx.send(AsyncEvent::ApiFailed(e));
+                    }
+                    AsyncCommand::RefreshOfferedCatalogue => {
+                        match client
+                            .list_offered_catalogue(
+                                &shop_api_client::OfferedCatalogueQuery::default(),
+                            )
+                            .await
+                        {
+                            Ok(out) => {
+                                let _ = tx.send(AsyncEvent::OfferedCatalogueLoaded(out));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::ApiFailed(e));
+                            }
                         }
-                    },
-                    AsyncCommand::RefreshCatalogue => match client.list_products().await {
-                        Ok(out) => {
-                            let _ = tx.send(AsyncEvent::CatalogueLoaded(out));
+                    }
+                    AsyncCommand::RefreshMerchandiserProducts => {
+                        match client
+                            .list_products(&shop_api_client::CatalogueProductsQuery::default())
+                            .await
+                        {
+                            Ok(out) => {
+                                let _ = tx.send(AsyncEvent::MerchandiserProductsLoaded(out));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::ApiFailed(e));
+                            }
                         }
-                        Err(e) => {
-                            let _ = tx.send(AsyncEvent::ApiFailed(e));
-                        }
-                    },
+                    }
                     AsyncCommand::AddProduct(req) => match client.add_product(&req, None).await {
                         Ok(out) => {
                             let _ = tx.send(AsyncEvent::ProductAdded {
@@ -381,14 +406,19 @@ fn spawn_command(
                             }
                         }
                     }
-                    AsyncCommand::RefreshCarrierShipments => match client.list_shipments().await {
-                        Ok(out) => {
-                            let _ = tx.send(AsyncEvent::CarrierShipmentsLoaded(out));
+                    AsyncCommand::RefreshCarrierShipments => {
+                        match client
+                            .list_shipments(&shop_api_client::CarrierShipmentsQuery::default())
+                            .await
+                        {
+                            Ok(out) => {
+                                let _ = tx.send(AsyncEvent::CarrierShipmentsLoaded(out));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(AsyncEvent::ApiFailed(e));
+                            }
                         }
-                        Err(e) => {
-                            let _ = tx.send(AsyncEvent::ApiFailed(e));
-                        }
-                    },
+                    }
                     AsyncCommand::DispatchShipment { order_number, req } => {
                         match client.dispatch_shipment(&order_number, &req).await {
                             Ok(out) => {

@@ -1,5 +1,5 @@
 //! Library surface for `shop-cli` exposing config, auth, CLI, describe catalog, and headless-testable TUI.
-//! @implements ADR-0015, ADR-0016
+//! @implements ADR-0016, ADR-0017
 
 pub mod auth;
 pub mod cli;

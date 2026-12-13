@@ -1,4 +1,4 @@
-# cargo-dist workspace configuration for cross-platform `the-shop` TUI/CLI releases (ADR-0016).
+# cargo-dist workspace configuration for cross-platform `the-shop` TUI/CLI releases (ADR-0017).
 # Triggered by SemVer tags `tui-vX.Y.Z` via `.github/workflows/release-tui.yml`.
 
 [workspace]

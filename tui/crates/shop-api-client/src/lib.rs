@@ -1,5 +1,5 @@
 //! Typed HTTP client for The Shop context edge gateways (`ordering`, `billing`, `shipping`).
-//! @implements ADR-0005, ADR-0011, ADR-0015, ADR-0016
+//! @implements ADR-0005, ADR-0011, ADR-0016, ADR-0017
 
 pub mod client;
 pub mod models;

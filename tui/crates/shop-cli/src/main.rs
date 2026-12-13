@@ -1,5 +1,5 @@
 //! Entrypoint for the unified `the-shop` TUI and self-explaining `--json` CLI binary.
-//! @implements ADR-0016
+//! @implements ADR-0017
 
 use std::process::ExitCode;
 

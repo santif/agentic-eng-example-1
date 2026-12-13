@@ -1,5 +1,5 @@
 //! Structured refusal parsing aligned with `contracts/refusals.yaml`.
-//! @implements ADR-0004, ADR-0005, ADR-0016
+//! @implements ADR-0004, ADR-0005, ADR-0017
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

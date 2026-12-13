@@ -1,5 +1,5 @@
 //! Shop Time (`Europe/London`) display helpers and RFC 3339 whole-second UTC wire formatting.
-//! @implements ADR-0011, ADR-0016
+//! @implements ADR-0011, ADR-0017
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use chrono_tz::Europe::London;

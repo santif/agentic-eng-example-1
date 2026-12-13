@@ -1,5 +1,5 @@
 //! Named profile configuration (`~/.config/the-shop/config.toml`) and token storage paths.
-//! @implements ADR-0015, ADR-0016
+//! @implements ADR-0016, ADR-0017
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -57,7 +57,7 @@ fn default_scopes() -> Vec<String> {
 impl Default for ProfileConfig {
     fn default() -> Self {
         Self {
-            issuer_url: "http://127.0.0.1:8085/realms/the-shop".to_owned(),
+            issuer_url: "http://127.0.0.1:8088/realms/the-shop".to_owned(),
             client_id: "shop-cli".to_owned(),
             role_claim: default_role_claim(),
             scopes: default_scopes(),

@@ -1,6 +1,6 @@
 //! End-to-end CLI binary tests verifying `describe --json`, `whoami --json`, `doctor --json`,
 //! `--dry-run`, golden-sample operations, and semantic exit codes (0, 3, 4, 5).
-//! @implements ADR-0015, ADR-0016, UC-001, UC-005, UC-010, UC-011
+//! @implements ADR-0016, ADR-0017, UC-001, UC-005, UC-010, UC-011, UC-014, UC-015, UC-016, UC-017
 
 use std::fs;
 use std::path::PathBuf;

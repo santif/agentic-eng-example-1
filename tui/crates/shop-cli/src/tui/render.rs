@@ -1,5 +1,5 @@
 //! Pure `ratatui` rendering for Login, Workspace Picker, all four actor workspaces, refusals, and modals.
-//! @implements ADR-0015, ADR-0016, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements ADR-0016, ADR-0017, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, UC-017
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};

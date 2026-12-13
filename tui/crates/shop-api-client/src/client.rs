@@ -1,5 +1,5 @@
 //! Typed async HTTP client for The Shop context edge gateways (`ordering`, `billing`, `shipping`).
-//! @implements ADR-0005, ADR-0015, ADR-0016, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements ADR-0005, ADR-0016, ADR-0017, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, UC-017
 
 use std::time::Duration;
 
@@ -11,11 +11,14 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::models::{
-    AddProductRequest, AttemptStatusResponse, CancellationResponse, DeliveryConfirmationResponse,
+    AddProductRequest, AttemptStatusResponse, CancellationResponse, CarrierShipmentListResponse,
+    CarrierShipmentsQuery, CatalogueProductListResponse, CatalogueProductsQuery,
+    CustomerOrderListResponse, CustomerOrdersQuery, DeliveryConfirmationResponse,
     DeliveryOutcomeRequest, DispatchConfirmationResponse, DispatchRequest, LineRefundRequest,
-    OfferStatusRequest, OrderViewResponse, PaymentAttemptRequest, PickingConfirmationResponse,
-    PickingListResponse, PickingResultRequest, PlaceOrderRequest, PlacedOrderResponse,
-    ProductConfirmationResponse, ProductPriceRequest, RefundResponse,
+    OfferStatusRequest, OfferedCatalogueQuery, OfferedCatalogueResponse, OrderViewResponse,
+    PaymentAttemptRequest, PickingConfirmationResponse, PickingListResponse, PickingResultRequest,
+    PlaceOrderRequest, PlacedOrderResponse, ProductConfirmationResponse, ProductPriceRequest,
+    RefundResponse,
 };
 use crate::refusal::{ApiRefusal, RefusalPayload};
 
@@ -141,9 +144,32 @@ impl ShopApiClient {
         idempotency_key: Option<String>,
         body: Option<&Req>,
     ) -> Result<ApiOutcome<Resp>, ApiError> {
+        self.send_json_with_query::<(), Req, Resp>(
+            context,
+            method,
+            path,
+            None,
+            idempotency_key,
+            body,
+        )
+        .await
+    }
+
+    async fn send_json_with_query<Q: Serialize, Req: Serialize, Resp: DeserializeOwned>(
+        &self,
+        context: &str,
+        method: reqwest::Method,
+        path: &str,
+        query: Option<&Q>,
+        idempotency_key: Option<String>,
+        body: Option<&Req>,
+    ) -> Result<ApiOutcome<Resp>, ApiError> {
         let url = format!("{}{}", self.base_url(context), path);
         let headers = self.auth_headers(idempotency_key.as_deref())?;
         let mut req = self.http.request(method, &url).headers(headers);
+        if let Some(q) = query {
+            req = req.query(q);
+        }
         if let Some(payload) = body {
             req = req.header(CONTENT_TYPE, "application/json").json(payload);
         }
@@ -454,15 +480,87 @@ impl ShopApiClient {
         .await
     }
 
-    // --- Forward-compatible collection read-queries (Hito 3 shared backend merge) ---
+    // --- Paginated collection read-queries (UC-014..UC-017) ---
 
-    async fn query_optional_collection(
+    /// UC-014: Browse the offered catalogue (`GET /ordering/catalogue`, role: `customer`).
+    pub async fn browse_offered_catalogue(
+        &self,
+        query: &OfferedCatalogueQuery,
+    ) -> Result<ApiOutcome<OfferedCatalogueResponse>, ApiError> {
+        self.send_json_with_query::<OfferedCatalogueQuery, (), OfferedCatalogueResponse>(
+            "ordering",
+            reqwest::Method::GET,
+            "/ordering/catalogue",
+            Some(query),
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// UC-015: List catalogue products (`GET /ordering/products`, role: `merchandiser`).
+    pub async fn list_catalogue_products(
+        &self,
+        query: &CatalogueProductsQuery,
+    ) -> Result<ApiOutcome<CatalogueProductListResponse>, ApiError> {
+        self.send_json_with_query::<CatalogueProductsQuery, (), CatalogueProductListResponse>(
+            "ordering",
+            reqwest::Method::GET,
+            "/ordering/products",
+            Some(query),
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// UC-016: List customer orders (`GET /ordering/orders`, role: `customer`).
+    pub async fn list_customer_orders(
+        &self,
+        query: &CustomerOrdersQuery,
+    ) -> Result<ApiOutcome<CustomerOrderListResponse>, ApiError> {
+        self.send_json_with_query::<CustomerOrdersQuery, (), CustomerOrderListResponse>(
+            "ordering",
+            reqwest::Method::GET,
+            "/ordering/orders",
+            Some(query),
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// UC-017: List carrier shipments (`GET /shipping/shipments`, role: `carrier`).
+    pub async fn list_carrier_shipments(
+        &self,
+        query: &CarrierShipmentsQuery,
+    ) -> Result<ApiOutcome<CarrierShipmentListResponse>, ApiError> {
+        self.send_json_with_query::<CarrierShipmentsQuery, (), CarrierShipmentListResponse>(
+            "shipping",
+            reqwest::Method::GET,
+            "/shipping/shipments",
+            Some(query),
+            None,
+            None,
+        )
+        .await
+    }
+
+    async fn query_optional_collection<Q: Serialize>(
         &self,
         context: &str,
         path: &str,
+        query: Option<&Q>,
     ) -> Result<CollectionQueryOutcome, ApiError> {
         match self
-            .send_json::<(), Value>(context, reqwest::Method::GET, path, None, None)
+            .send_json_with_query::<Q, (), Value>(
+                context,
+                reqwest::Method::GET,
+                path,
+                query,
+                None,
+                None,
+            )
             .await
         {
             Ok(outcome) => Ok(CollectionQueryOutcome::Available { data: outcome.data }),
@@ -472,28 +570,47 @@ impl ShopApiClient {
             {
                 Ok(CollectionQueryOutcome::NotYetSupported {
                     endpoint: format!("GET {path}"),
-                    message: "Collection read-query endpoint is not enabled on this gateway yet (awaiting backend read-queries milestone).".to_owned(),
+                    message: "Collection read-query endpoint is not enabled on this gateway."
+                        .to_owned(),
                 })
             }
             Err(err) => Err(err),
         }
     }
 
-    /// Forward-compatible `GET /ordering/products` (catalogue listing).
-    pub async fn list_products(&self) -> Result<CollectionQueryOutcome, ApiError> {
-        self.query_optional_collection("ordering", "/ordering/products")
+    /// `GET /ordering/catalogue` (`UC-014`, customer) with optional fallback for legacy gateways.
+    pub async fn list_offered_catalogue(
+        &self,
+        query: &OfferedCatalogueQuery,
+    ) -> Result<CollectionQueryOutcome, ApiError> {
+        self.query_optional_collection("ordering", "/ordering/catalogue", Some(query))
             .await
     }
 
-    /// Forward-compatible `GET /ordering/orders` (customer own orders listing).
-    pub async fn list_orders(&self) -> Result<CollectionQueryOutcome, ApiError> {
-        self.query_optional_collection("ordering", "/ordering/orders")
+    /// `GET /ordering/products` (`UC-015`, merchandiser) with optional fallback for legacy gateways.
+    pub async fn list_products(
+        &self,
+        query: &CatalogueProductsQuery,
+    ) -> Result<CollectionQueryOutcome, ApiError> {
+        self.query_optional_collection("ordering", "/ordering/products", Some(query))
             .await
     }
 
-    /// Forward-compatible `GET /shipping/shipments` (carrier shipments listing).
-    pub async fn list_shipments(&self) -> Result<CollectionQueryOutcome, ApiError> {
-        self.query_optional_collection("shipping", "/shipping/shipments")
+    /// `GET /ordering/orders` (`UC-016`, customer) with optional fallback for legacy gateways.
+    pub async fn list_orders(
+        &self,
+        query: &CustomerOrdersQuery,
+    ) -> Result<CollectionQueryOutcome, ApiError> {
+        self.query_optional_collection("ordering", "/ordering/orders", Some(query))
+            .await
+    }
+
+    /// `GET /shipping/shipments` (`UC-017`, carrier) with optional fallback for legacy gateways.
+    pub async fn list_shipments(
+        &self,
+        query: &CarrierShipmentsQuery,
+    ) -> Result<CollectionQueryOutcome, ApiError> {
+        self.query_optional_collection("shipping", "/shipping/shipments", Some(query))
             .await
     }
 }

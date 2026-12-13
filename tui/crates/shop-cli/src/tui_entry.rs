@@ -1,5 +1,5 @@
 //! Interactive TUI launcher wired from `the-shop` (no subcommand).
-//! @implements ADR-0015, ADR-0016
+//! @implements ADR-0016, ADR-0017
 
 use std::io::IsTerminal;
 use std::sync::Arc;

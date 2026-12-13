@@ -1,5 +1,5 @@
 //! Golden-sample round-trip and mock-gateway contract tests for `shop-api-client`.
-//! @implements ADR-0004, ADR-0016, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements ADR-0004, ADR-0017, UC-001, UC-002, UC-003, UC-005, UC-006, UC-007, UC-008, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, UC-017
 
 use std::fs;
 use std::path::PathBuf;
@@ -13,11 +13,13 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use serde_json::{Value, json};
 use shop_api_client::{
-    AddProductRequest, ApiError, AttemptStatusResponse, CollectionQueryOutcome,
-    DeliveryOutcomeRequest, DispatchRequest, GatewayEndpoints, LineRefundRequest,
-    OfferStatusRequest, OrderViewResponse, PaymentAttemptRequest, PickingListResponse,
-    PickingResultRequest, PlaceOrderRequest, PlacedOrderResponse, ProductPriceRequest,
-    RefusalPayload, ShopApiClient,
+    AddProductRequest, ApiError, AttemptStatusResponse, CarrierShipmentListResponse,
+    CarrierShipmentsQuery, CatalogueProductListResponse, CatalogueProductsQuery,
+    CollectionQueryOutcome, CustomerOrderListResponse, CustomerOrdersQuery, DeliveryOutcomeRequest,
+    DispatchRequest, GatewayEndpoints, LineRefundRequest, OfferStatusRequest,
+    OfferedCatalogueQuery, OfferedCatalogueResponse, OrderViewResponse, PaymentAttemptRequest,
+    PickingListResponse, PickingResultRequest, PlaceOrderRequest, PlacedOrderResponse,
+    ProductPriceRequest, RefusalPayload, ShopApiClient,
 };
 use tokio::net::TcpListener;
 
@@ -99,16 +101,66 @@ fn round_trips_all_http_and_refusal_golden_samples() {
         assert_eq!(back, orig);
     }
 
+    // Paginated read-query samples (UC-014..UC-017)
+    {
+        let raw = load_sample("ordering-offered-catalogue.json");
+        let orig: Value = serde_json::from_str(&raw).unwrap();
+        let dto: OfferedCatalogueResponse = serde_json::from_str(&raw).unwrap();
+        assert_eq!(serde_json::to_value(&dto).unwrap(), orig);
+    }
+    for file in [
+        "ordering-catalogue-products.json",
+        "ordering-catalogue-products-empty.json",
+        "ordering-catalogue-products-page-1.json",
+        "ordering-catalogue-products-page-2.json",
+        "ordering-catalogue-products-price-desc.json",
+        "ordering-catalogue-products-unit.json",
+        "ordering-catalogue-products-withdrawn.json",
+    ] {
+        let raw = load_sample(file);
+        let orig: Value = serde_json::from_str(&raw).unwrap();
+        let dto: CatalogueProductListResponse = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            serde_json::to_value(&dto).unwrap(),
+            orig,
+            "mismatch for {file}"
+        );
+    }
+    {
+        let raw = load_sample("ordering-customer-orders.json");
+        let orig: Value = serde_json::from_str(&raw).unwrap();
+        let dto: CustomerOrderListResponse = serde_json::from_str(&raw).unwrap();
+        assert_eq!(serde_json::to_value(&dto).unwrap(), orig);
+    }
+    {
+        let raw = load_sample("shipping-carrier-shipments.json");
+        let orig: Value = serde_json::from_str(&raw).unwrap();
+        let dto: CarrierShipmentListResponse = serde_json::from_str(&raw).unwrap();
+        assert_eq!(serde_json::to_value(&dto).unwrap(), orig);
+    }
+
     // All refusal samples
     for file in [
         "refusal-below-minimum-order-value.json",
+        "refusal-cursor-invalid.json",
+        "refusal-delivery-date-invalid.json",
+        "refusal-not-authenticated.json",
+        "refusal-not-authorised.json",
         "refusal-order-cut-off-reached.json",
         "refusal-order-request-invalid-delivery-note.json",
         "refusal-order-request-invalid.json",
+        "refusal-order-stage-unknown.json",
+        "refusal-ordering-unavailable.json",
         "refusal-outside-refund-window.json",
+        "refusal-page-limit-out-of-bounds.json",
         "refusal-picking-result-invalid.json",
         "refusal-picking-result-unreadable.json",
+        "refusal-product-code-taken.json",
+        "refusal-product-not-found.json",
+        "refusal-product-price-below-one-cent.json",
         "refusal-request-unreadable.json",
+        "refusal-shipment-stage-unknown.json",
+        "refusal-sort-order-unknown.json",
         "refusal-unsupported-media-type.json",
     ] {
         let raw = load_sample(file);
@@ -131,9 +183,23 @@ async fn client_handles_golden_responses_payment_polling_and_refusal_taxonomy() 
     let picking_list_sample = load_sample("shipping-picking-list.json");
     let auth_sample = load_sample("billing-attempt-authorized.json");
     let refusal_invalid = load_sample("refusal-order-request-invalid.json");
+    let offered_catalogue_sample = load_sample("ordering-offered-catalogue.json");
+    let catalogue_products_sample = load_sample("ordering-catalogue-products.json");
+    let customer_orders_sample = load_sample("ordering-customer-orders.json");
+    let carrier_shipments_sample = load_sample("shipping-carrier-shipments.json");
 
     let app = Router::new()
         .route("/healthz", get(|| async { StatusCode::OK }))
+        .route(
+            "/ordering/catalogue",
+            get({
+                let sample = offered_catalogue_sample.clone();
+                move || {
+                    let sample = sample.clone();
+                    async move { (StatusCode::OK, sample) }
+                }
+            }),
+        )
         .route(
             "/ordering/orders",
             post({
@@ -159,11 +225,12 @@ async fn client_handles_golden_responses_payment_polling_and_refusal_taxonomy() 
                     }
                 }
             })
-            .get(|| async {
-                (
-                    StatusCode::NOT_FOUND,
-                    json!({"refusal": "route-not-found"}).to_string(),
-                )
+            .get({
+                let sample = customer_orders_sample.clone();
+                move || {
+                    let sample = sample.clone();
+                    async move { (StatusCode::OK, sample) }
+                }
             }),
         )
         .route(
@@ -214,6 +281,13 @@ async fn client_handles_golden_responses_payment_polling_and_refusal_taxonomy() 
                     StatusCode::CREATED,
                     json!({"product_code": "PEAR-CONF"}).to_string(),
                 )
+            })
+            .get({
+                let sample = catalogue_products_sample.clone();
+                move || {
+                    let sample = sample.clone();
+                    async move { (StatusCode::OK, sample) }
+                }
             }),
         )
         .route(
@@ -274,6 +348,16 @@ async fn client_handles_golden_responses_payment_polling_and_refusal_taxonomy() 
                 move || {
                     let list = list.clone();
                     async move { (StatusCode::OK, list) }
+                }
+            }),
+        )
+        .route(
+            "/shipping/shipments",
+            get({
+                let sample = carrier_shipments_sample.clone();
+                move || {
+                    let sample = sample.clone();
+                    async move { (StatusCode::OK, sample) }
                 }
             }),
         )
@@ -475,10 +559,42 @@ async fn client_handles_golden_responses_payment_polling_and_refusal_taxonomy() 
         200
     );
 
-    // Optional Hito 3 collection read-query returns NotYetSupported on 404 route-not-found
-    let list_outcome = client.list_orders().await.unwrap();
+    // Typed paginated read-queries (UC-014..UC-017)
+    let offered = client
+        .browse_offered_catalogue(&OfferedCatalogueQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(offered.status, 200);
+    assert_eq!(offered.data.products.len(), 3);
+
+    let products = client
+        .list_catalogue_products(&CatalogueProductsQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(products.status, 200);
+    assert_eq!(products.data.products.len(), 3);
+
+    let orders = client
+        .list_customer_orders(&CustomerOrdersQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(orders.status, 200);
+    assert_eq!(orders.data.orders.len(), 2);
+
+    let shipments = client
+        .list_carrier_shipments(&CarrierShipmentsQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(shipments.status, 200);
+    assert_eq!(shipments.data.shipments.len(), 2);
+
+    // Optional collection wrappers return Available when endpoints exist
+    let list_outcome = client
+        .list_orders(&CustomerOrdersQuery::default())
+        .await
+        .unwrap();
     assert!(matches!(
         list_outcome,
-        CollectionQueryOutcome::NotYetSupported { .. }
+        CollectionQueryOutcome::Available { .. }
     ));
 }
