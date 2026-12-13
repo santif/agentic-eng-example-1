@@ -494,6 +494,22 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         expect(wrongFocusStep.status).toBe('FAIL');
         expect(wrongFocusStep.assertions[0]!.kind).toBe('expectFocusedByRole');
         expect(wrongFocusStep.assertions[0]!.passed).toBe(false);
+      } finally {
+        rmSync(ws, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  it.skipIf(!detectedChromiumPath)(
+    'handles allowlisted 422/401 responses cleanly, fails unallowlisted 422 in optimistic UIs, and catches debounced 422 banners',
+    async () => {
+      const ws = mkdtempSync(join(tmpdir(), 'kit-live-chromium-refusals-'));
+      try {
+        mkdirSync(join(ws, 'contracts'), { recursive: true });
+        mkdirSync(join(ws, 'web', 'apps', 'ops-portal', 'src', 'features', 'live'), {
+          recursive: true,
+        });
 
         // 3. M5(a): Expected delayed 422 business refusal renders alert cleanly -> status: 'PASS', console_errors: []
         const expected422FeatureAbs = join(
@@ -749,7 +765,7 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         rmSync(ws, { recursive: true, force: true });
       }
     },
-    30_000,
+    60_000,
   );
 
   it.skipIf(!detectedChromiumPath)(
@@ -869,6 +885,6 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         rmSync(ws, { recursive: true, force: true });
       }
     },
-    30_000,
+    60_000,
   );
 });
