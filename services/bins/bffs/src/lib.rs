@@ -1,6 +1,6 @@
 //! Shared declarative BFF launcher for `storefront-bff`, `merchandising-bff`,
 //! `picking-bff`, and `carrier-bff`.
-//! @implements ADR-0005, ADR-0008, ADR-0013
+//! @implements ADR-0005, ADR-0008, ADR-0013, ADR-0016
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
