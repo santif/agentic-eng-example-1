@@ -952,7 +952,13 @@ export function inferCallerDirectory(
 }
 
 const EXPLICIT_HTTP_STATUS_LEAK_RE =
-  /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+[1-5]\d{2}|status(?:\s+code)?\s*:?\s*[1-5]\d{2}|error\s+[45]\d{2}|code\s+is\s+[45]\d{2}|(?:responds?(?:\s+with)?|responded(?:\s+with)?|replies(?:\s+with)?|replied(?:\s+with)?|answers?\s+with|answered\s+with)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])|(?:answers?|answered|fails?(?:\s+with)?|failed(?:\s+with)?|(?:rejects?|rejected|refuses?|refused)(?:\s+[A-Za-z0-9_-]+){0,3}\s+with|is\s+refused(?:\s+with)?)\s+(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])|(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:refusals?|rejections?|Bad\s+Request|Unauthorized|Payment\s+Required|Forbidden|Not\s+Found|Method\s+Not\s+Allowed|Not\s+Acceptable|Request\s+Timeout|Conflict|Gone|Precondition\s+Failed|Payload\s+Too\s+Large|Unsupported\s+Media\s+Type|Unprocessable(?:\s+(?:Entity|Content))?|Too\s+Many\s+Requests|Internal\s+Server\s+Error|Not\s+Implemented|Bad\s+Gateway|Service\s+Unavailable|Gateway\s+Timeout)|(?:returns?|returned|receives?|received|gets?|got|refuses?|refused|replies|replied)\s+(?:an?\s+)?(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:with|because|when|if|due\s+to|on|for|after))\b/i;
+  /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+[1-5]\d{2}|status(?:\s+code)?\s*:?\s*[1-5]\d{2}|(?:status|response|error|HTTP)\s+code\s+is\s+[45]\d{2}|(?:responds?(?:\s+with)?|responded(?:\s+with)?|replies(?:\s+with)?|replied(?:\s+with)?|answers?\s+with|answered\s+with)\s+(?:an?\s+)?(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])|(?:answers?|answered|fails?(?:\s+with)?|failed(?:\s+with)?|(?:rejects?|rejected)(?:\s+[A-Za-z0-9_-]+){0,3}\s+with)\s+(?:an?\s+)?(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])|(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:refusals?|rejections?|Bad\s+Request|Unauthorized|Payment\s+Required|Forbidden|Not\s+Found|Method\s+Not\s+Allowed|Not\s+Acceptable|Request\s+Timeout|Conflict|Gone|Precondition\s+Failed|Payload\s+Too\s+Large|Unsupported\s+Media\s+Type|Unprocessable(?:\s+(?:Entity|Content))?|Too\s+Many\s+Requests|Internal\s+Server\s+Error|Not\s+Implemented|Bad\s+Gateway|Service\s+Unavailable|Gateway\s+Timeout)|(?:returns?|returned|receives?|received|gets?|got|refuses?|refused|replies|replied)\s+(?:an?\s+)?(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:with|because|when|if|due\s+to|on|for|after))\b/i;
+
+const REFUSAL_ERROR_HTTP_STATUS_CANDIDATE_RE =
+  /\b(?:error\s+(?:HTTP\s*)?[45]\d{2}|(?:(?:refuses?|refused)(?:\s+[A-Za-z0-9_-]+){0,3}\s+with|is\s+refused(?:\s+with)?)\s+(?:an?\s+)?(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01]))\b/gi;
+
+const REFUSAL_ERROR_HTTP_TRAILING_RE =
+  /^\s*(?:$|[,.;:!?)}\]"']|(?:(?:with|because(?:\s+of)?)\s+(?:an?\s+|the\s+)?)?(?:status|responses?|errors?|codes?|http|refusals?|rejections?|problems?|payloads?|bod(?:y|ies)|headers?|json|ok|created|accepted|no\s+content|bad\s+request|unauthorized|forbidden|not\s+found|method\s+not\s+allowed|conflict|gone|precondition|unsupported|unprocessable|too\s+many|internal|bad\s+gateway|unavailable|gateway\s+timeout)\b|(?:banners?|alerts?|messages?|notices?|dialogs?|toasts?|badges?|screens?|pages?|is|was|appears?|appeared|occurs?|occurred|shows?|shown|displays?|displayed|because|when|if|due\s+to|on|for|after)\b)/i;
 
 const VERB_HTTP_STATUS_CANDIDATE_RE =
   /\b(?:returns?|returned|answers?|answered|receives?|received|gets?|got|refuses?|refused|replies|replied)\s+(?:an?\s+)?(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b/gi;
@@ -972,6 +978,16 @@ export function assertPureGherkinHttpProse(rawSource: string, filePath: string):
       throw new ContractAntiDriftError(
         `${filePath}:${String(idx + 1)}: HTTP status phrase "${explicitHit[0]}" is forbidden in pure business/UX Gherkin.`,
       );
+    }
+    REFUSAL_ERROR_HTTP_STATUS_CANDIDATE_RE.lastIndex = 0;
+    let rm: RegExpExecArray | null;
+    while ((rm = REFUSAL_ERROR_HTTP_STATUS_CANDIDATE_RE.exec(trimmed)) !== null) {
+      const tail = trimmed.slice(rm.index + rm[0].length);
+      if (REFUSAL_ERROR_HTTP_TRAILING_RE.test(tail)) {
+        throw new ContractAntiDriftError(
+          `${filePath}:${String(idx + 1)}: HTTP status phrase "${rm[0]}" is forbidden in pure business/UX Gherkin.`,
+        );
+      }
     }
     VERB_HTTP_STATUS_CANDIDATE_RE.lastIndex = 0;
     let m: RegExpExecArray | null;

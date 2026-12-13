@@ -184,6 +184,10 @@ const RAW_AUTH_SECRET_RE =
   /(^|[^A-Za-z0-9_-]|\\[rnt])((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+)((?:[^\\\s"',;}\r\n]|\\[^rnt"\\])+)/gim;
 const SENSITIVE_QUERY_PARAM_RE =
   /([?&](?:token|access_token|id_token|refresh_token|code|state|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)/gi;
+const LEADING_FORM_SECRET_RE =
+  /(^|[\r\n]|\\[rnt])((?:token|access_token|id_token|refresh_token|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)/gim;
+const LEADING_FORM_CODE_STATE_AMP_RE =
+  /(^|[\r\n]|\\[rnt])((?:code|state)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)(?=&)/gim;
 const JSON_KV_SECRET_RE =
   /(\\"(?:cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)\\"\s*:\s*\\"|"(?:cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)"\s*:\s*")((?:[^\\"]|\\[^"\\])+)(\\"|")/gi;
 
@@ -213,6 +217,8 @@ export function redactSensitiveText(input: string): string {
   return input
     .replace(JWT_TOKEN_RE, '[REDACTED]')
     .replace(SENSITIVE_QUERY_PARAM_RE, '$1[REDACTED]')
+    .replace(LEADING_FORM_SECRET_RE, '$1$2[REDACTED]')
+    .replace(LEADING_FORM_CODE_STATE_AMP_RE, '$1$2[REDACTED]')
     .replace(RAW_HEADER_LINE_SECRET_RE, '$1$2[REDACTED]')
     .replace(RAW_AUTH_SECRET_RE, '$1$2[REDACTED]')
     .replace(JSON_KV_SECRET_RE, '$1[REDACTED]$3');
@@ -290,10 +296,35 @@ export function redactHarJson(harValue: unknown): unknown {
           }
         }
       }
-      const postData = msgObj.postData as { text?: unknown; params?: unknown } | undefined;
+      const postData = msgObj.postData as
+        | { mimeType?: unknown; text?: unknown; params?: unknown }
+        | undefined;
       if (postData) {
         if (typeof postData.text === 'string') {
-          postData.text = redactSensitiveText(postData.text);
+          const rawPostText = postData.text;
+          const mime = typeof postData.mimeType === 'string' ? postData.mimeType.toLowerCase() : '';
+          const looksFormEncoded =
+            mime.includes('application/x-www-form-urlencoded') ||
+            (!rawPostText.trimStart().startsWith('{') &&
+              !rawPostText.trimStart().startsWith('[') &&
+              rawPostText.includes('=') &&
+              !rawPostText.includes(' '));
+          const formScrubbed = looksFormEncoded
+            ? rawPostText
+                .split('&')
+                .map((pair) => {
+                  const eqIdx = pair.indexOf('=');
+                  if (eqIdx <= 0) {
+                    return pair;
+                  }
+                  const k = pair.slice(0, eqIdx);
+                  return isSensitiveQueryParamName(k) || isSensitiveHeaderOrCookieName(k)
+                    ? `${k}=[REDACTED]`
+                    : `${k}=${redactSensitiveText(pair.slice(eqIdx + 1))}`;
+                })
+                .join('&')
+            : rawPostText;
+          postData.text = redactSensitiveText(formScrubbed);
         }
         if (Array.isArray(postData.params)) {
           for (const p of postData.params) {

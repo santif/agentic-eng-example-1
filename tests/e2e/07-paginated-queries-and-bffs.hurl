@@ -456,8 +456,30 @@ HTTP 401
 jsonpath "$.refusal" == "not-authenticated"
 
 # =============================================================================
-# 5. Picking BFF: Pick O-1001 and O-1002 (leaving O-1003 awaiting-picking)
+# 5. Picking BFF: Static SPA hosting and Pick O-1001 & O-1002 (leaving O-1003 awaiting-picking)
 # =============================================================================
+
+# 5.0. Static SPA index and client-route fallback on picking-bff (`STATIC_DIR`)
+GET {{picking_bff}}/
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<div id=\"root\"></div>"
+
+GET {{picking_bff}}/picking
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<div id=\"root\"></div>"
+
+GET {{picking_bff}}/assets/missing.js
+HTTP 404
+[Asserts]
+jsonpath "$.refusal" == "route-not-found"
 
 PUT {{ops}}/clock
 Content-Type: application/json
@@ -511,8 +533,30 @@ HTTP 200
 jsonpath "$.settled" == true
 
 # =============================================================================
-# 6. Carrier BFF: UC-017 carrier visibility, filters, search, cursor, delivery
+# 6. Carrier BFF: Static SPA hosting, UC-017 carrier visibility, filters, search, cursor, delivery
 # =============================================================================
+
+# 6.0. Static SPA index and client-route fallback on carrier-bff (`STATIC_DIR`)
+GET {{carrier_bff}}/
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<div id=\"root\"></div>"
+
+GET {{carrier_bff}}/shipments
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<div id=\"root\"></div>"
+
+GET {{carrier_bff}}/assets/missing.js
+HTTP 404
+[Asserts]
+jsonpath "$.refusal" == "route-not-found"
 
 POST {{carrier_bff}}/auth/session
 Content-Type: application/json

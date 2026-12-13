@@ -1089,6 +1089,8 @@ pub struct GherkinPurityLinter {
     http_verb_path_re: Regex,
     http_endpoint_re: Regex,
     explicit_http_status_re: Regex,
+    refusal_error_http_status_re: Regex,
+    refusal_error_trailing_re: Regex,
     verb_http_status_re: Regex,
     verb_http_trailing_re: Regex,
     wire_header_media_re: Regex,
@@ -1119,9 +1121,17 @@ impl GherkinPurityLinter {
             )
             .expect("valid http endpoint regex"),
             explicit_http_status_re: Regex::new(
-                r"(?i)(?:\bHTTP(?:/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|\bstatus(?:\s+code)?\s*:?\s*[1-5]\d{2}\b|\berror\s+[45]\d{2}\b|\bcode\s+is\s+[45]\d{2}\b|\b(?:responds?(?:\s+with)?|responded(?:\s+with)?|replies(?:\s+with)?|replied(?:\s+with)?|answers?\s+with|answered\s+with)\s+(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b|\b(?:answers?|answered|fails?(?:\s+with)?|failed(?:\s+with)?|(?:rejects?|rejected|refuses?|refused)(?:\s+[A-Za-z0-9_-]+){0,3}\s+with|is\s+refused(?:\s+with)?)\s+(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b|\b(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:refusals?|rejections?|Bad\s+Request|Unauthorized|Payment\s+Required|Forbidden|Not\s+Found|Method\s+Not\s+Allowed|Not\s+Acceptable|Request\s+Timeout|Conflict|Gone|Precondition\s+Failed|Payload\s+Too\s+Large|Unsupported\s+Media\s+Type|Unprocessable(?:\s+(?:Entity|Content))?|Too\s+Many\s+Requests|Internal\s+Server\s+Error|Not\s+Implemented|Bad\s+Gateway|Service\s+Unavailable|Gateway\s+Timeout)\b|\b(?:returns?|returned|receives?|received|gets?|got|refuses?|refused|replies|replied)\s+(?:an?\s+)?(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:with|because|when|if|due\s+to|on|for|after)\b)",
+                r"(?i)(?:\bHTTP(?:/\d(?:\.\d)?)?\s+[1-5]\d{2}\b|\bstatus(?:\s+code)?\s*:?\s*[1-5]\d{2}\b|\b(?:status|response|error|HTTP)\s+code\s+is\s+[45]\d{2}\b|\b(?:responds?(?:\s+with)?|responded(?:\s+with)?|replies(?:\s+with)?|replied(?:\s+with)?|answers?\s+with|answered\s+with)\s+(?:an?\s+)?(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b|\b(?:answers?|answered|fails?(?:\s+with)?|failed(?:\s+with)?|(?:rejects?|rejected)(?:\s+[A-Za-z0-9_-]+){0,3}\s+with)\s+(?:an?\s+)?(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b|\b(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:refusals?|rejections?|Bad\s+Request|Unauthorized|Payment\s+Required|Forbidden|Not\s+Found|Method\s+Not\s+Allowed|Not\s+Acceptable|Request\s+Timeout|Conflict|Gone|Precondition\s+Failed|Payload\s+Too\s+Large|Unsupported\s+Media\s+Type|Unprocessable(?:\s+(?:Entity|Content))?|Too\s+Many\s+Requests|Internal\s+Server\s+Error|Not\s+Implemented|Bad\s+Gateway|Service\s+Unavailable|Gateway\s+Timeout)\b|\b(?:returns?|returned|receives?|received|gets?|got|refuses?|refused|replies|replied)\s+(?:an?\s+)?(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\s+(?:with|because|when|if|due\s+to|on|for|after)\b)",
             )
             .expect("valid explicit http status regex"),
+            refusal_error_http_status_re: Regex::new(
+                r"(?i)\b(?:error\s+(?:HTTP\s*)?[45]\d{2}|(?:(?:refuses?|refused)(?:\s+[A-Za-z0-9_-]+){0,3}\s+with|is\s+refused(?:\s+with)?)\s+(?:an?\s+)?(?:HTTP\s*)?(?:40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01]))\b",
+            )
+            .expect("valid refusal/error http status regex"),
+            refusal_error_trailing_re: Regex::new(
+                r#"(?i)^\s*(?:$|[,.;:!?)}\]"']|(?:(?:with|because(?:\s+of)?)\s+(?:an?\s+|the\s+)?)?(?:status|responses?|errors?|codes?|http|refusals?|rejections?|problems?|payloads?|bod(?:y|ies)|headers?|json|ok|created|accepted|no\s+content|bad\s+request|unauthorized|forbidden|not\s+found|method\s+not\s+allowed|conflict|gone|precondition|unsupported|unprocessable|too\s+many|internal|bad\s+gateway|unavailable|gateway\s+timeout)\b|(?:banners?|alerts?|messages?|notices?|dialogs?|toasts?|badges?|screens?|pages?|is|was|appears?|appeared|occurs?|occurred|shows?|shown|displays?|displayed|because|when|if|due\s+to|on|for|after)\b)"#,
+            )
+            .expect("valid refusal/error trailing regex"),
             verb_http_status_re: Regex::new(
                 r"(?i)\b(?:returns?|returned|answers?|answered|receives?|received|gets?|got|refuses?|refused|replies|replied)\s+(?:an?\s+)?(?:HTTP\s*)?(?:10[0-3]|20[0-8]|226|30[0-8]|40[0-9]|41[0-8]|42[1-9]|431|451|50[0-8]|51[01])\b",
             )
@@ -1211,11 +1221,20 @@ impl GherkinPurityLinter {
                     m.as_str().trim()
                 ));
             }
-            for m in self.explicit_http_status_re.find_iter(trimmed).chain(
-                self.verb_http_status_re
-                    .find_iter(trimmed)
-                    .filter(|m| self.verb_http_trailing_re.is_match(&trimmed[m.end()..])),
-            ) {
+            for m in self
+                .explicit_http_status_re
+                .find_iter(trimmed)
+                .chain(
+                    self.refusal_error_http_status_re
+                        .find_iter(trimmed)
+                        .filter(|m| self.refusal_error_trailing_re.is_match(&trimmed[m.end()..])),
+                )
+                .chain(
+                    self.verb_http_status_re
+                        .find_iter(trimmed)
+                        .filter(|m| self.verb_http_trailing_re.is_match(&trimmed[m.end()..])),
+                )
+            {
                 errors.push(format!(
                     "trace: feature {rel}:{line_no}: HTTP status phrase '{}' is forbidden in pure business/UX Gherkin",
                     m.as_str().trim()

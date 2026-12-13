@@ -266,16 +266,202 @@
       "schema": "PickingListResponse"
     },
     {
+      "file": "http/shipping-picking-list-empty.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingListResponse"
+    },
+    {
+      "file": "http/shipping-picking-list-multi.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingListResponse"
+    },
+    {
+      "file": "http/shipping-picking-list-after-o1001.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingListResponse"
+    },
+    {
+      "file": "http/shipping-picking-list-special-order.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingListResponse"
+    },
+    {
       "file": "http/shipping-picking-result-request.json",
       "kind": "openapi",
       "spec": "http/shipping.openapi.yaml",
       "schema": "PickingResultRequest"
     },
     {
+      "file": "http/shipping-picking-result-unfulfillable-request.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingResultRequest"
+    },
+    {
+      "file": "http/shipping-picking-confirmation-picked.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingConfirmationResponse"
+    },
+    {
+      "file": "http/shipping-picking-confirmation-unfulfillable.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingConfirmationResponse"
+    },
+    {
+      "file": "http/shipping-picking-confirmation-special-order.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "PickingConfirmationResponse"
+    },
+    {
       "file": "http/shipping-carrier-shipments.json",
       "kind": "openapi",
       "spec": "http/shipping.openapi.yaml",
       "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-all.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-page-1.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-page-2.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-empty.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-picked.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-dispatched.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-date-2026-03-06.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-order-asc.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-search-cb2.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-after-dispatch.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-after-delivered.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-after-failed.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-carrier-shipments-special-order.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "CarrierShipmentListResponse"
+    },
+    {
+      "file": "http/shipping-dispatch-request.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DispatchRequest"
+    },
+    {
+      "file": "http/shipping-dispatch-confirmation.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DispatchConfirmationResponse"
+    },
+    {
+      "file": "http/shipping-dispatch-confirmation-special-order.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DispatchConfirmationResponse"
+    },
+    {
+      "file": "http/shipping-delivery-outcome-delivered-request.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DeliveryOutcomeRequest"
+    },
+    {
+      "file": "http/shipping-delivery-outcome-failed-request.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DeliveryOutcomeRequest"
+    },
+    {
+      "file": "http/shipping-delivery-outcome-absent-request.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DeliveryOutcomeRequest"
+    },
+    {
+      "file": "http/shipping-delivery-outcome-lost-request.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DeliveryOutcomeRequest"
+    },
+    {
+      "file": "http/shipping-delivery-confirmation-delivered.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DeliveryConfirmationResponse"
+    },
+    {
+      "file": "http/shipping-delivery-confirmation-failed.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DeliveryConfirmationResponse"
+    },
+    {
+      "file": "http/shipping-delivery-confirmation-special-order.json",
+      "kind": "openapi",
+      "spec": "http/shipping.openapi.yaml",
+      "schema": "DeliveryConfirmationResponse"
     },
     {
       "file": "http/provider-authorize-request.json",
@@ -423,6 +609,74 @@
     },
     {
       "file": "http/refusal-ordering-unavailable.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-shipping-unavailable.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-shipment-not-found.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-request-identifier-conflict.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-picking-conflict.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-shipment-not-awaiting-picking.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-order-cut-off-not-reached.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-picking-result-invalid-multi.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-tracking-number-malformed.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-handover-timestamp-out-of-bounds.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-tracking-number-taken.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-dispatch-conflict.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-shipment-cancelled.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-shipment-not-picked.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-not-the-dispatching-carrier.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-shipment-not-dispatched.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-delivery-outcome-conflict.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-delivery-timestamp-out-of-bounds.json",
       "kind": "refusal"
     }
   ]

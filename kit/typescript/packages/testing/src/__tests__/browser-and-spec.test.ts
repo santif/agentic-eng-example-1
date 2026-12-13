@@ -990,12 +990,15 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         'Then validation reports 422 Unprocessable',
         'Then outage reports 503 Service Unavailable or 500 Internal Server Error',
         'Then the request is refused with 403',
+        'Then the request is refused with a 422',
         'Then the service refuses it with 422',
+        'Then the service refuses it with a 409',
         'Then the duplicate entry refused 409',
         'Then the gateway replies 503',
         'Then the upstream replied with 404',
         'Then an error 422 banner appears',
         'Then the response code is 404',
+        'Then the status code is 422',
       ]) {
         writeFileSync(
           fPath,
@@ -1024,6 +1027,10 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           '    Given the warehouse holds 200 items and 300 entries',
           '    And the legacy import summary lists 500 errors across 401 codes',
           '    And the reward balance credits 500 loyalty points to the member',
+          '    And the voucher code is 412 for the seasonal promotion',
+          '    And the transfer is refused with 400 damaged items',
+          '    And the operator reports error 404 crates missing',
+          '    And the supervisor refuses the substitution with 409 reasons',
           '    When the operator weighs 404 grams into a 500 gram container',
           '    Then the batch returns 200 items to the active shelf',
           '',
@@ -1057,6 +1064,11 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
     expect(
       redactSensitiveText('{"authenticated":true,"csrf_token":"raw_csrf_tok","csrf":"raw_csrf2"}'),
     ).toBe('{"authenticated":true,"csrf_token":"[REDACTED]","csrf":"[REDACTED]"}');
+    expect(
+      redactSensitiveText(
+        'token=raw_form_tok&csrf_token=raw_form_csrf\ncode=raw_form_code&state=raw_form_state',
+      ),
+    ).toBe('token=[REDACTED]&csrf_token=[REDACTED]\ncode=[REDACTED]&state=[REDACTED]');
 
     expect(
       redactSensitiveText(
@@ -1086,8 +1098,12 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
               ],
               cookies: [{ name: 'bff_session', value: 'cookie_val_sec' }],
               postData: {
-                mimeType: 'text/plain',
-                text: `payload:\\n${sampleJwt}\\nCookie: bff_session=post_sec`,
+                mimeType: 'application/x-www-form-urlencoded',
+                params: [
+                  { name: 'csrf_token', value: 'param_csrf_sec' },
+                  { name: 'code', value: 'param_code_sec' },
+                ],
+                text: `token=form_tok_sec&code=form_code_sec&note=\\n${sampleJwt}\\nCookie: bff_session=post_sec`,
               },
             },
             response: {
@@ -1108,6 +1124,10 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
     expect(serializedHar).not.toContain('cookie_sec');
     expect(serializedHar).not.toContain('cookie_val_sec');
     expect(serializedHar).not.toContain('post_sec');
+    expect(serializedHar).not.toContain('param_csrf_sec');
+    expect(serializedHar).not.toContain('param_code_sec');
+    expect(serializedHar).not.toContain('form_tok_sec');
+    expect(serializedHar).not.toContain('form_code_sec');
     expect(serializedHar).not.toContain('resp_sec');
     expect(serializedHar).not.toContain('resp_cookie_sec');
     expect(serializedHar).not.toContain('resp_bearer');

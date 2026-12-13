@@ -1031,9 +1031,11 @@ struct SecretScanner {
     plain_header_line_re: Regex,
     plain_auth_line_re: Regex,
     plain_url_query_secret_re: Regex,
+    plain_form_leading_secret_re: Regex,
     raw_header_line_re: Regex,
     raw_auth_line_re: Regex,
     raw_url_query_secret_re: Regex,
+    raw_form_leading_secret_re: Regex,
     json_kv_secret_re: Regex,
 }
 
@@ -1056,6 +1058,10 @@ impl SecretScanner {
                 r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=([^&#\s"',;})\r\n]+)"#,
             )
             .expect("valid plain url query secret regex"),
+            plain_form_leading_secret_re: Regex::new(
+                r#"(?im)(?:^|[\r\n])(?:(token|access_token|id_token|refresh_token|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=([^&#\s"',;})\r\n]+)|(code|state)=([^&#\s"',;})\r\n]+)&)"#,
+            )
+            .expect("valid plain form leading secret regex"),
             raw_header_line_re: Regex::new(
                 r#"(?im)(?:^|[^A-Za-z0-9_-]|\\[rnt])(cookie|set-cookie|x-csrf-token)\s*:\s*((?:[^\\\r\n"]|\\[^rnt"])+)"#,
             )
@@ -1068,6 +1074,10 @@ impl SecretScanner {
                 r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)"#,
             )
             .expect("valid raw url query secret regex"),
+            raw_form_leading_secret_re: Regex::new(
+                r#"(?im)(?:^|[\r\n"]|\\[rnt"])(?:(token|access_token|id_token|refresh_token|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)|(code|state)=((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)&)"#,
+            )
+            .expect("valid raw form leading secret regex"),
             json_kv_secret_re: Regex::new(
                 r#"(?i)\\?"(cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)\\?"\s*:\s*\\?"((?:[^\\"]|\\[^"\\])+)\\?""#,
             )
@@ -1114,6 +1124,26 @@ impl SecretScanner {
                     format!(
                         "{label}: unredacted '{}' URL query parameter detected in evidence artifact",
                         &cap[1]
+                    ),
+                );
+            }
+        }
+
+        for cap in self.plain_form_leading_secret_re.captures_iter(decoded) {
+            let (k, v) = if let (Some(k1), Some(v1)) = (cap.get(1), cap.get(2)) {
+                (k1.as_str(), v1.as_str())
+            } else if let (Some(k2), Some(v2)) = (cap.get(3), cap.get(4)) {
+                (k2.as_str(), v2.as_str())
+            } else {
+                continue;
+            };
+            if !is_redacted_value(v) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("query:{}", k.to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{k}' URL/form parameter detected in evidence artifact"
                     ),
                 );
             }
@@ -1248,6 +1278,26 @@ impl SecretScanner {
                     format!(
                         "{label}: unredacted '{}' URL query parameter detected in evidence artifact",
                         &cap[1]
+                    ),
+                );
+            }
+        }
+
+        for cap in self.raw_form_leading_secret_re.captures_iter(text) {
+            let (k, v) = if let (Some(k1), Some(v1)) = (cap.get(1), cap.get(2)) {
+                (k1.as_str(), v1.as_str())
+            } else if let (Some(k2), Some(v2)) = (cap.get(3), cap.get(4)) {
+                (k2.as_str(), v2.as_str())
+            } else {
+                continue;
+            };
+            if !is_redacted_value(v) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("query:{}", k.to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{k}' URL/form parameter detected in evidence artifact"
                     ),
                 );
             }
@@ -1475,6 +1525,61 @@ fn scan_har_entries(
                                 "{label}: unredacted HAR {side} queryString parameter '{qname}' detected"
                             ),
                         );
+                    }
+                }
+            }
+            if let Some(post_data) = msg.get("postData") {
+                if let Some(post_params) = post_data.get("params").and_then(Value::as_array) {
+                    for p in post_params {
+                        let pname = p.get("name").and_then(Value::as_str).unwrap_or("");
+                        let pval = p.get("value").and_then(Value::as_str).unwrap_or("");
+                        let cleaned = strip_auth_scheme_prefix(pval);
+                        if (is_sensitive_query_param_name(pname)
+                            || is_sensitive_json_field_name(pname))
+                            && !is_redacted_value(cleaned)
+                        {
+                            record_secret_finding(
+                                seen_keys,
+                                errors,
+                                format!("har:{side}:post_param:{}", pname.to_ascii_lowercase()),
+                                format!(
+                                    "{label}: unredacted HAR {side} postData parameter '{pname}' detected"
+                                ),
+                            );
+                        }
+                    }
+                }
+                if let Some(post_text) = post_data.get("text").and_then(Value::as_str) {
+                    let mime = post_data
+                        .get("mimeType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let looks_form_encoded = mime.contains("application/x-www-form-urlencoded")
+                        || (!post_text.trim_start().starts_with('{')
+                            && !post_text.trim_start().starts_with('[')
+                            && post_text.contains('=')
+                            && !post_text.contains(' '));
+                    if looks_form_encoded {
+                        for pair in post_text.split('&') {
+                            if let Some((raw_k, raw_v)) = pair.split_once('=') {
+                                let k = raw_k.trim();
+                                let cleaned = strip_auth_scheme_prefix(raw_v);
+                                if (is_sensitive_query_param_name(k)
+                                    || is_sensitive_json_field_name(k))
+                                    && !is_redacted_value(cleaned)
+                                {
+                                    record_secret_finding(
+                                        seen_keys,
+                                        errors,
+                                        format!("query:{}", k.to_ascii_lowercase()),
+                                        format!(
+                                            "{label}: unredacted HAR {side} postData.text parameter '{k}' detected"
+                                        ),
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
             }
