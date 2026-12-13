@@ -17,14 +17,20 @@ clean stack state.
 1. **Mode A — `portal-browser` (mandatory when `<web_root>/apps/<portal>/` UI slices or `.feature` files change):**
    - Executed by an **independent fresh-context read-only Verifier Agent** separate from the
      Implementing Agent that authored `<web_root>/`.
-   - **Hard independence & read-only rule:** The Verifier Agent MUST NOT edit `<web_root>/`,
-     `<services_root>/`, `<contracts_root>/`, `<kb_root>/`, or any `.feature` file. It loads
-     each target `<web_root>/apps/<portal>/src/features/<slice>/<slice>.feature` via
-     `loadFeatureSpec` from **`@kit/testing/browser`** (never from the root `@kit/testing`
-     jsdom barrel), drives a real Chromium browser (`playwright-core` + `axe-core`) via
+   - **Hard independence, read-only & cold-start black-box rule:** The Verifier Agent MUST NOT
+     edit `<web_root>/`, `<services_root>/`, `<contracts_root>/`, `<kb_root>/`, or any
+     `.feature` file, and in `portal-browser` mode it **MUST NOT consult prior `runner.ts`
+     scripts or read portal React/UI implementation source files
+     (`<web_root>/apps/<portal>/src/**/*.{ts,tsx}`)** to copy selectors or `aria-label`
+     values. It derives all interactions strictly as a black-box user from each target
+     `<web_root>/apps/<portal>/src/features/<slice>/<slice>.feature` (loaded via
+     `loadFeatureSpec` from **`@kit/testing/browser`**, never from the root `@kit/testing`
+     jsdom barrel), `<contracts_root>/` contracts (for `Given` seeding and dev session
+     bootstrap), and live inspection of the browser-rendered ARIA accessibility tree, driving
+     a real Chromium browser (`playwright-core` + `axe-core`) via
      `createBrowserVerificationSession` against the live BFF + upstream stack (`make up`),
-     writes untracked evidence (including redacted `.har` traces by default) under
-     `target/evidence/<run-id>/<portal>/<slice>/`, and validates every receipt with
+     writing untracked evidence (including redacted `.har` traces by default) under
+     `target/evidence/<run-id>/<portal>/<slice>/`, and validating every receipt with
      `specctl evidence verify target/evidence/<run-id> --check-tree`.
 2. **Mode B — `cross-actor-journey` (optional stakeholder validation on `<tests_root>/acceptance/features/*.feature`):**
    - Executes end-to-end multi-actor business scenarios across public edge gateways, active
@@ -49,12 +55,14 @@ clean stack state.
   - Every `PASS` `When`-phase step in `portal-browser` mode MUST record `>= 1` browser UI
     action (`clickByRole`, `fillByRole`, `fillByLabel`, `selectByLabel`, `pressKey`,
     `navigate`, `reload`), with automatic network-quiescence + render-frame settling.
-  - Every `PASS` `Then`-phase step MUST record `>= 1` passing mechanical assertion from the
-    closed primitive set (`expectVisibleByRole`, `expectTextVisible`, `expectHidden`,
-    `expectElementCount`, `expectOrderedTexts`, `expectPathname`,
-    `expectInputValueByLabel`, `expectAxeClean`), a valid on-disk PNG screenshot, and a
-    non-empty `aria_snapshot`. Any `Then` step with `0` mechanical assertions is
-    automatically downgraded to `INCONCLUSIVE`.
+  - Every `PASS` `Then`-phase step MUST have an empty `actions` array and record `>= 1`
+    passing mechanical assertion from the closed primitive set (`expectVisibleByRole`,
+    `expectFocusedByRole`, `expectTextVisible`, `expectHidden`, `expectElementCount`,
+    `expectOrderedTexts`, `expectPathname`, `expectInputValueByLabel`, `expectAxeClean`), a
+    valid on-disk PNG screenshot, and a non-empty `aria_snapshot`. Any `Then` step with `0`
+    mechanical assertions is automatically downgraded to `INCONCLUSIVE`, and `specctl evidence verify`
+    mechanically rejects any `Then` step with non-empty `actions` or invalid RFC 3339
+    `started_at` / `finished_at` timestamps (`finished_at >= started_at`).
   - Every `PASS` scenario MUST complete a real-browser `axe-core` audit across `light` and
     `dark` color schemes (`emulateMedia({ colorScheme })`) with `0` `serious`/`critical`
     violations and `0` `console.error`, uncaught `pageerror`, failed/dangling network
@@ -75,6 +83,12 @@ clean stack state.
     post-quiescence stability window (`negativeStabilityMs`, default `280 ms`) while
     re-checking network quiescence and visibility so debounced UI inputs cannot produce
     false `PASS` verdicts.
+  - **Modal `Dialog` `aria-hidden` background visibility:** While a modal `Dialog` is open,
+    accessible dialog primitives mark the background document `aria-hidden="true"`, so
+    role-based ARIA queries filter out background page banners (`role="status"` /
+    `role="alert"`). To verify that no background confirmation notice appeared on a refused
+    modal action, check visible text absence via `expectHidden(...)` while open and/or
+    inspect after dismissing the dialog in an explicit `When` step.
 - **Strict phase separation (`Given` vs `When` vs `Then`):**
   - Privileged setup capabilities (`POST /reset`, frozen clock `PUT /clock`, token minting
     `POST /tokens`, BFF dev session exchange `POST /auth/session`, upstream seeding) are
@@ -82,10 +96,13 @@ clean stack state.
   - `When` drives the real UI exclusively through accessible ARIA roles, labels, and
     keyboard interactions (including explicit page reloads when verifying persistence across
     navigation/reload) — never `page.route` network mocks or direct storage injection.
-  - `Then` steps are **strictly observational**: mutating UI actions (`click*`, `fill*`,
-    `select*`, `pressKey`, `navigate`) are mechanically blocked, and the Verifier Agent MUST
-    NOT perform UI actions or call `reload()` inside a `Then` step (page reloads and dialog
-    dismissals must be declared as explicit `When` steps in the `.feature` file).
+  - `Then` steps are **strictly observational**: every setup capability, HTTP/failure
+    allowlist, color-scheme mutation (`setColorScheme`), browser navigation/reload
+    (`navigate`, `reload`), and mutating UI input (`click*`, `fill*`, `select*`, `pressKey`)
+    is mechanically blocked in `Then` (`PhaseBoundaryViolationError`), and
+    `specctl evidence verify` rejects any `Then`-phase step whose `actions` array is
+    non-empty. Page reloads and dialog dismissals must always be declared as explicit `When`
+    steps in the `.feature` file.
   - **Specification defect escalation (`INCONCLUSIVE`, never hidden workarounds):** If a
     `.feature` scenario places a UI action or undeclared reload inside a `Then` step, or
     promises behavior in its `Scenario:` title that is absent from its `Given`/`When`/`Then`

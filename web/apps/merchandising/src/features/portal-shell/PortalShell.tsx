@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 
 import { useDesignSystem } from '@kit/design-systems';
-import { isProblemError, normalizeProblemPayload, type StructuredProblem } from '@kit/http';
+import { isProblemError, normalizeProblemPayload } from '@kit/http';
 import {
   AppShell,
   Badge,
@@ -28,6 +28,7 @@ import {
   type BffSessionResponse,
   type CatalogueProductItem,
   type MerchandisingApiClient,
+  type PortalUiProblem,
 } from '../../lib/api.js';
 import { AddProductDialog, type CsrfResyncOutcome } from '../add-product/AddProductDialog.js';
 import { CatalogueList } from '../catalogue-list/CatalogueList.js';
@@ -55,7 +56,7 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
     'checking',
   );
   const [session, setSession] = useState<BffSessionResponse | null>(null);
-  const [authProblem, setAuthProblem] = useState<StructuredProblem | null>(null);
+  const [authProblem, setAuthProblem] = useState<PortalUiProblem | null>(null);
   const [tokenInput, setTokenInput] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -70,7 +71,7 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
   );
 
   const clearAuthenticatedWorkspaceState = useCallback(
-    async (signInBanner: StructuredProblem | null): Promise<void> => {
+    async (signInBanner: PortalUiProblem | null): Promise<void> => {
       api.setCsrfToken(null);
       await queryClient.cancelQueries({ queryKey: ['merchandising-catalogue-products'] });
       queryClient.removeQueries({ queryKey: ['merchandising-catalogue-products'] });
@@ -85,13 +86,14 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
   );
 
   const handleSessionExpired = useCallback(async (): Promise<void> => {
-    await clearAuthenticatedWorkspaceState(
-      normalizeProblemPayload(401, {
+    await clearAuthenticatedWorkspaceState({
+      ...normalizeProblemPayload(401, {
         code: 'not-authenticated',
         title: 'Session expired',
         detail: 'Your merchandising session expired. Sign in again to continue.',
       }),
-    );
+      uiKind: 'session-expired',
+    });
   }, [clearAuthenticatedWorkspaceState]);
 
   const handleCsrfRejected = useCallback(async (): Promise<CsrfResyncOutcome> => {
@@ -187,6 +189,7 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
         if (syncOutcome === 'resynced') {
           setAuthProblem({
             ...prob,
+            uiKind: 'csrf-resynced',
             title: 'Session security token synchronized',
             detail:
               'Your session security token was refreshed from the active session. Activate Sign out again to close the session.',
@@ -261,7 +264,7 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
             <ProblemBanner
               problem={authProblem}
               heading={
-                authProblem.title === 'Session expired' ? 'Session expired' : 'Sign-in refused'
+                authProblem.uiKind === 'session-expired' ? 'Session expired' : 'Sign-in refused'
               }
               onDismiss={() => setAuthProblem(null)}
             />
@@ -385,7 +388,11 @@ export function MerchandisingWorkspace({ apiClient }: MerchandisingWorkspaceProp
       {authProblem ? (
         <ProblemBanner
           problem={authProblem}
-          heading="Session action refused"
+          heading={
+            authProblem.uiKind === 'csrf-resynced'
+              ? authProblem.title
+              : 'Session action refused'
+          }
           onRetry={
             authProblem.code === 'csrf-rejected'
               ? () => {

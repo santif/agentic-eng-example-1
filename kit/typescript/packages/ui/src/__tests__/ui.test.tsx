@@ -414,7 +414,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(screen.getByText('Nothing queued')).toBeInTheDocument();
   });
 
-  it('H4 + M4 + L9: supports non-destructive draft typing, blur clamping, ArrowUp/ArrowDown stepping, safe-integer minor-unit parsing, and explicit aria-describedby links', async () => {
+  it('H4 + M4 + L6 + L9: supports non-destructive draft typing, out-of-range invalidation without blur clamping, ArrowUp/ArrowDown stepping, safe-integer minor-unit parsing, and explicit aria-describedby links', async () => {
     expect(parseDecimalToMinorUnits('19.99', 2)).toBe(1999);
     expect(parseDecimalToMinorUnits('0.05', 2)).toBe(5);
     expect(parseDecimalToMinorUnits('99999999999999999999.99', 2)).toBeNull();
@@ -519,23 +519,42 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(amountField).not.toHaveAttribute('aria-invalid');
     expect(screen.getByTestId('minor-out')).toHaveTextContent('1200');
 
-    // H4: Out-of-range "2.00" (< minMinor=500) flags aria-invalid while typing and clamps to 500 ("5.00") on blur
+    // L6: Out-of-range "2.00" (< minMinor=500) flags aria-invalid, emits onChangeMinor(null) + onValidityChange(false), and preserves "2.00" on blur without silent clamping
     await user.clear(amountField);
     await user.type(amountField, '2.00');
     expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
     await user.tab();
-    expect(amountField).toHaveValue('5.00');
-    expect(amountField).not.toHaveAttribute('aria-invalid');
-    expect(screen.getByTestId('minor-out')).toHaveTextContent('500');
+    expect(amountField).toHaveValue('2.00');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
 
-    // L4: Enter key commits & clamps an above-max draft ("99.00" > maxMinor=5000 -> "50.00" / 5000)
+    // L6: Above-max draft ("99.00" > maxMinor=5000) preserves "99.00", aria-invalid="true", null minor, and valid=false on Enter & blur (no silent clamp to 50.00)
     await user.clear(amountField);
     await user.type(amountField, '99.00');
     expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
     await user.keyboard('{Enter}');
-    expect(amountField).toHaveValue('50.00');
+    expect(amountField).toHaveValue('99.00');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+    await user.tab();
+    expect(amountField).toHaveValue('99.00');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+
+    // Valid within-range shorthand "12" normalizes to "12.00" (1200) on blur
+    await user.clear(amountField);
+    await user.type(amountField, '12');
+    await user.tab();
+    expect(amountField).toHaveValue('12.00');
     expect(amountField).not.toHaveAttribute('aria-invalid');
-    expect(screen.getByTestId('minor-out')).toHaveTextContent('5000');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('1200');
     expect(screen.getByTestId('minor-valid')).toHaveTextContent('true');
 
     // H1: Typing valid "8.00" (800) followed by invalid "2,45", "1e3", or "abc" MUST immediately emit onChangeMinor(null)
