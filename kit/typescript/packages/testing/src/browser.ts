@@ -175,12 +175,13 @@ const SENSITIVE_QUERY_PARAM_NAMES = new Set([
   'signature',
 ]);
 
-const JWT_TOKEN_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const RAW_HEADER_LINE_SECRET_RE = /\b((?:cookie|set-cookie|x-csrf-token)\s*:\s*)([^\r\n]+)/gim;
+const JWT_TOKEN_RE = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+const RAW_HEADER_LINE_SECRET_RE =
+  /(^|[^A-Za-z0-9_-]|\\[rnt])((?:cookie|set-cookie|x-csrf-token)\s*:\s*)((?:[^\\\r\n"]|\\[^rnt"])+)/gim;
 const RAW_AUTH_SECRET_RE =
-  /\b((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+)([^\s"',;}\r\n]+)/gim;
+  /(^|[^A-Za-z0-9_-]|\\[rnt])((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+)((?:[^\\\s"',;}\r\n]|\\[^rnt"\\])+)/gim;
 const SENSITIVE_QUERY_PARAM_RE =
-  /([?&](?:token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)([^&#\s"',;})\r\n]+)/gi;
+  /([?&](?:token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)/gi;
 
 export function isSensitiveHeaderOrCookieName(headerOrCookieName: string): boolean {
   const lower = headerOrCookieName.trim().toLowerCase();
@@ -208,8 +209,8 @@ export function redactSensitiveText(input: string): string {
   return input
     .replace(JWT_TOKEN_RE, '[REDACTED]')
     .replace(SENSITIVE_QUERY_PARAM_RE, '$1[REDACTED]')
-    .replace(RAW_HEADER_LINE_SECRET_RE, '$1[REDACTED]')
-    .replace(RAW_AUTH_SECRET_RE, '$1[REDACTED]');
+    .replace(RAW_HEADER_LINE_SECRET_RE, '$1$2[REDACTED]')
+    .replace(RAW_AUTH_SECRET_RE, '$1$2[REDACTED]');
 }
 
 export function redactHeadersMap(
@@ -284,9 +285,24 @@ export function redactHarJson(harValue: unknown): unknown {
           }
         }
       }
-      const postData = msgObj.postData as { text?: unknown } | undefined;
-      if (postData && typeof postData.text === 'string') {
-        postData.text = redactSensitiveText(postData.text);
+      const postData = msgObj.postData as { text?: unknown; params?: unknown } | undefined;
+      if (postData) {
+        if (typeof postData.text === 'string') {
+          postData.text = redactSensitiveText(postData.text);
+        }
+        if (Array.isArray(postData.params)) {
+          for (const p of postData.params) {
+            if (typeof p === 'object' && p !== null) {
+              const pRec = p as { name?: unknown; value?: unknown };
+              if (typeof pRec.name === 'string' && typeof pRec.value === 'string') {
+                pRec.value =
+                  isSensitiveQueryParamName(pRec.name) || isSensitiveHeaderOrCookieName(pRec.name)
+                    ? '[REDACTED]'
+                    : redactSensitiveText(pRec.value);
+              }
+            }
+          }
+        }
       }
       const content = msgObj.content as { text?: unknown } | undefined;
       if (content && typeof content.text === 'string') {
@@ -1767,7 +1783,7 @@ export function createBrowserVerificationSession(
                     const shotRel = `screenshots/scenario-${String(sIdx + 1)}-step-${String(stIdx + 1)}.png`;
                     await driver.captureScreenshotPng(join(outDir, shotRel));
                     screenshots.push(shotRel);
-                    ariaSnapshot = await driver.captureAriaSnapshot();
+                    ariaSnapshot = redactSensitiveText(await driver.captureAriaSnapshot());
                   }
                 }
               } catch (err) {
@@ -1810,8 +1826,8 @@ export function createBrowserVerificationSession(
             await driver.waitForSettled?.();
             const finalAxe: EvidenceAxeRecord = latestAxeRecord ?? (await driver.runAxe());
             const telemetry = driver.collectTelemetry();
-            const failedReqs = telemetry.failedRequests ?? [];
-            const danglingReqs = telemetry.danglingRequests ?? [];
+            const failedReqs = (telemetry.failedRequests ?? []).map(redactSensitiveText);
+            const danglingReqs = (telemetry.danglingRequests ?? []).map(redactSensitiveText);
             const hasServer5xx = telemetry.networkTrace.some((n) => n.status >= 500);
 
             let scenarioStatus: VerificationVerdictStatus = scenarioStopStatus ?? 'PASS';

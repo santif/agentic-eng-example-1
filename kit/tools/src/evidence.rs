@@ -1001,28 +1001,272 @@ fn verify_single_evidence_file(
     Ok(())
 }
 
+fn strip_auth_scheme_prefix(val: &str) -> &str {
+    val.strip_prefix("Bearer ")
+        .or_else(|| val.strip_prefix("bearer "))
+        .or_else(|| val.strip_prefix("Basic "))
+        .or_else(|| val.strip_prefix("basic "))
+        .unwrap_or(val)
+}
+
+fn record_secret_finding(
+    seen_keys: &mut BTreeSet<String>,
+    errors: &mut Vec<String>,
+    key: String,
+    message: String,
+) {
+    if seen_keys.insert(key) {
+        errors.push(message);
+    }
+}
+
+struct SecretScanner {
+    jwt_re: Regex,
+    plain_header_line_re: Regex,
+    plain_auth_line_re: Regex,
+    plain_url_query_secret_re: Regex,
+    raw_header_line_re: Regex,
+    raw_auth_line_re: Regex,
+    raw_url_query_secret_re: Regex,
+    json_kv_secret_re: Regex,
+}
+
+impl SecretScanner {
+    fn new() -> Self {
+        Self {
+            jwt_re: Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+                .expect("valid jwt regex"),
+            plain_header_line_re: Regex::new(
+                r#"(?im)(?:^|[^A-Za-z0-9_-])(cookie|set-cookie|x-csrf-token)\s*:\s*([^\r\n]+)"#,
+            )
+            .expect("valid plain header line regex"),
+            plain_auth_line_re: Regex::new(
+                r#"(?im)(?:^|[^A-Za-z0-9_-])(authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+([^\s"',;}\r\n]+)"#,
+            )
+            .expect("valid plain auth line regex"),
+            plain_url_query_secret_re: Regex::new(
+                r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=([^&#\s"',;})\r\n]+)"#,
+            )
+            .expect("valid plain url query secret regex"),
+            raw_header_line_re: Regex::new(
+                r#"(?im)(?:^|[^A-Za-z0-9_-]|\\[rnt])(cookie|set-cookie|x-csrf-token)\s*:\s*((?:[^\\\r\n"]|\\[^rnt"])+)"#,
+            )
+            .expect("valid raw header line regex"),
+            raw_auth_line_re: Regex::new(
+                r#"(?im)(?:^|[^A-Za-z0-9_-]|\\[rnt])(authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+((?:[^\\\s"',;}\r\n]|\\[^rnt"\\])+)"#,
+            )
+            .expect("valid raw auth line regex"),
+            raw_url_query_secret_re: Regex::new(
+                r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)"#,
+            )
+            .expect("valid raw url query secret regex"),
+            json_kv_secret_re: Regex::new(
+                r#"(?i)"(cookie|set-cookie|authorization|proxy-authorization|x-csrf-token)"\s*:\s*"([^"]+)""#,
+            )
+            .expect("valid json kv secret regex"),
+        }
+    }
+
+    fn scan_decoded_text(
+        &self,
+        decoded: &str,
+        label: &str,
+        seen_keys: &mut BTreeSet<String>,
+        errors: &mut Vec<String>,
+    ) {
+        if self.jwt_re.is_match(decoded) {
+            record_secret_finding(
+                seen_keys,
+                errors,
+                "jwt".to_owned(),
+                format!("{label}: unredacted JWT token ('eyJ...') detected in evidence artifact"),
+            );
+        }
+
+        for cap in self.plain_header_line_re.captures_iter(decoded) {
+            if !is_redacted_line_tail(&cap[2]) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("header:{}", cap[1].to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{}' header value detected in evidence artifact",
+                        &cap[1]
+                    ),
+                );
+            }
+        }
+
+        for cap in self.plain_url_query_secret_re.captures_iter(decoded) {
+            if !is_redacted_value(&cap[2]) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("query:{}", cap[1].to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{}' URL query parameter detected in evidence artifact",
+                        &cap[1]
+                    ),
+                );
+            }
+        }
+
+        for cap in self.plain_auth_line_re.captures_iter(decoded) {
+            if !is_redacted_value(&cap[2]) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("auth:{}", cap[1].to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{}' credential detected in evidence artifact",
+                        &cap[1]
+                    ),
+                );
+            }
+        }
+    }
+
+    fn scan_json_value(
+        &self,
+        val: &Value,
+        label: &str,
+        seen_keys: &mut BTreeSet<String>,
+        errors: &mut Vec<String>,
+    ) {
+        match val {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    if is_sensitive_header_or_cookie_name(k) {
+                        match v {
+                            Value::String(s) => {
+                                let cleaned = strip_auth_scheme_prefix(s);
+                                if !is_redacted_value(cleaned) {
+                                    record_secret_finding(
+                                        seen_keys,
+                                        errors,
+                                        format!("field:{}", k.to_ascii_lowercase()),
+                                        format!(
+                                            "{label}: unredacted '{k}' field detected in JSON/HAR evidence artifact"
+                                        ),
+                                    );
+                                }
+                            }
+                            Value::Array(items) => {
+                                for item in items {
+                                    if let Some(s) = item.as_str() {
+                                        let cleaned = strip_auth_scheme_prefix(s);
+                                        if !is_redacted_value(cleaned) {
+                                            record_secret_finding(
+                                                seen_keys,
+                                                errors,
+                                                format!("field:{}", k.to_ascii_lowercase()),
+                                                format!(
+                                                    "{label}: unredacted '{k}' field detected in JSON/HAR evidence artifact"
+                                                ),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    self.scan_json_value(v, label, seen_keys, errors);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    self.scan_json_value(item, label, seen_keys, errors);
+                }
+            }
+            Value::String(decoded) => {
+                self.scan_decoded_text(decoded, label, seen_keys, errors);
+            }
+            _ => {}
+        }
+    }
+
+    fn scan_raw_text(
+        &self,
+        text: &str,
+        label: &str,
+        seen_keys: &mut BTreeSet<String>,
+        errors: &mut Vec<String>,
+    ) {
+        if self.jwt_re.is_match(text) {
+            record_secret_finding(
+                seen_keys,
+                errors,
+                "jwt".to_owned(),
+                format!("{label}: unredacted JWT token ('eyJ...') detected in evidence artifact"),
+            );
+        }
+
+        for cap in self.raw_header_line_re.captures_iter(text) {
+            if !is_redacted_line_tail(&cap[2]) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("header:{}", cap[1].to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{}' header value detected in evidence artifact",
+                        &cap[1]
+                    ),
+                );
+            }
+        }
+
+        for cap in self.raw_url_query_secret_re.captures_iter(text) {
+            if !is_redacted_value(&cap[2]) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("query:{}", cap[1].to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{}' URL query parameter detected in evidence artifact",
+                        &cap[1]
+                    ),
+                );
+            }
+        }
+
+        for cap in self.raw_auth_line_re.captures_iter(text) {
+            if !is_redacted_value(&cap[2]) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("auth:{}", cap[1].to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{}' credential detected in evidence artifact",
+                        &cap[1]
+                    ),
+                );
+            }
+        }
+
+        for cap in self.json_kv_secret_re.captures_iter(text) {
+            let cleaned = strip_auth_scheme_prefix(&cap[2]);
+            if !is_redacted_value(cleaned) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("field:{}", cap[1].to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{}' field detected in JSON/HAR evidence artifact",
+                        &cap[1]
+                    ),
+                );
+            }
+        }
+    }
+}
+
 fn scan_evidence_dirs_for_secrets(
     ws: &WorkspacePaths,
     scan_dirs: &BTreeSet<PathBuf>,
     errors: &mut Vec<String>,
 ) -> Result<()> {
-    let jwt_re = Regex::new(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
-        .expect("valid jwt regex");
-    let raw_header_line_re =
-        Regex::new(r#"(?im)\b(cookie|set-cookie|x-csrf-token)\s*:\s*([^\r\n]+)"#)
-            .expect("valid raw header line regex");
-    let raw_auth_line_re = Regex::new(
-        r#"(?im)\b(authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+([^\s"',;}\r\n]+)"#,
-    )
-    .expect("valid raw auth line regex");
-    let json_kv_secret_re = Regex::new(
-        r#"(?i)"(cookie|set-cookie|authorization|proxy-authorization|x-csrf-token)"\s*:\s*"([^"]+)""#,
-    )
-    .expect("valid json kv secret regex");
-    let url_query_secret_re = Regex::new(
-        r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=([^&#\s"',;})\r\n]+)"#,
-    )
-    .expect("valid url query secret regex");
+    let scanner = SecretScanner::new();
 
     let mut visited_files = BTreeSet::new();
     for dir in scan_dirs {
@@ -1039,7 +1283,10 @@ fn scan_evidence_dirs_for_secrets(
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if !matches!(ext.as_str(), "json" | "md" | "har" | "txt" | "log") {
+            if !matches!(
+                ext.as_str(),
+                "json" | "md" | "har" | "txt" | "log" | "html" | "yaml" | "yml"
+            ) {
                 continue;
             }
 
@@ -1047,69 +1294,42 @@ fn scan_evidence_dirs_for_secrets(
                 continue;
             };
             let label = rel_or_display(&ws.root, &path);
+            let mut seen_keys = BTreeSet::new();
 
-            if jwt_re.is_match(&text) {
-                errors.push(format!(
-                    "{label}: unredacted JWT token ('eyJ...') detected in evidence artifact"
-                ));
-            }
-
-            for cap in raw_header_line_re.captures_iter(&text) {
-                if !is_redacted_line_tail(&cap[2]) {
-                    errors.push(format!(
-                        "{label}: unredacted '{}' header value detected in evidence artifact",
-                        &cap[1]
-                    ));
+            if matches!(ext.as_str(), "json" | "har") {
+                match serde_json::from_str::<Value>(&text) {
+                    Ok(json_val) => {
+                        if ext == "har" {
+                            scan_har_entries(&json_val, &label, &mut seen_keys, errors);
+                        }
+                        scanner.scan_json_value(&json_val, &label, &mut seen_keys, errors);
+                    }
+                    Err(e) => {
+                        let invalid_prefix = format!("{label}: invalid evidence JSON schema:");
+                        if !errors
+                            .iter()
+                            .any(|existing| existing.starts_with(&invalid_prefix))
+                        {
+                            errors
+                                .push(format!("{label}: malformed JSON in evidence artifact: {e}"));
+                        }
+                    }
                 }
             }
 
-            for cap in url_query_secret_re.captures_iter(&text) {
-                if !is_redacted_value(&cap[2]) {
-                    errors.push(format!(
-                        "{label}: unredacted '{}' URL query parameter detected in evidence artifact",
-                        &cap[1]
-                    ));
-                }
-            }
-
-            for cap in raw_auth_line_re.captures_iter(&text) {
-                if !is_redacted_value(&cap[2]) {
-                    errors.push(format!(
-                        "{label}: unredacted '{}' credential detected in evidence artifact",
-                        &cap[1]
-                    ));
-                }
-            }
-
-            for cap in json_kv_secret_re.captures_iter(&text) {
-                let val = &cap[2];
-                // Ignore Bearer/Basic prefix only if the token portion itself is `[REDACTED]`
-                let cleaned = val
-                    .strip_prefix("Bearer ")
-                    .or_else(|| val.strip_prefix("bearer "))
-                    .or_else(|| val.strip_prefix("Basic "))
-                    .or_else(|| val.strip_prefix("basic "))
-                    .unwrap_or(val);
-                if !is_redacted_value(cleaned) {
-                    errors.push(format!(
-                        "{label}: unredacted '{}' field detected in JSON/HAR evidence artifact",
-                        &cap[1]
-                    ));
-                }
-            }
-
-            if ext == "har"
-                && let Ok(har_val) = serde_json::from_str::<Value>(&text)
-            {
-                scan_har_entries(&har_val, &label, errors);
-            }
+            scanner.scan_raw_text(&text, &label, &mut seen_keys, errors);
         }
     }
 
     Ok(())
 }
 
-fn scan_har_entries(har_val: &Value, label: &str, errors: &mut Vec<String>) {
+fn scan_har_entries(
+    har_val: &Value,
+    label: &str,
+    seen_keys: &mut BTreeSet<String>,
+    errors: &mut Vec<String>,
+) {
     let Some(entries) = har_val
         .get("log")
         .and_then(|l| l.get("entries"))
@@ -1127,14 +1347,14 @@ fn scan_har_entries(har_val: &Value, label: &str, errors: &mut Vec<String>) {
                 for h in headers {
                     let name = h.get("name").and_then(Value::as_str).unwrap_or("");
                     let val = h.get("value").and_then(Value::as_str).unwrap_or("");
-                    let cleaned = val
-                        .strip_prefix("Bearer ")
-                        .or_else(|| val.strip_prefix("bearer "))
-                        .unwrap_or(val);
+                    let cleaned = strip_auth_scheme_prefix(val);
                     if is_sensitive_header_or_cookie_name(name) && !is_redacted_value(cleaned) {
-                        errors.push(format!(
-                            "{label}: unredacted HAR {side} header '{name}' detected"
-                        ));
+                        record_secret_finding(
+                            seen_keys,
+                            errors,
+                            format!("har:{side}:header:{}", name.to_ascii_lowercase()),
+                            format!("{label}: unredacted HAR {side} header '{name}' detected"),
+                        );
                     }
                 }
             }
@@ -1143,9 +1363,12 @@ fn scan_har_entries(har_val: &Value, label: &str, errors: &mut Vec<String>) {
                     let cname = c.get("name").and_then(Value::as_str).unwrap_or("cookie");
                     let cval = c.get("value").and_then(Value::as_str).unwrap_or("");
                     if !is_redacted_value(cval) {
-                        errors.push(format!(
-                            "{label}: unredacted HAR {side} cookie '{cname}' detected"
-                        ));
+                        record_secret_finding(
+                            seen_keys,
+                            errors,
+                            format!("har:{side}:cookie:{}", cname.to_ascii_lowercase()),
+                            format!("{label}: unredacted HAR {side} cookie '{cname}' detected"),
+                        );
                     }
                 }
             }
@@ -1154,9 +1377,14 @@ fn scan_har_entries(har_val: &Value, label: &str, errors: &mut Vec<String>) {
                     let qname = q.get("name").and_then(Value::as_str).unwrap_or("");
                     let qval = q.get("value").and_then(Value::as_str).unwrap_or("");
                     if is_sensitive_query_param_name(qname) && !is_redacted_value(qval) {
-                        errors.push(format!(
-                            "{label}: unredacted HAR {side} queryString parameter '{qname}' detected"
-                        ));
+                        record_secret_finding(
+                            seen_keys,
+                            errors,
+                            format!("har:{side}:query:{}", qname.to_ascii_lowercase()),
+                            format!(
+                                "{label}: unredacted HAR {side} queryString parameter '{qname}' detected"
+                            ),
+                        );
                     }
                 }
             }

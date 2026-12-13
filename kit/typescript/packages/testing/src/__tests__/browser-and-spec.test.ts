@@ -1028,4 +1028,67 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('T5 boundary redaction: redacts JWTs and sensitive headers after real/escaped newlines, without word boundaries, and across HAR payloads', () => {
+    const sampleJwt =
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345';
+
+    expect(redactSensitiveText(`- text:\n${sampleJwt}`)).toBe('- text:\n[REDACTED]');
+    expect(redactSensitiveText(`- text:\\n${sampleJwt}`)).toBe('- text:\\n[REDACTED]');
+    expect(redactSensitiveText(`prefix_${sampleJwt} suffix`)).toBe('prefix_[REDACTED] suffix');
+
+    expect(
+      redactSensitiveText(
+        'trace:\nCookie: bff_session=rawsecret123\nSet-Cookie: sid=raw2\nAuthorization: Bearer rawtok\nnext: ok',
+      ),
+    ).toBe(
+      'trace:\nCookie: [REDACTED]\nSet-Cookie: [REDACTED]\nAuthorization: Bearer [REDACTED]\nnext: ok',
+    );
+
+    expect(
+      redactSensitiveText(
+        'trace:\\nCookie: bff_session=rawsecret123\\nSet-Cookie: sid=raw2\\nAuthorization: Bearer rawtok\\nnext: ok',
+      ),
+    ).toBe(
+      'trace:\\nCookie: [REDACTED]\\nSet-Cookie: [REDACTED]\\nAuthorization: Bearer [REDACTED]\\nnext: ok',
+    );
+
+    const redactedHar = redactHarJson({
+      log: {
+        entries: [
+          {
+            request: {
+              url: `http://127.0.0.1:4173/cb?token=url_sec&note=prefix_${sampleJwt}`,
+              headers: [
+                { name: 'Cookie', value: 'bff_session=cookie_sec' },
+                { name: 'X-Debug-Note', value: `line1\n${sampleJwt}` },
+              ],
+              cookies: [{ name: 'bff_session', value: 'cookie_val_sec' }],
+              postData: {
+                mimeType: 'text/plain',
+                text: `payload:\\n${sampleJwt}\\nCookie: bff_session=post_sec`,
+              },
+            },
+            response: {
+              headers: [{ name: 'Set-Cookie', value: 'bff_session=resp_sec; HttpOnly' }],
+              cookies: [{ name: 'bff_session', value: 'resp_cookie_sec' }],
+              content: {
+                mimeType: 'application/json',
+                text: `{"dump":"\\n${sampleJwt}\\nAuthorization: Bearer resp_bearer"}`,
+              },
+            },
+          },
+        ],
+      },
+    });
+    const serializedHar = JSON.stringify(redactedHar);
+    expect(serializedHar).not.toContain('eyJhbGci');
+    expect(serializedHar).not.toContain('url_sec');
+    expect(serializedHar).not.toContain('cookie_sec');
+    expect(serializedHar).not.toContain('cookie_val_sec');
+    expect(serializedHar).not.toContain('post_sec');
+    expect(serializedHar).not.toContain('resp_sec');
+    expect(serializedHar).not.toContain('resp_cookie_sec');
+    expect(serializedHar).not.toContain('resp_bearer');
+  });
 });

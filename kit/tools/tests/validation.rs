@@ -5792,6 +5792,151 @@ Feature: Intake ticket verification
                 "missing secret leak error {needles:?}, got: {secret_errs:?}"
             );
         }
+        let _ = fs::remove_file(ev_dir.join("trace.har"));
+    }
+
+    // 7. Additional T5 boundary probes: JSON-escaped newline/tab/unicode and non-word-boundary secrets
+    {
+        // (7a) JWT immediately after `\n` inside serialized JSON string (`\neyJ...` in raw file bytes)
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["steps"][3]["aria_snapshot"] = serde_json::json!(
+            "- text:\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345"
+        );
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs_newline_jwt =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify newline jwt in aria_snapshot");
+        assert!(
+            has_all(
+                &errs_newline_jwt,
+                &["evidence.json", "unredacted JWT token ('eyJ...')"]
+            ),
+            "expected JWT immediately after \\n in JSON string to fail, got: {errs_newline_jwt:?}"
+        );
+
+        // (7b) Unicode-escaped JWT (`\u0065yJ...` in raw JSON / HAR bytes)
+        restore_clean_files();
+        let mut unicode_doc = build_valid_evidence(&feature_sha, &tree_sha);
+        unicode_doc["scenarios"][0]["steps"][3]["aria_snapshot"] =
+            serde_json::json!("- text: __UNICODE_JWT_PROBE__");
+        let unicode_jwt_raw = serde_json::to_string_pretty(&unicode_doc).unwrap().replace(
+            "__UNICODE_JWT_PROBE__",
+            "\\u0065yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345",
+        );
+        assert!(
+            unicode_jwt_raw.contains("\\u0065yJhbGci") && !unicode_jwt_raw.contains("eyJhbGci"),
+            "raw JSON on disk must contain \\u0065yJ escape, not literal eyJ"
+        );
+        fs::write(&ev_json_path, unicode_jwt_raw).unwrap();
+        let errs_unicode_jwt =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify unicode-escaped jwt");
+        assert!(
+            has_all(
+                &errs_unicode_jwt,
+                &["evidence.json", "unredacted JWT token ('eyJ...')"]
+            ),
+            "expected Unicode-escaped JWT (\\u0065yJ...) to fail, got: {errs_unicode_jwt:?}"
+        );
+
+        // (7c) Concatenated JWT without leading word boundary (`prefix_eyJ...`)
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["steps"][3]["aria_snapshot"] = serde_json::json!(
+            "- text: prefix_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345"
+        );
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs_concat_jwt =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify concatenated jwt");
+        assert!(
+            has_all(
+                &errs_concat_jwt,
+                &["evidence.json", "unredacted JWT token ('eyJ...')"]
+            ),
+            "expected concatenated JWT (prefix_eyJ...) to fail, got: {errs_concat_jwt:?}"
+        );
+
+        // (7d) Sensitive headers (`Cookie:` and `Authorization: Bearer ...`) immediately after `\n` in a JSON string
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["diagnostic"] = serde_json::json!(
+            "trace:\nCookie: bff_session=rawsecret123\nAuthorization: Bearer rawbearer456"
+        );
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs_newline_header =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify newline Cookie/Authorization in diagnostic");
+        assert!(
+            has_all(
+                &errs_newline_header,
+                &["evidence.json", "unredacted 'Cookie' header value"]
+            ) && has_all(
+                &errs_newline_header,
+                &["evidence.json", "unredacted 'Authorization' credential"]
+            ),
+            "expected sensitive headers after \\n in JSON string to fail, got: {errs_newline_header:?}"
+        );
+        // Deduplication check: Cookie finding should appear once for evidence.json, not duplicated across raw + decoded passes
+        let cookie_err_count = errs_newline_header
+            .iter()
+            .filter(|e| {
+                e.contains("unredacted 'Cookie' header value")
+                    || e.contains("unredacted 'cookie' header value")
+            })
+            .count();
+        assert_eq!(
+            cookie_err_count, 1,
+            "expected deduplicated Cookie secret diagnostic, got: {errs_newline_header:?}"
+        );
+
+        // (7e) Malformed `.har` JSON with raw `\n`-escaped Cookie/JWT + recursive nested `.json` object/array sensitive keys
+        restore_clean_files();
+        fs::write(
+            ev_dir.join("broken.har"),
+            "{ malformed har \"dump\": \"trace:\\nCookie: bff_session=raw_in_broken\\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345\"",
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("nested.json"),
+            r#"{"meta":{"nested":{"X-CSRF-Token":"\u0072aw_csrf","Set-Cookie":["bff_session=raw_arr_cookie"]}}}"#,
+        )
+        .unwrap();
+        let errs_broken_har =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify malformed har and nested json");
+        let _ = fs::remove_file(ev_dir.join("broken.har"));
+        let _ = fs::remove_file(ev_dir.join("nested.json"));
+        for needles in [
+            &["broken.har", "malformed JSON"][..],
+            &["broken.har", "unredacted 'Cookie' header value"],
+            &["broken.har", "unredacted JWT token ('eyJ...')"],
+            &["nested.json", "unredacted 'X-CSRF-Token' field"],
+            &["nested.json", "unredacted 'Set-Cookie' field"],
+        ] {
+            assert!(
+                has_all(&errs_broken_har, needles),
+                "expected {needles:?}, got: {errs_broken_har:?}"
+            );
+        }
+
+        // (7f) Positive control: valid receipt with `[REDACTED]` (including multi-line `\nCookie: [REDACTED]\nAuthorization: Bearer [REDACTED]`) passes cleanly
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["steps"][3]["aria_snapshot"] =
+            serde_json::json!("- heading \"Catalogue\" [level=1]\n- text:\n[REDACTED]");
+        doc["scenarios"][0]["diagnostic"] = serde_json::json!(
+            "trace:\nCookie: [REDACTED]\nAuthorization: Bearer [REDACTED]\nnext: ok"
+        );
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs_redacted_control =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify redacted positive control");
+        assert!(
+            errs_redacted_control.is_empty(),
+            "expected clean [REDACTED] receipt to pass [OK] evidence verify, got: {errs_redacted_control:?}"
+        );
     }
 }
 
