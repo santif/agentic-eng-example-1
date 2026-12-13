@@ -114,11 +114,11 @@ const REFUSAL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'tracking-number-taken':
     'This tracking number is already permanently assigned to another shipment.',
   'dispatch-conflict':
-    'This shipment was already dispatched with a different carrier, tracking number, or handover timestamp.',
+    'This shipment was already dispatched with a different carrier, tracking number, or handover timestamp and is not in picked stage.',
   'shipment-cancelled':
     'This shipment was cancelled before dispatch confirmation. If the parcel was already collected, operational parcel recovery escalation has been recorded.',
   'shipment-not-picked':
-    'Only picked shipments are eligible for carrier collection and dispatch.',
+    'Only picked shipments can be dispatched; this shipment is not in picked stage.',
   'handover-timestamp-out-of-bounds':
     'Handover timestamp must fall between the recorded picking timestamp and current Shop time.',
   'delivery-outcome-unknown': 'Delivery outcome must be either delivered or failed.',
@@ -176,7 +176,7 @@ export function toStructuredProblem(error: unknown): StructuredProblem {
     const stageLabel = formatCarrierStageLabel(base.raw.shipment_stage);
     detail =
       base.code === 'shipment-not-picked'
-        ? `This shipment currently stands in stage "${stageLabel}" and cannot be dispatched.`
+        ? `This shipment currently stands in stage "${stageLabel}" and is not in picked stage.`
         : `This shipment currently stands in stage "${stageLabel}" and cannot record a delivery outcome.`;
   }
 

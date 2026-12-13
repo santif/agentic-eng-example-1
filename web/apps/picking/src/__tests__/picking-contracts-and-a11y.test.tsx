@@ -634,7 +634,21 @@ describe('picking portal deterministic contract-sample & tactile light/dark acce
         });
         await user.click(within(alert503).getByRole('button', { name: 'Retry' }));
         const alert409 = await within(dialog).findByRole('alert');
+        expect(alert409).toHaveTextContent(/is no longer awaiting picking/i);
         expect(alert409).toHaveTextContent(/Return any gathered produce to warehouse stock/i);
+        expect(screen.queryAllByRole('status', { hidden: true })).toEqual([]);
+
+        // Concurrent 409 picking-conflict also explains shipment is no longer awaiting picking
+        server.useRefusal({
+          method: 'put',
+          path: '/api/shipping/shipments/O-1001/picking-result',
+          refusal: 'picking-conflict',
+          sample: 'http/refusal-picking-conflict.json',
+        });
+        await user.click(within(dialog).getByRole('button', { name: 'Confirm picking result' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+          /is no longer awaiting picking/i,
+        );
         expect(screen.queryAllByRole('status', { hidden: true })).toEqual([]);
 
         // Cancel after refusal -> zero status notices post-close AND focus returns to trigger button

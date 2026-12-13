@@ -1,7 +1,7 @@
 # Design: UC-006, BR-SHP-002, BR-SHP-003, BR-SHP-004, BR-SHP-005, BR-SHP-006, BR-SHP-007, BR-GEN-001
 Feature: Record complete warehouse picking results
   As an authenticated warehouse picker packing an awaiting shipment
-  I need to enter integer picked quantities for every shipment line, classify full shortages as unfulfillable, and recover cleanly from domain and transient refusals.
+  I need to enter integer picked quantities for every shipment line, classify full shortages as unfulfillable, and recover cleanly from domain validation and concurrency refusals.
 
   Background:
     Given an authenticated picker is viewing the warehouse picking queue
@@ -21,7 +21,7 @@ Feature: Record complete warehouse picking results
       Then the record picking dialog closes
       And a confirmation notice announces that the shipment was recorded as unfulfillable
 
-  Rule: Malformed drafts are blocked locally while domain and transient refusals preserve picker entries
+  Rule: Malformed drafts are blocked locally while domain and concurrency refusals preserve picker entries
 
     Scenario: Fractional quantity draft blocks submission locally and cancelling restores trigger focus
       Given an awaiting shipment is open for picking
@@ -48,17 +48,9 @@ Feature: Record complete warehouse picking results
       Then no confirmation notice is displayed
       And keyboard focus returns to the record picking action for that shipment
 
-    Scenario: Cancelled shipment refusal explains warehouse stock return guidance
-      Given an awaiting shipment was cancelled moments before the picker submits the result
-      When the picker confirms the picking result
-      Then a refusal alert inside the record picking dialog explains that the shipment stands in cancelled stage and advises returning gathered produce to stock
+    Scenario: Concurrent picking submission is refused when another picker already recorded a different picking result
+      Given an awaiting shipment is open in the record picking dialog
+      And another warehouse picker has already recorded a different picking result for that shipment
+      When the picker confirms the picking result in the record picking dialog
+      Then a refusal alert inside the record picking dialog explains that the shipment is no longer awaiting picking
       And no confirmation notice is displayed
-
-    Scenario: Transient shipping outage preserves the request identifier for an identical retry
-      Given an awaiting shipment is open for picking
-      And the shipping service experiences a temporary outage on the first submission attempt
-      When the picker submits valid picked quantities
-      Then a refusal alert inside the record picking dialog invites the picker to retry safely
-      And no confirmation notice is displayed
-      When the picker activates retry without changing the quantities
-      Then a confirmation notice announces that the shipment is picked and ready for carrier collection

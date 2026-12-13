@@ -81,7 +81,7 @@ const REFUSAL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'picking-result-invalid':
     'One or more picked quantities violate line coverage or upper picking bounds. Adjust the highlighted lines and resubmit.',
   'picking-conflict':
-    'A different picking result has already been recorded for this shipment.',
+    'A different picking result has already been recorded for this shipment, so it is no longer awaiting picking.',
   'shipment-not-found': 'No shipment exists for the requested order number.',
   'shipment-not-awaiting-picking':
     'This shipment is no longer awaiting picking. Return gathered items to stock if cancelled.',
@@ -120,7 +120,7 @@ export function toStructuredProblem(error: unknown): StructuredProblem {
     const stageLabel = formatPickingStageLabel(base.raw.shipment_stage);
     detail =
       base.raw.shipment_stage === 'cancelled'
-        ? `This shipment stands in stage "${stageLabel}". Return any gathered produce to warehouse stock.`
+        ? `This shipment stands in stage "${stageLabel}" and is no longer awaiting picking. Return any gathered produce to warehouse stock.`
         : `This shipment already stands in stage "${stageLabel}" and is no longer awaiting picking.`;
   } else if (
     base.code === 'order-cut-off-not-reached' &&

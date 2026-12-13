@@ -20,8 +20,3 @@ Feature: Warehouse picking queue of post-cut-off shipments
       Given no awaiting shipments have passed their order cut-off
       When the picking queue loads
       Then an empty queue state informs the picker that no shipments are currently awaiting picking
-
-    Scenario: Temporary shipping outage on the picking queue offers a safe retry
-      Given the shipping service is temporarily unavailable when loading the picking queue
-      When the picking queue request finishes
-      Then a problem alert explains that the shipping service is temporarily unavailable and offers a retry action

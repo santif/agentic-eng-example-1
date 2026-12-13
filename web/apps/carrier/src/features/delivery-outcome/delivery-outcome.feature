@@ -40,8 +40,8 @@ Feature: Report terminal delivery or permanent delivery failure outcomes
       And no confirmation notice is displayed
 
     Scenario: Non-dispatching carrier refusal displays a clear authority alert without refreshing session security tokens
-      Given a dispatched shipment is open in the delivery outcome dialog
-      When the service refuses the delivery outcome report because another carrier recorded dispatch for that shipment
+      Given a shipment dispatched by another carrier is open in the delivery outcome dialog with a synchronized session for a non-dispatching carrier
+      When the carrier confirms a delivery outcome report in the delivery outcome dialog
       Then a refusal alert inside the delivery outcome dialog explains that only the dispatching carrier is authorized to report the delivery outcome
       And no confirmation notice is displayed
       When the carrier cancels the delivery outcome dialog

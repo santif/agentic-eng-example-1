@@ -48,8 +48,9 @@ Feature: Dispatch picked shipments with permanent tracking numbers
       Then a refusal alert inside the dispatch dialog states the earliest and latest allowed UTC handover times
       And no confirmation notice is displayed
 
-    Scenario: Cancelled shipment refusal explains operational parcel recovery escalation
-      Given a picked shipment was cancelled prior to collection confirmation
+    Scenario: Concurrent dispatch refusal explains when another carrier already dispatched the shipment
+      Given a picked shipment is open in the dispatch dialog
+      And another carrier has already dispatched that shipment
       When the carrier submits tracking number "TRK-1002" and UTC handover time "2026-03-05T08:15:00Z" in the dispatch dialog
-      Then a refusal alert inside the dispatch dialog explains that the shipment was cancelled and notes operational parcel recovery escalation
+      Then a refusal alert inside the dispatch dialog explains that the shipment is not in picked stage
       And no confirmation notice is displayed

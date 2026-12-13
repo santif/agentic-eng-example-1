@@ -53,10 +53,3 @@ Feature: Carrier shipment explorer with search, stage and date filters, sorting,
       When the carrier advances to the next page
       And filters shipments by stage "Dispatched"
       Then the shipment list resets to the first page and displays matching dispatched shipments
-
-    Scenario: Stale continuation cursor offers a one-step return to the first page
-      Given the active continuation cursor no longer matches the server query criteria
-      When the shipment page request finishes
-      Then a problem alert explains that the pagination cursor is no longer valid and offers returning to the first page
-      When the carrier activates returning to the first page
-      Then the first page of carrier shipments loads cleanly

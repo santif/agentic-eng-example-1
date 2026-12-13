@@ -712,6 +712,19 @@ describe('carrier portal deterministic contract-sample & tactile light/dark acce
         );
         expect(screen.queryAllByRole('status', { hidden: true })).toEqual([]);
 
+        // Concurrent 409 dispatch-conflict explains shipment was already dispatched and is not in picked stage
+        server.useRefusal({
+          method: 'put',
+          path: '/api/shipping/shipments/O-1002/dispatch',
+          refusal: 'dispatch-conflict',
+          sample: 'http/refusal-dispatch-conflict.json',
+        });
+        await user.click(within(dialog).getByRole('button', { name: 'Confirm dispatch' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+          /not in picked stage/i,
+        );
+        expect(screen.queryAllByRole('status', { hidden: true })).toEqual([]);
+
         // Cancel after refusal -> zero status notices post-close AND focus returns to openBtn
         await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
         await waitFor(() => {
