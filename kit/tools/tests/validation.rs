@@ -5063,6 +5063,36 @@ portals:
             "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then an alert indicates 503 Service Unavailable\n",
             "HTTP status phrase '503 Service Unavailable'",
         ),
+        (
+            "L6 is refused with 403 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the request is refused with 403\n",
+            "HTTP status phrase 'is refused with 403'",
+        ),
+        (
+            "L6 refuses it with 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the service refuses it with 422\n",
+            "HTTP status phrase 'refuses it with 422'",
+        ),
+        (
+            "L6 refused 409 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the duplicate entry refused 409\n",
+            "HTTP status phrase 'refused 409'",
+        ),
+        (
+            "L6 replies 503 and replied with 404 phrases are flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the gateway replies 503 after upstream replied with 404\n",
+            "HTTP status phrase 'replies 503'",
+        ),
+        (
+            "L6 error 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then an error 422 banner appears\n",
+            "HTTP status phrase 'error 422'",
+        ),
+        (
+            "L6 code is 404 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the status indicator shows code is 404\n",
+            "HTTP status phrase 'code is 404'",
+        ),
     ] {
         tmp.write(
             "web/apps/intake-portal/src/features/intake/intake.feature",
@@ -5118,6 +5148,7 @@ Feature: Portal intake search and returns
       And the coordinator returns 200 because of a recall
       Then the directory search returns 200 records
       And the legacy import summary lists 500 errors across 401 codes
+      And the reward balance credits 500 loyalty points to the member
       And operators react promptly to the updated count
 "##,
     );
@@ -5921,7 +5952,74 @@ Feature: Intake ticket verification
             );
         }
 
-        // (7f) Positive control: valid receipt with `[REDACTED]` (including multi-line `\nCookie: [REDACTED]\nAuthorization: Bearer [REDACTED]`) passes cleanly
+        // (7f) L5 fail-closed checks: unlisted extension + non-UTF-8 bytes, fake `.png` hiding secret,
+        //      symlink rejection, `"csrf_token"` / `"csrf"` JSON body fields, `session_state` query param,
+        //      and literal `\u0065yJ` / `%65yJ` in plain `.md` / `.txt` files
+        restore_clean_files();
+        let mut non_utf8_payload = vec![0xffu8, 0xfeu8, b' '];
+        non_utf8_payload
+            .extend_from_slice(b"http://127.0.0.1:4173/cb?session_state=raw_oidc_session_state\n");
+        fs::write(ev_dir.join("raw-capture.bin"), &non_utf8_payload).unwrap();
+        fs::write(
+            ev_dir.join("screenshots/steganography.png"),
+            b"FAKE_PNG\nCookie: bff_session=hidden_in_fake_png\n",
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("csrf-body.har"),
+            r#"{"log":{"entries":[{"response":{"content":{"text":"{\"authenticated\":true,\"csrf_token\":\"raw_har_csrf_tok\",\"csrf\":\"raw_csrf_short\"}"}}}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("encoded-jwt.txt"),
+            "escaped: \\u0065yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345\n",
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("percent-jwt.log"),
+            "url: %65yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(ev_dir.join("report.md"), ev_dir.join("linked-report.md"))
+            .unwrap();
+
+        let errs_l5 = evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+            .expect("verify L5 fail-closed probes");
+        let _ = fs::remove_file(ev_dir.join("raw-capture.bin"));
+        let _ = fs::remove_file(ev_dir.join("screenshots/steganography.png"));
+        let _ = fs::remove_file(ev_dir.join("csrf-body.har"));
+        let _ = fs::remove_file(ev_dir.join("encoded-jwt.txt"));
+        let _ = fs::remove_file(ev_dir.join("percent-jwt.log"));
+        let _ = fs::remove_file(ev_dir.join("linked-report.md"));
+
+        for needles in [
+            &[
+                "raw-capture.bin",
+                "unredacted 'session_state' URL query parameter",
+            ][..],
+            &["steganography.png", "is not a valid PNG file"],
+            &["steganography.png", "unredacted 'Cookie' header value"],
+            &["csrf-body.har", "unredacted 'csrf_token' field"],
+            &["csrf-body.har", "unredacted 'csrf' field"],
+            &["encoded-jwt.txt", "unredacted JWT token ('eyJ...')"],
+            &["percent-jwt.log", "unredacted JWT token ('eyJ...')"],
+        ] {
+            assert!(
+                has_all(&errs_l5, needles),
+                "expected L5 fail-closed error {needles:?}, got: {errs_l5:?}"
+            );
+        }
+        #[cfg(unix)]
+        assert!(
+            has_all(
+                &errs_l5,
+                &["linked-report.md", "symbolic links are forbidden"]
+            ),
+            "expected symlink inside evidence dir to be rejected, got: {errs_l5:?}"
+        );
+
+        // (7g) Positive control: valid receipt with `[REDACTED]` (including multi-line `\nCookie: [REDACTED]\nAuthorization: Bearer [REDACTED]`) passes cleanly
         restore_clean_files();
         let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
         doc["scenarios"][0]["steps"][3]["aria_snapshot"] =

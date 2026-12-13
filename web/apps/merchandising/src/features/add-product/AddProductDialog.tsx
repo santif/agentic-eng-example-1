@@ -1,7 +1,6 @@
 // @implements UC-011, BR-ORD-001, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-GEN-001
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
-import type { StructuredProblem } from '@kit/http';
 import {
   AmountInput,
   Button,
@@ -27,6 +26,7 @@ import {
   toStructuredProblem,
   type AddProductRequest,
   type MerchandisingApiClient,
+  type PortalUiProblem,
 } from '../../lib/api.js';
 import {
   createIdempotencyKeyTracker,
@@ -57,7 +57,7 @@ export function AddProductDialog({
   const [priceDraftValid, setPriceDraftValid] = useState(true);
   const [priceFieldError, setPriceFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [problem, setProblem] = useState<StructuredProblem | null>(null);
+  const [problem, setProblem] = useState<PortalUiProblem | null>(null);
 
   const idempotencyRef = useRef(createIdempotencyKeyTracker());
   const submissionEpochRef = useRef(0);
@@ -144,6 +144,7 @@ export function AddProductDialog({
         if (syncOutcome === 'resynced') {
           setProblem({
             ...nextProblem,
+            uiKind: 'csrf-resynced',
             title: 'Session security token synchronized',
             detail:
               'Your session security token was refreshed from the active session. Retry your action now.',
@@ -201,7 +202,7 @@ export function AddProductDialog({
           <ProblemBanner
             problem={problem}
             heading={
-              problem.title === 'Session security token synchronized'
+              problem.uiKind === 'csrf-resynced'
                 ? problem.title
                 : 'Unable to add product'
             }

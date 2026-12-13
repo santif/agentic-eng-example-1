@@ -163,6 +163,7 @@ const SENSITIVE_QUERY_PARAM_NAMES = new Set([
   'refresh_token',
   'code',
   'state',
+  'session_state',
   'csrf',
   'csrf_token',
   'secret',
@@ -175,13 +176,16 @@ const SENSITIVE_QUERY_PARAM_NAMES = new Set([
   'signature',
 ]);
 
-const JWT_TOKEN_RE = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+const JWT_TOKEN_RE =
+  /(?:e|\\u0065|%65)(?:y|\\u0079|%79)(?:J|\\u004[aA]|%4[aA])[A-Za-z0-9_-]{8,}(?:\.|%2[eE])[A-Za-z0-9_-]{8,}(?:\.|%2[eE])[A-Za-z0-9_-]{8,}/g;
 const RAW_HEADER_LINE_SECRET_RE =
   /(^|[^A-Za-z0-9_-]|\\[rnt])((?:cookie|set-cookie|x-csrf-token)\s*:\s*)((?:[^\\\r\n"]|\\[^rnt"])+)/gim;
 const RAW_AUTH_SECRET_RE =
   /(^|[^A-Za-z0-9_-]|\\[rnt])((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+)((?:[^\\\s"',;}\r\n]|\\[^rnt"\\])+)/gim;
 const SENSITIVE_QUERY_PARAM_RE =
-  /([?&](?:token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)/gi;
+  /([?&](?:token|access_token|id_token|refresh_token|code|state|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)/gi;
+const JSON_KV_SECRET_RE =
+  /(\\"(?:cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)\\"\s*:\s*\\"|"(?:cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)"\s*:\s*")((?:[^\\"]|\\[^"\\])+)(\\"|")/gi;
 
 export function isSensitiveHeaderOrCookieName(headerOrCookieName: string): boolean {
   const lower = headerOrCookieName.trim().toLowerCase();
@@ -210,7 +214,8 @@ export function redactSensitiveText(input: string): string {
     .replace(JWT_TOKEN_RE, '[REDACTED]')
     .replace(SENSITIVE_QUERY_PARAM_RE, '$1[REDACTED]')
     .replace(RAW_HEADER_LINE_SECRET_RE, '$1$2[REDACTED]')
-    .replace(RAW_AUTH_SECRET_RE, '$1$2[REDACTED]');
+    .replace(RAW_AUTH_SECRET_RE, '$1$2[REDACTED]')
+    .replace(JSON_KV_SECRET_RE, '$1[REDACTED]$3');
 }
 
 export function redactHeadersMap(

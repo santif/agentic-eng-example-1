@@ -1,7 +1,6 @@
 // @implements UC-012, UC-013, BR-ORD-001, BR-ORD-025, BR-GEN-001
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
-import type { StructuredProblem } from '@kit/http';
 import {
   AmountInput,
   Badge,
@@ -20,6 +19,7 @@ import {
   toStructuredProblem,
   type CatalogueProductItem,
   type MerchandisingApiClient,
+  type PortalUiProblem,
 } from '../../lib/api.js';
 import {
   createIdempotencyKeyTracker,
@@ -76,7 +76,7 @@ export function UpdateProductPriceDialog({
   const [priceDraftValid, setPriceDraftValid] = useState(true);
   const [priceFieldError, setPriceFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [problem, setProblem] = useState<StructuredProblem | null>(null);
+  const [problem, setProblem] = useState<PortalUiProblem | null>(null);
 
   const idempotencyRef = useRef(createIdempotencyKeyTracker());
   const submissionEpochRef = useRef(0);
@@ -161,6 +161,7 @@ export function UpdateProductPriceDialog({
         if (syncOutcome === 'resynced') {
           setProblem({
             ...nextProblem,
+            uiKind: 'csrf-resynced',
             title: 'Session security token synchronized',
             detail:
               'Your session security token was refreshed from the active session. Retry saving the price now.',
@@ -220,7 +221,7 @@ export function UpdateProductPriceDialog({
           <ProblemBanner
             problem={problem}
             heading={
-              problem.title === 'Session security token synchronized'
+              problem.uiKind === 'csrf-resynced'
                 ? problem.title
                 : 'Unable to update product price'
             }
@@ -311,7 +312,7 @@ export function ChangeOfferStatusDialog({
   onCsrfRejected,
 }: ChangeOfferStatusDialogProps) {
   const [submitting, setSubmitting] = useState(false);
-  const [problem, setProblem] = useState<StructuredProblem | null>(null);
+  const [problem, setProblem] = useState<PortalUiProblem | null>(null);
   const idempotencyRef = useRef(createIdempotencyKeyTracker());
   const submissionEpochRef = useRef(0);
   const lastProductCodeRef = useRef<string | null>(null);
@@ -384,6 +385,7 @@ export function ChangeOfferStatusDialog({
         if (syncOutcome === 'resynced') {
           setProblem({
             ...nextProblem,
+            uiKind: 'csrf-resynced',
             title: 'Session security token synchronized',
             detail:
               'Your session security token was refreshed from the active session. Retry changing offer status now.',
@@ -444,7 +446,7 @@ export function ChangeOfferStatusDialog({
           <ProblemBanner
             problem={problem}
             heading={
-              problem.title === 'Session security token synchronized'
+              problem.uiKind === 'csrf-resynced'
                 ? problem.title
                 : 'Unable to change offer status'
             }

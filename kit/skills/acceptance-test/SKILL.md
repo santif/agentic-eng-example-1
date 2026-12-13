@@ -83,6 +83,12 @@ clean stack state.
     post-quiescence stability window (`negativeStabilityMs`, default `280 ms`) while
     re-checking network quiescence and visibility so debounced UI inputs cannot produce
     false `PASS` verdicts.
+  - **Modal `Dialog` `aria-hidden` background visibility:** While a modal `Dialog` is open,
+    accessible dialog primitives mark the background document `aria-hidden="true"`, so
+    role-based ARIA queries filter out background page banners (`role="status"` /
+    `role="alert"`). To verify that no background confirmation notice appeared on a refused
+    modal action, check visible text absence via `expectHidden(...)` while open and/or
+    inspect after dismissing the dialog in an explicit `When` step.
 - **Strict phase separation (`Given` vs `When` vs `Then`):**
   - Privileged setup capabilities (`POST /reset`, frozen clock `PUT /clock`, token minting
     `POST /tokens`, BFF dev session exchange `POST /auth/session`, upstream seeding) are

@@ -989,6 +989,13 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         'Then the lookup reports 404 Not Found or 409 Conflict',
         'Then validation reports 422 Unprocessable',
         'Then outage reports 503 Service Unavailable or 500 Internal Server Error',
+        'Then the request is refused with 403',
+        'Then the service refuses it with 422',
+        'Then the duplicate entry refused 409',
+        'Then the gateway replies 503',
+        'Then the upstream replied with 404',
+        'Then an error 422 banner appears',
+        'Then the response code is 404',
       ]) {
         writeFileSync(
           fPath,
@@ -1016,6 +1023,7 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           '  Scenario: Large batch counts',
           '    Given the warehouse holds 200 items and 300 entries',
           '    And the legacy import summary lists 500 errors across 401 codes',
+          '    And the reward balance credits 500 loyalty points to the member',
           '    When the operator weighs 404 grams into a 500 gram container',
           '    Then the batch returns 200 items to the active shelf',
           '',
@@ -1036,6 +1044,19 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
     expect(redactSensitiveText(`- text:\n${sampleJwt}`)).toBe('- text:\n[REDACTED]');
     expect(redactSensitiveText(`- text:\\n${sampleJwt}`)).toBe('- text:\\n[REDACTED]');
     expect(redactSensitiveText(`prefix_${sampleJwt} suffix`)).toBe('prefix_[REDACTED] suffix');
+    expect(
+      redactSensitiveText(
+        `escaped:\\u0065yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345 pct:%65yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345`,
+      ),
+    ).toBe('escaped:[REDACTED] pct:[REDACTED]');
+    expect(
+      redactSensitiveText(
+        'http://127.0.0.1:4173/cb?session_state=raw_oidc_session&state=raw_state',
+      ),
+    ).toBe('http://127.0.0.1:4173/cb?session_state=[REDACTED]&state=[REDACTED]');
+    expect(
+      redactSensitiveText('{"authenticated":true,"csrf_token":"raw_csrf_tok","csrf":"raw_csrf2"}'),
+    ).toBe('{"authenticated":true,"csrf_token":"[REDACTED]","csrf":"[REDACTED]"}');
 
     expect(
       redactSensitiveText(

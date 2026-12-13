@@ -414,7 +414,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(screen.getByText('Nothing queued')).toBeInTheDocument();
   });
 
-  it('H4 + M4 + L9: supports non-destructive draft typing, blur clamping, ArrowUp/ArrowDown stepping, safe-integer minor-unit parsing, and explicit aria-describedby links', async () => {
+  it('H4 + M4 + L6 + L9: supports non-destructive draft typing, out-of-range invalidation without blur clamping, ArrowUp/ArrowDown stepping, safe-integer minor-unit parsing, and explicit aria-describedby links', async () => {
     expect(parseDecimalToMinorUnits('19.99', 2)).toBe(1999);
     expect(parseDecimalToMinorUnits('0.05', 2)).toBe(5);
     expect(parseDecimalToMinorUnits('99999999999999999999.99', 2)).toBeNull();

@@ -154,6 +154,11 @@ fn is_sensitive_header_or_cookie_name(name: &str) -> bool {
     ) || lower.ends_with("csrf-token")
 }
 
+fn is_sensitive_json_field_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    is_sensitive_header_or_cookie_name(&lower) || matches!(lower.as_str(), "csrf_token" | "csrf")
+}
+
 fn is_redacted_value(val: &str) -> bool {
     let trimmed = val.trim();
     trimmed.is_empty() || trimmed == "[REDACTED]" || trimmed.eq_ignore_ascii_case("%5BREDACTED%5D")
@@ -192,6 +197,7 @@ fn is_sensitive_query_param_name(name: &str) -> bool {
             | "refresh_token"
             | "code"
             | "state"
+            | "session_state"
             | "csrf"
             | "csrf_token"
             | "secret"
@@ -1034,8 +1040,10 @@ struct SecretScanner {
 impl SecretScanner {
     fn new() -> Self {
         Self {
-            jwt_re: Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
-                .expect("valid jwt regex"),
+            jwt_re: Regex::new(
+                r"(?:e|\\u0065|%65)(?:y|\\u0079|%79)(?:J|\\u004[aA]|%4[aA])[A-Za-z0-9_-]{8,}(?:\.|%2[eE])[A-Za-z0-9_-]{8,}(?:\.|%2[eE])[A-Za-z0-9_-]{8,}",
+            )
+            .expect("valid jwt regex"),
             plain_header_line_re: Regex::new(
                 r#"(?im)(?:^|[^A-Za-z0-9_-])(cookie|set-cookie|x-csrf-token)\s*:\s*([^\r\n]+)"#,
             )
@@ -1045,7 +1053,7 @@ impl SecretScanner {
             )
             .expect("valid plain auth line regex"),
             plain_url_query_secret_re: Regex::new(
-                r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=([^&#\s"',;})\r\n]+)"#,
+                r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=([^&#\s"',;})\r\n]+)"#,
             )
             .expect("valid plain url query secret regex"),
             raw_header_line_re: Regex::new(
@@ -1057,11 +1065,11 @@ impl SecretScanner {
             )
             .expect("valid raw auth line regex"),
             raw_url_query_secret_re: Regex::new(
-                r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)"#,
+                r#"(?i)[?&](token|access_token|id_token|refresh_token|code|state|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)"#,
             )
             .expect("valid raw url query secret regex"),
             json_kv_secret_re: Regex::new(
-                r#"(?i)"(cookie|set-cookie|authorization|proxy-authorization|x-csrf-token)"\s*:\s*"([^"]+)""#,
+                r#"(?i)\\?"(cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)\\?"\s*:\s*\\?"((?:[^\\"]|\\[^"\\])+)\\?""#,
             )
             .expect("valid json kv secret regex"),
         }
@@ -1124,6 +1132,21 @@ impl SecretScanner {
                 );
             }
         }
+
+        for cap in self.json_kv_secret_re.captures_iter(decoded) {
+            let cleaned = strip_auth_scheme_prefix(&cap[2]);
+            if !is_redacted_value(cleaned) {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("field:{}", cap[1].to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{}' field detected in JSON/HAR evidence artifact",
+                        &cap[1]
+                    ),
+                );
+            }
+        }
     }
 
     fn scan_json_value(
@@ -1136,7 +1159,7 @@ impl SecretScanner {
         match val {
             Value::Object(map) => {
                 for (k, v) in map {
-                    if is_sensitive_header_or_cookie_name(k) {
+                    if is_sensitive_json_field_name(k) {
                         match v {
                             Value::String(s) => {
                                 let cleaned = strip_auth_scheme_prefix(s);
@@ -1270,54 +1293,121 @@ fn scan_evidence_dirs_for_secrets(
 
     let mut visited_files = BTreeSet::new();
     for dir in scan_dirs {
-        for entry in WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
-            if !entry.file_type().is_file() {
+        for entry in WalkDir::new(dir) {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(err) => {
+                    errors.push(format!(
+                        "evidence verify: failed to traverse entry under '{}': {err}",
+                        rel_or_display(&ws.root, dir)
+                    ));
+                    continue;
+                }
+            };
+            let ft = entry.file_type();
+            if entry.path_is_symlink() || ft.is_symlink() {
+                let label = rel_or_display(&ws.root, entry.path());
+                if visited_files.insert(entry.path().to_path_buf()) {
+                    errors.push(format!(
+                        "{label}: symbolic links are forbidden inside evidence directories"
+                    ));
+                }
+                continue;
+            }
+            if !ft.is_file() {
                 continue;
             }
             let path = entry.into_path();
             if !visited_files.insert(path.clone()) {
                 continue;
             }
+            let label = rel_or_display(&ws.root, &path);
+            let bytes = match fs::read(&path) {
+                Ok(b) => b,
+                Err(e) => {
+                    let read_prefix = format!("{label}: failed to read evidence JSON:");
+                    if !errors
+                        .iter()
+                        .any(|existing| existing.starts_with(&read_prefix))
+                    {
+                        errors.push(format!(
+                            "{label}: failed to read evidence artifact bytes: {e}"
+                        ));
+                    }
+                    continue;
+                }
+            };
+
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if !matches!(
-                ext.as_str(),
-                "json" | "md" | "har" | "txt" | "log" | "html" | "yaml" | "yml"
-            ) {
-                continue;
-            }
-
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let label = rel_or_display(&ws.root, &path);
             let mut seen_keys = BTreeSet::new();
 
-            if matches!(ext.as_str(), "json" | "har") {
-                match serde_json::from_str::<Value>(&text) {
-                    Ok(json_val) => {
-                        if ext == "har" {
-                            scan_har_entries(&json_val, &label, &mut seen_keys, errors);
-                        }
-                        scanner.scan_json_value(&json_val, &label, &mut seen_keys, errors);
+            if ext == "png" {
+                if !bytes.starts_with(PNG_MAGIC) {
+                    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    let already_flagged_png = !file_name.is_empty()
+                        && errors.iter().any(|existing| {
+                            existing.contains(file_name)
+                                && existing.contains("is not a valid PNG file")
+                        });
+                    if !already_flagged_png {
+                        errors.push(format!(
+                            "{label}: '.png' file in evidence directory is not a valid PNG file"
+                        ));
                     }
-                    Err(e) => {
-                        let invalid_prefix = format!("{label}: invalid evidence JSON schema:");
-                        if !errors
-                            .iter()
-                            .any(|existing| existing.starts_with(&invalid_prefix))
-                        {
-                            errors
-                                .push(format!("{label}: malformed JSON in evidence artifact: {e}"));
-                        }
-                    }
+                    let lossy = String::from_utf8_lossy(&bytes);
+                    scanner.scan_raw_text(&lossy, &label, &mut seen_keys, errors);
                 }
+                continue;
             }
 
-            scanner.scan_raw_text(&text, &label, &mut seen_keys, errors);
+            if matches!(ext.as_str(), "json" | "har") {
+                match std::str::from_utf8(&bytes) {
+                    Ok(text) => {
+                        match serde_json::from_str::<Value>(text) {
+                            Ok(json_val) => {
+                                if ext == "har" {
+                                    scan_har_entries(&json_val, &label, &mut seen_keys, errors);
+                                }
+                                scanner.scan_json_value(&json_val, &label, &mut seen_keys, errors);
+                            }
+                            Err(e) => {
+                                let invalid_prefix =
+                                    format!("{label}: invalid evidence JSON schema:");
+                                if !errors
+                                    .iter()
+                                    .any(|existing| existing.starts_with(&invalid_prefix))
+                                {
+                                    errors.push(format!(
+                                        "{label}: malformed JSON in evidence artifact: {e}"
+                                    ));
+                                }
+                            }
+                        }
+                        scanner.scan_raw_text(text, &label, &mut seen_keys, errors);
+                    }
+                    Err(utf8_err) => {
+                        let read_prefix = format!("{label}: failed to read evidence JSON:");
+                        if !errors
+                            .iter()
+                            .any(|existing| existing.starts_with(&read_prefix))
+                        {
+                            errors.push(format!(
+                                "{label}: invalid UTF-8 in JSON/HAR evidence artifact: {utf8_err}"
+                            ));
+                        }
+                        let lossy = String::from_utf8_lossy(&bytes);
+                        scanner.scan_raw_text(&lossy, &label, &mut seen_keys, errors);
+                    }
+                }
+                continue;
+            }
+
+            let lossy = String::from_utf8_lossy(&bytes);
+            scanner.scan_raw_text(&lossy, &label, &mut seen_keys, errors);
         }
     }
 

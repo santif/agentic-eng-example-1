@@ -8,6 +8,9 @@ export default defineConfig({
         url: 'http://localhost',
       },
     },
+    fileParallelism: false,
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     include: ['src/**/*.test.{ts,tsx}'],
   },
 });

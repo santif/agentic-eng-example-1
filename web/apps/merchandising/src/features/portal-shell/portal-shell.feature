@@ -11,6 +11,7 @@ Feature: Merchandising portal access and workspace shell
       When the initial session check finishes
       Then the merchandising sign-in heading and Single Sign-On option are visible
       And the operator access token sign-in form is available
+      And no sign-in refusal alert is displayed
 
     Scenario: Non-merchandiser credential is refused with a clear role message
       Given an unauthenticated visitor is on the merchandising sign-in screen
@@ -44,10 +45,17 @@ Feature: Merchandising portal access and workspace shell
 
   Rule: Expired sessions and out-of-date session security tokens recover cleanly
 
-    Scenario: Expired active session returns the merchandiser to sign-in with a session expired notice
+    Scenario: Expired active session during catalogue filtering returns the merchandiser to sign-in
       Given an authenticated merchandiser is viewing the catalogue administration workspace
       And the active merchandising session has expired on the server
-      When the merchandiser filters or updates the product catalogue
+      When the merchandiser filters the product catalogue
+      Then the merchandising sign-in screen is restored
+      And an alert informs the merchandiser that the session expired and asks to sign in again
+
+    Scenario: Expired active session during a product price update returns the merchandiser to sign-in
+      Given an authenticated merchandiser is viewing the catalogue administration workspace
+      And the active merchandising session has expired on the server
+      When the merchandiser attempts to save a price update for a catalogue product
       Then the merchandising sign-in screen is restored
       And an alert informs the merchandiser that the session expired and asks to sign in again
 
