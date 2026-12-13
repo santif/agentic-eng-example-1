@@ -36,7 +36,10 @@ import {
   DispatchShipmentDialog,
   type CsrfResyncOutcome,
 } from '../dispatch-shipment/DispatchShipmentDialog.js';
-import { ShipmentList } from '../shipment-list/ShipmentList.js';
+import {
+  ShipmentList,
+  type CompletedCarrierMutation,
+} from '../shipment-list/ShipmentList.js';
 
 interface ControlledShipmentDialogState {
   readonly shipment: CarrierShipmentSummaryItem;
@@ -63,6 +66,8 @@ export function CarrierWorkspace({ apiClient }: CarrierWorkspaceProps) {
   const [signingOut, setSigningOut] = useState(false);
 
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [completedMutation, setCompletedMutation] =
+    useState<CompletedCarrierMutation | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [dispatchDialogState, setDispatchDialogState] =
     useState<ControlledShipmentDialogState | null>(null);
@@ -78,6 +83,7 @@ export function CarrierWorkspace({ apiClient }: CarrierWorkspaceProps) {
       setStatusNotice(null);
       setDispatchDialogState(null);
       setOutcomeDialogState(null);
+      setCompletedMutation(null);
       setAuthProblem(signInBanner);
       setSessionState('unauthenticated');
     },
@@ -204,9 +210,17 @@ export function CarrierWorkspace({ apiClient }: CarrierWorkspaceProps) {
     }
   }
 
-  async function handleShipmentMutated(announcement: string): Promise<void> {
+  async function handleShipmentMutated(
+    announcement: string,
+    orderNumber: string,
+    kind: 'dispatched' | 'outcome-recorded',
+  ): Promise<void> {
     setStatusNotice(announcement);
-    setRefreshVersion((prev) => prev + 1);
+    setRefreshVersion((prev) => {
+      const next = prev + 1;
+      setCompletedMutation({ orderNumber, kind, version: next });
+      return next;
+    });
     await queryClient.invalidateQueries({ queryKey: ['carrier-shipments'] });
   }
 
@@ -422,6 +436,7 @@ export function CarrierWorkspace({ apiClient }: CarrierWorkspaceProps) {
       <ShipmentList
         api={api}
         refreshVersion={refreshVersion}
+        completedMutation={completedMutation}
         onSessionExpired={handleSessionExpired}
         onSelectDispatchShipment={(shipment, triggerElement) =>
           setDispatchDialogState({ shipment, trigger: triggerElement ?? null })
@@ -438,8 +453,8 @@ export function CarrierWorkspace({ apiClient }: CarrierWorkspaceProps) {
         onClose={() => setDispatchDialogState(null)}
         onSessionExpired={handleSessionExpired}
         onCsrfRejected={handleCsrfRejected}
-        onDispatched={async (msg) => {
-          await handleShipmentMutated(msg);
+        onDispatched={async (msg, orderNumber) => {
+          await handleShipmentMutated(msg, orderNumber, 'dispatched');
         }}
       />
 
@@ -450,8 +465,8 @@ export function CarrierWorkspace({ apiClient }: CarrierWorkspaceProps) {
         onClose={() => setOutcomeDialogState(null)}
         onSessionExpired={handleSessionExpired}
         onCsrfRejected={handleCsrfRejected}
-        onOutcomeRecorded={async (msg) => {
-          await handleShipmentMutated(msg);
+        onOutcomeRecorded={async (msg, orderNumber) => {
+          await handleShipmentMutated(msg, orderNumber, 'outcome-recorded');
         }}
       />
     </AppShell>

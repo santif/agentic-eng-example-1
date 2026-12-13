@@ -1,5 +1,5 @@
 // @implements UC-005, BR-SHP-002, BR-SHP-003
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import {
   Badge,
@@ -30,6 +30,7 @@ import {
 export interface PickingListProps {
   readonly api: PickingApiClient;
   readonly refreshVersion: number;
+  readonly completedMutationVersion?: number;
   readonly onSelectRecordPicking: (
     shipment: PickingListShipmentItem,
     triggerElement?: HTMLElement | null,
@@ -40,9 +41,12 @@ export interface PickingListProps {
 export function PickingList({
   api,
   refreshVersion,
+  completedMutationVersion,
   onSelectRecordPicking,
   onSessionExpired,
 }: PickingListProps) {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const lastFocusedMutationVersionRef = useRef(0);
   const pickingListQuery = useQuery({
     queryKey: ['warehouse-picking-list', refreshVersion],
     queryFn: () => api.viewPickingList(),
@@ -61,20 +65,61 @@ export function PickingList({
     }
   }, [isAuthExpiredProblem, onSessionExpired]);
 
-  if (pickingListQuery.isLoading) {
-    return (
-      <section aria-label="Awaiting picking shipments" className="space-y-4">
+  useEffect(() => {
+    if (
+      completedMutationVersion === undefined ||
+      completedMutationVersion <= 0 ||
+      completedMutationVersion !== refreshVersion ||
+      lastFocusedMutationVersionRef.current === completedMutationVersion ||
+      pickingListQuery.isLoading ||
+      pickingListQuery.isFetching ||
+      !pickingListQuery.isSuccess
+    ) {
+      return;
+    }
+    lastFocusedMutationVersionRef.current = completedMutationVersion;
+    const root = sectionRef.current;
+    if (!root) {
+      return;
+    }
+    const buttons = Array.from(root.querySelectorAll('button'));
+    const firstPickBtn = buttons.find((btn) =>
+      (btn.getAttribute('aria-label') ?? '').startsWith('Record picking for '),
+    );
+    if (firstPickBtn) {
+      firstPickBtn.focus();
+      return;
+    }
+    const checkQueueAgainBtn = buttons.find(
+      (btn) => btn.textContent?.trim() === 'Check queue again',
+    );
+    if (checkQueueAgainBtn) {
+      checkQueueAgainBtn.focus();
+      return;
+    }
+    root.focus();
+  }, [
+    completedMutationVersion,
+    refreshVersion,
+    pickingListQuery.isLoading,
+    pickingListQuery.isFetching,
+    pickingListQuery.isSuccess,
+    shipments,
+  ]);
+
+  return (
+    <section
+      ref={sectionRef}
+      aria-label="Awaiting picking shipments"
+      tabIndex={-1}
+      className="space-y-4 focus:outline-none"
+    >
+      {pickingListQuery.isLoading ? (
         <div role="status" aria-label="Loading picking queue" className="space-y-4">
           <Skeleton className="h-44 w-full" />
           <Skeleton className="h-44 w-full" />
         </div>
-      </section>
-    );
-  }
-
-  if (queryProblem && !isAuthExpiredProblem) {
-    return (
-      <section aria-label="Awaiting picking shipments" className="space-y-4">
+      ) : queryProblem && !isAuthExpiredProblem ? (
         <ProblemBanner
           problem={queryProblem}
           heading="Unable to load picking queue"
@@ -82,13 +127,7 @@ export function PickingList({
             void pickingListQuery.refetch();
           }}
         />
-      </section>
-    );
-  }
-
-  if (shipments.length === 0) {
-    return (
-      <section aria-label="Awaiting picking shipments">
+      ) : shipments.length === 0 ? (
         <EmptyState
           icon={<ClipboardCheck className="h-6 w-6" aria-hidden="true" />}
           title="No shipments awaiting picking"
@@ -104,13 +143,9 @@ export function PickingList({
             </Button>
           }
         />
-      </section>
-    );
-  }
-
-  return (
-    <section aria-label="Awaiting picking shipments" className="space-y-4">
-      <div className="flex items-center justify-between text-sm text-muted-foreground">
+      ) : (
+        <>
+          <div className="flex items-center justify-between text-sm text-muted-foreground">
         <span>
           Showing <strong className="font-semibold text-foreground">{shipments.length}</strong>{' '}
           {shipments.length === 1 ? 'shipment' : 'shipments'} ready for warehouse picking
@@ -212,6 +247,8 @@ export function PickingList({
           </Card>
         ))}
       </div>
+        </>
+      )}
     </section>
   );
 }

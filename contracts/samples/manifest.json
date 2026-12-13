@@ -524,6 +524,18 @@
       "schema": "BffSessionResponse"
     },
     {
+      "file": "http/bff-session-picker-rotated.json",
+      "kind": "openapi",
+      "spec": "external/bff-session.openapi.yaml",
+      "schema": "BffSessionResponse"
+    },
+    {
+      "file": "http/bff-session-carrier-rotated.json",
+      "kind": "openapi",
+      "spec": "external/bff-session.openapi.yaml",
+      "schema": "BffSessionResponse"
+    },
+    {
       "file": "http/refusal-request-unreadable.json",
       "kind": "refusal"
     },
@@ -677,6 +689,14 @@
     },
     {
       "file": "http/refusal-delivery-timestamp-out-of-bounds.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-picking-result-invalid-line-not-covered.json",
+      "kind": "refusal"
+    },
+    {
+      "file": "http/refusal-shipment-not-awaiting-picking-picked.json",
       "kind": "refusal"
     }
   ]

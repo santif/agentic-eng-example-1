@@ -280,6 +280,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
       const dialog = await screen.findByRole('dialog', { name: 'Confirm archive action' });
       expect(dialog).toHaveClass(
         'max-h-[calc(100vh-2rem)]',
+        'supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]',
         'overflow-y-auto',
         'overscroll-contain',
       );
@@ -344,6 +345,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
       '-translate-x-1/2',
       '-translate-y-1/2',
       'max-h-[calc(100vh-2rem)]',
+      'supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]',
       'overflow-y-auto',
       'overscroll-contain',
       'max-w-2xl',

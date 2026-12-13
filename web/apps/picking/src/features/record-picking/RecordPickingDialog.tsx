@@ -59,6 +59,16 @@ function restoreControlledDialogFocus(
   }
 }
 
+function focusPickingWorkspaceLandmark(): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const landmark = document.querySelector<HTMLElement>(
+    'section[aria-label="Awaiting picking shipments"]',
+  );
+  landmark?.focus();
+}
+
 export interface RecordPickingDialogProps {
   readonly api: PickingApiClient;
   readonly shipment: PickingListShipmentItem | null;
@@ -88,9 +98,11 @@ export function RecordPickingDialog({
   const submissionEpochRef = useRef(0);
   const lastOrderNumberRef = useRef<string | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const closedAfterMutationSuccessRef = useRef(false);
 
   useEffect(() => {
     submissionEpochRef.current += 1;
+    closedAfterMutationSuccessRef.current = false;
     if (shipment) {
       lastOrderNumberRef.current = shipment.order_number;
       lastTriggerRef.current = returnFocusTo ?? null;
@@ -213,6 +225,7 @@ export function RecordPickingDialog({
         return;
       }
       idempotencyRef.current.markSettled();
+      closedAfterMutationSuccessRef.current = true;
       onClose();
       const outcomeMessage =
         confirmation.shipment_stage === 'unfulfillable'
@@ -282,6 +295,11 @@ export function RecordPickingDialog({
         className="max-w-2xl"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          if (closedAfterMutationSuccessRef.current) {
+            closedAfterMutationSuccessRef.current = false;
+            focusPickingWorkspaceLandmark();
+            return;
+          }
           const ord = lastOrderNumberRef.current;
           restoreControlledDialogFocus(
             lastTriggerRef.current,

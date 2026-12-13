@@ -51,12 +51,22 @@ export function restoreControlledDialogFocus(
   }
 }
 
+export function focusCarrierWorkspaceLandmark(): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const landmark = document.querySelector<HTMLElement>(
+    'section[aria-label="Carrier shipments explorer"]',
+  );
+  landmark?.focus();
+}
+
 export interface DispatchShipmentDialogProps {
   readonly api: CarrierApiClient;
   readonly shipment: CarrierShipmentSummaryItem | null;
   readonly returnFocusTo?: HTMLElement | null;
   readonly onClose: () => void;
-  readonly onDispatched: (announcement: string) => void | Promise<void>;
+  readonly onDispatched: (announcement: string, orderNumber: string) => void | Promise<void>;
   readonly onSessionExpired?: () => void | Promise<void>;
   readonly onCsrfRejected?: () => Promise<CsrfResyncOutcome>;
 }
@@ -80,9 +90,11 @@ export function DispatchShipmentDialog({
   const submissionEpochRef = useRef(0);
   const lastOrderNumberRef = useRef<string | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const closedAfterMutationSuccessRef = useRef(false);
 
   useEffect(() => {
     submissionEpochRef.current += 1;
+    closedAfterMutationSuccessRef.current = false;
     if (shipment) {
       lastOrderNumberRef.current = shipment.order_number;
       lastTriggerRef.current = returnFocusTo ?? null;
@@ -132,9 +144,11 @@ export function DispatchShipmentDialog({
       if (epoch !== submissionEpochRef.current) {
         return;
       }
+      closedAfterMutationSuccessRef.current = true;
       onClose();
       await onDispatched(
         `Dispatched ${confirmed.order_number} under tracking number ${confirmed.tracking_number}.`,
+        confirmed.order_number,
       );
     } catch (err) {
       if (epoch !== submissionEpochRef.current) {
@@ -193,6 +207,11 @@ export function DispatchShipmentDialog({
       <DialogContent
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          if (closedAfterMutationSuccessRef.current) {
+            closedAfterMutationSuccessRef.current = false;
+            focusCarrierWorkspaceLandmark();
+            return;
+          }
           const ord = lastOrderNumberRef.current;
           restoreControlledDialogFocus(
             lastTriggerRef.current,

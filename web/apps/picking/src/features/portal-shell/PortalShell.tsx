@@ -61,6 +61,7 @@ export function PickingWorkspace({ apiClient }: PickingWorkspaceProps) {
   const [signingOut, setSigningOut] = useState(false);
 
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [completedMutationVersion, setCompletedMutationVersion] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [pickingDialogState, setPickingDialogState] = useState<ControlledPickingDialogState | null>(
     null,
@@ -74,6 +75,7 @@ export function PickingWorkspace({ apiClient }: PickingWorkspaceProps) {
       setSession(null);
       setStatusNotice(null);
       setPickingDialogState(null);
+      setCompletedMutationVersion(0);
       setAuthProblem(signInBanner);
       setSessionState('unauthenticated');
     },
@@ -202,7 +204,11 @@ export function PickingWorkspace({ apiClient }: PickingWorkspaceProps) {
 
   async function handlePickingRecorded(announcement: string): Promise<void> {
     setStatusNotice(announcement);
-    setRefreshVersion((prev) => prev + 1);
+    setRefreshVersion((prev) => {
+      const next = prev + 1;
+      setCompletedMutationVersion(next);
+      return next;
+    });
     await queryClient.invalidateQueries({ queryKey: ['warehouse-picking-list'] });
   }
 
@@ -418,6 +424,7 @@ export function PickingWorkspace({ apiClient }: PickingWorkspaceProps) {
       <PickingList
         api={api}
         refreshVersion={refreshVersion}
+        completedMutationVersion={completedMutationVersion}
         onSessionExpired={handleSessionExpired}
         onSelectRecordPicking={(shipment, triggerElement) =>
           setPickingDialogState({ shipment, trigger: triggerElement ?? null })

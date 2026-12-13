@@ -38,6 +38,7 @@ import {
   type DeliveryOutcomeChoice,
 } from '../../lib/timestamps.js';
 import {
+  focusCarrierWorkspaceLandmark,
   restoreControlledDialogFocus,
   type CsrfResyncOutcome,
 } from '../dispatch-shipment/DispatchShipmentDialog.js';
@@ -47,7 +48,7 @@ export interface DeliveryOutcomeDialogProps {
   readonly shipment: CarrierShipmentSummaryItem | null;
   readonly returnFocusTo?: HTMLElement | null;
   readonly onClose: () => void;
-  readonly onOutcomeRecorded: (announcement: string) => void | Promise<void>;
+  readonly onOutcomeRecorded: (announcement: string, orderNumber: string) => void | Promise<void>;
   readonly onSessionExpired?: () => void | Promise<void>;
   readonly onCsrfRejected?: () => Promise<CsrfResyncOutcome>;
 }
@@ -64,26 +65,31 @@ export function DeliveryOutcomeDialog({
   const [outcomeChoice, setOutcomeChoice] = useState<DeliveryOutcomeChoice>('delivered');
   const [deliveredAtDraft, setDeliveredAtDraft] = useState('');
   const [deliveredAtError, setDeliveredAtError] = useState<string | null>(null);
-  const [failureReason, setFailureReason] = useState<DeliveryFailureReason>('recipient-absent');
+  const [failureReason, setFailureReason] = useState<DeliveryFailureReason | ''>('');
+  const [failureReasonError, setFailureReasonError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<PortalUiProblem | null>(null);
 
   const submissionEpochRef = useRef(0);
   const lastOrderNumberRef = useRef<string | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const closedAfterMutationSuccessRef = useRef(false);
 
   useEffect(() => {
     submissionEpochRef.current += 1;
+    closedAfterMutationSuccessRef.current = false;
     if (shipment) {
       lastOrderNumberRef.current = shipment.order_number;
       lastTriggerRef.current = returnFocusTo ?? null;
       setOutcomeChoice('delivered');
       setDeliveredAtDraft(formatUtcRfc3339Seconds());
-      setFailureReason('recipient-absent');
+      setFailureReason('');
     } else {
       setDeliveredAtDraft('');
+      setFailureReason('');
     }
     setDeliveredAtError(null);
+    setFailureReasonError(null);
     setProblem(null);
     setSubmitting(false);
     return () => {
@@ -108,18 +114,26 @@ export function DeliveryOutcomeDialog({
         return;
       }
       setDeliveredAtError(null);
+      setFailureReasonError(null);
       payload = {
         outcome: 'delivered',
         delivered_at: parsedDeliveredAt.value,
       };
     } else {
       setDeliveredAtError(null);
+      if (!failureReason) {
+        setFailureReasonError('Select a delivery failure reason before confirming.');
+        setProblem(null);
+        return;
+      }
+      setFailureReasonError(null);
       payload = {
         outcome: 'failed',
         failure_reason: failureReason,
       };
     }
 
+    const selectedFailureReason = failureReason;
     const epoch = ++submissionEpochRef.current;
     setSubmitting(true);
     setProblem(null);
@@ -128,12 +142,13 @@ export function DeliveryOutcomeDialog({
       if (epoch !== submissionEpochRef.current) {
         return;
       }
+      closedAfterMutationSuccessRef.current = true;
       onClose();
       const announcement =
         confirmed.shipment_stage === 'delivered'
           ? `Recorded delivered outcome for ${confirmed.order_number}.`
-          : `Recorded failed delivery for ${confirmed.order_number} (${formatFailureReasonLabel(failureReason)}).`;
-      await onOutcomeRecorded(announcement);
+          : `Recorded failed delivery for ${confirmed.order_number} (${formatFailureReasonLabel(selectedFailureReason || 'recipient-absent')}).`;
+      await onOutcomeRecorded(announcement, confirmed.order_number);
     } catch (err) {
       if (epoch !== submissionEpochRef.current) {
         return;
@@ -193,6 +208,11 @@ export function DeliveryOutcomeDialog({
       <DialogContent
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          if (closedAfterMutationSuccessRef.current) {
+            closedAfterMutationSuccessRef.current = false;
+            focusCarrierWorkspaceLandmark();
+            return;
+          }
           const ord = lastOrderNumberRef.current;
           restoreControlledDialogFocus(
             lastTriggerRef.current,
@@ -241,11 +261,16 @@ export function DeliveryOutcomeDialog({
                   onValueChange={(val) => {
                     setOutcomeChoice(val as DeliveryOutcomeChoice);
                     setDeliveredAtError(null);
+                    setFailureReasonError(null);
                     setProblem(null);
                   }}
                   disabled={submitting}
                 >
-                  <SelectTrigger id={controlProps.id}>
+                  <SelectTrigger
+                    id={controlProps.id}
+                    aria-describedby={controlProps['aria-describedby']}
+                    aria-invalid={controlProps['aria-invalid']}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -299,18 +324,24 @@ export function DeliveryOutcomeDialog({
               <FormField
                 label="Failure reason"
                 description="Parcel damaged or parcel lost triggers automatic customer refund resolution in Ordering."
+                error={failureReasonError ?? undefined}
               >
                 {(controlProps) => (
                   <Select
                     value={failureReason}
                     onValueChange={(val) => {
                       setFailureReason(val as DeliveryFailureReason);
+                      setFailureReasonError(null);
                       setProblem(null);
                     }}
                     disabled={submitting}
                   >
-                    <SelectTrigger id={controlProps.id}>
-                      <SelectValue />
+                    <SelectTrigger
+                      id={controlProps.id}
+                      aria-describedby={controlProps['aria-describedby']}
+                      aria-invalid={controlProps['aria-invalid']}
+                    >
+                      <SelectValue placeholder="Select failure reason..." />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="recipient-absent">Recipient absent</SelectItem>

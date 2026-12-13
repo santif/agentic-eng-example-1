@@ -83,6 +83,8 @@ const REFUSAL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'picking-conflict':
     'A different picking result has already been recorded for this shipment, so it is no longer awaiting picking.',
   'shipment-not-found': 'No shipment exists for the requested order number.',
+  'shipment-cancelled':
+    'This shipment was cancelled and is no longer awaiting picking. Return any gathered produce to warehouse stock.',
   'shipment-not-awaiting-picking':
     'This shipment is no longer awaiting picking. Return gathered items to stock if cancelled.',
   'order-cut-off-not-reached':

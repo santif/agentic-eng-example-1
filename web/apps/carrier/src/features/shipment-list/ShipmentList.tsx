@@ -1,5 +1,5 @@
 // @implements UC-017, BR-SHP-016, BR-SHP-017, BR-GEN-003, BR-GEN-004
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
 import {
   Badge,
@@ -36,9 +36,16 @@ import {
 
 type StageFilterChoice = 'all' | CarrierVisibleStage;
 
+export interface CompletedCarrierMutation {
+  readonly orderNumber: string;
+  readonly kind: 'dispatched' | 'outcome-recorded';
+  readonly version: number;
+}
+
 export interface ShipmentListProps {
   readonly api: CarrierApiClient;
   readonly refreshVersion: number;
+  readonly completedMutation?: CompletedCarrierMutation | null;
   readonly onSelectDispatchShipment: (
     shipment: CarrierShipmentSummaryItem,
     triggerElement?: HTMLElement | null,
@@ -53,10 +60,13 @@ export interface ShipmentListProps {
 export function ShipmentList({
   api,
   refreshVersion,
+  completedMutation,
   onSelectDispatchShipment,
   onSelectRecordOutcome,
   onSessionExpired,
 }: ShipmentListProps) {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const lastFocusedMutationVersionRef = useRef(0);
   const [searchDraft, setSearchDraft] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [dateDraft, setDateDraft] = useState('');
@@ -100,9 +110,7 @@ export function ShipmentList({
 
   const hasActiveFilters =
     appliedQuery.length > 0 ||
-    searchDraft.trim().length > 0 ||
     appliedDeliveryDate !== undefined ||
-    dateDraft.trim().length > 0 ||
     stageFilter !== 'all' ||
     sortOrder !== 'delivery_date_asc';
 
@@ -261,8 +269,69 @@ export function ShipmentList({
     }
   }, [isAuthExpiredProblem, onSessionExpired]);
 
+  useEffect(() => {
+    if (
+      !completedMutation ||
+      completedMutation.version <= 0 ||
+      completedMutation.version !== refreshVersion ||
+      lastFocusedMutationVersionRef.current === completedMutation.version ||
+      shipmentsQuery.isLoading ||
+      shipmentsQuery.isFetching ||
+      !shipmentsQuery.isSuccess
+    ) {
+      return;
+    }
+    lastFocusedMutationVersionRef.current = completedMutation.version;
+    const root = sectionRef.current;
+    if (!root) {
+      return;
+    }
+    const buttons = Array.from(root.querySelectorAll('button'));
+    if (completedMutation.kind === 'dispatched') {
+      const targetOutcomeLabel = `Record outcome for ${completedMutation.orderNumber}`;
+      const sameOrderOutcomeBtn = buttons.find(
+        (btn) => btn.getAttribute('aria-label') === targetOutcomeLabel,
+      );
+      if (sameOrderOutcomeBtn) {
+        sameOrderOutcomeBtn.focus();
+        return;
+      }
+    }
+    const firstRowActionBtn = buttons.find((btn) => {
+      const label = btn.getAttribute('aria-label') ?? '';
+      return (
+        label.startsWith('Dispatch shipment for ') ||
+        label.startsWith('Record outcome for ')
+      );
+    });
+    if (firstRowActionBtn) {
+      firstRowActionBtn.focus();
+      return;
+    }
+    const clearFiltersBtn = buttons.find(
+      (btn) => btn.textContent?.trim() === 'Clear filters',
+    );
+    if (clearFiltersBtn) {
+      clearFiltersBtn.focus();
+      return;
+    }
+    root.focus();
+  }, [
+    completedMutation,
+    refreshVersion,
+    shipmentsQuery.isLoading,
+    shipmentsQuery.isFetching,
+    shipmentsQuery.isSuccess,
+    rows,
+  ]);
+
   return (
-    <section aria-label="Carrier shipments explorer" className="flex flex-col gap-4">
+    <section
+      ref={sectionRef}
+      aria-label="Carrier shipments explorer"
+      tabIndex={-1}
+      className="flex flex-col gap-4 focus:outline-none"
+    >
       <div className="grid grid-cols-1 gap-3 rounded-surface border border-border bg-surface p-4 shadow-surface lg:grid-cols-12">
         <form
           onSubmit={handleFilterSubmit}
@@ -325,7 +394,11 @@ export function ShipmentList({
                 resetToFirstPage();
               }}
             >
-              <SelectTrigger id={controlProps.id}>
+              <SelectTrigger
+                id={controlProps.id}
+                aria-describedby={controlProps['aria-describedby']}
+                aria-invalid={controlProps['aria-invalid']}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -348,7 +421,11 @@ export function ShipmentList({
                 resetToFirstPage();
               }}
             >
-              <SelectTrigger id={controlProps.id}>
+              <SelectTrigger
+                id={controlProps.id}
+                aria-describedby={controlProps['aria-describedby']}
+                aria-invalid={controlProps['aria-invalid']}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -368,7 +445,11 @@ export function ShipmentList({
                 resetToFirstPage();
               }}
             >
-              <SelectTrigger id={controlProps.id}>
+              <SelectTrigger
+                id={controlProps.id}
+                aria-describedby={controlProps['aria-describedby']}
+                aria-invalid={controlProps['aria-invalid']}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

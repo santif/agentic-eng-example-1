@@ -711,7 +711,7 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       expect(failAssertRes.evidence.scenarios[0]!.steps[2]!.status).toBe('FAIL');
       expect(failAssertRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
         kind: 'expectElementCount',
-        expected: 5,
+        expected: { role: 'listitem', name: null, exact: false, count: 5 },
         observed: 1,
         passed: false,
       });
@@ -915,7 +915,24 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       expect(delayedZeroCountRes.evidence.status).toBe('FAIL');
       expect(delayedZeroCountRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
         kind: 'expectElementCount',
-        expected: 0,
+        expected: { role: 'listitem', name: null, exact: false, count: 0 },
+        observed: 1,
+        passed: false,
+      });
+
+      const namedCountRes = await failAssertSession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text.includes('heading')) {
+          await ctx.expectElementCount('listitem', 2, { name: 'REC-1', exact: true });
+        }
+      });
+      expect(namedCountRes.evidence.status).toBe('FAIL');
+      expect(namedCountRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
+        kind: 'expectElementCount',
+        expected: { role: 'listitem', name: 'REC-1', exact: true, count: 2 },
         observed: 1,
         passed: false,
       });
@@ -1069,6 +1086,30 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         'token=raw_form_tok&csrf_token=raw_form_csrf\ncode=raw_form_code&state=raw_form_state',
       ),
     ).toBe('token=[REDACTED]&csrf_token=[REDACTED]\ncode=[REDACTED]&state=[REDACTED]');
+    expect(redactSensitiveText('{"x":"session=raw_quoted_sess","y":"code=raw_qcode&state=raw_qstate"}')).toBe(
+      '{"x":"session=[REDACTED]","y":"code=[REDACTED]&state=[REDACTED]"}',
+    );
+    const rawMultipart = [
+      '------FormBoundary99',
+      'Content-Disposition: form-data; name="csrf_token"',
+      '',
+      'raw_multipart_csrf_secret',
+      '------FormBoundary99',
+      'Content-Disposition: form-data; name="title"',
+      '',
+      'Safe public title',
+      '------FormBoundary99',
+      'Content-Disposition: form-data; name="password"',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'raw_multipart_pw_secret',
+      '------FormBoundary99--',
+    ].join('\r\n');
+    const scrubbedMultipart = redactSensitiveText(rawMultipart);
+    expect(scrubbedMultipart).not.toContain('raw_multipart_csrf_secret');
+    expect(scrubbedMultipart).not.toContain('raw_multipart_pw_secret');
+    expect(scrubbedMultipart).toContain('Safe public title');
+    expect(redactSensitiveText(scrubbedMultipart)).toBe(scrubbedMultipart);
 
     expect(
       redactSensitiveText(
@@ -1109,15 +1150,27 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
             response: {
               headers: [{ name: 'Set-Cookie', value: 'bff_session=resp_sec; HttpOnly' }],
               cookies: [{ name: 'bff_session', value: 'resp_cookie_sec' }],
-              content: {
-                mimeType: 'application/json',
-                text: `{"dump":"\\n${sampleJwt}\\nAuthorization: Bearer resp_bearer"}`,
+                content: {
+                  mimeType: 'application/json',
+                  text: `{"dump":"\\n${sampleJwt}\\nAuthorization: Bearer resp_bearer","embedded":"session=resp_quoted_sess"}`,
+                },
               },
             },
-          },
-        ],
-      },
-    });
+            {
+              request: {
+                url: 'http://127.0.0.1:4173/upload',
+                headers: [],
+                cookies: [],
+                postData: {
+                  mimeType: 'multipart/form-data; boundary=----FormBoundary99',
+                  text: rawMultipart,
+                },
+              },
+              response: { headers: [], cookies: [] },
+            },
+          ],
+        },
+      });
     const serializedHar = JSON.stringify(redactedHar);
     expect(serializedHar).not.toContain('eyJhbGci');
     expect(serializedHar).not.toContain('url_sec');
@@ -1131,5 +1184,9 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
     expect(serializedHar).not.toContain('resp_sec');
     expect(serializedHar).not.toContain('resp_cookie_sec');
     expect(serializedHar).not.toContain('resp_bearer');
+    expect(serializedHar).not.toContain('resp_quoted_sess');
+    expect(serializedHar).not.toContain('raw_multipart_csrf_secret');
+    expect(serializedHar).not.toContain('raw_multipart_pw_secret');
+    expect(serializedHar).toContain('Safe public title');
   });
 });

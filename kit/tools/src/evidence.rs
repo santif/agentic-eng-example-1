@@ -1037,6 +1037,8 @@ struct SecretScanner {
     raw_url_query_secret_re: Regex,
     raw_form_leading_secret_re: Regex,
     json_kv_secret_re: Regex,
+    plain_multipart_header_re: Regex,
+    escaped_multipart_header_re: Regex,
 }
 
 impl SecretScanner {
@@ -1082,6 +1084,91 @@ impl SecretScanner {
                 r#"(?i)\\?"(cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)\\?"\s*:\s*\\?"((?:[^\\"]|\\[^"\\])+)\\?""#,
             )
             .expect("valid json kv secret regex"),
+            plain_multipart_header_re: Regex::new(
+                r#"(?im)content-disposition\s*:\s*form-data\s*;[^\r\n]*?\bname\s*=\s*\\?["']?(access_token|id_token|refresh_token|token|session_state|session_id|session|x-csrf-token|csrf_token|csrf|proxy-authorization|authorization|api_key|apikey|signature|sig|password|secret|cookie|code|state)(?:\\?["']|[;\s\r\n])[^\r\n]*\r?\n(?:[A-Za-z0-9_-]+\s*:[^\r\n]*\r?\n)*\r?\n"#,
+            )
+            .expect("valid plain multipart header regex"),
+            escaped_multipart_header_re: Regex::new(
+                r#"(?i)content-disposition\s*:\s*form-data\s*;(?:[^\\\r\n]|\\["'])*?\bname\s*=\s*(?:\\"|["'])?(access_token|id_token|refresh_token|token|session_state|session_id|session|x-csrf-token|csrf_token|csrf|proxy-authorization|authorization|api_key|apikey|signature|sig|password|secret|cookie|code|state)(?:\\"|["';\s]|\\r|\\n)(?:[^\\\r\n]|\\["'])*(?:\\r\\n|\\n)(?:[A-Za-z0-9_-]+\s*:(?:[^\\\r\n]|\\["'])*(?:\\r\\n|\\n))*(?:\\r\\n|\\n)"#,
+            )
+            .expect("valid escaped multipart header regex"),
+        }
+    }
+
+    fn scan_multipart_parts(
+        &self,
+        text: &str,
+        label: &str,
+        seen_keys: &mut BTreeSet<String>,
+        errors: &mut Vec<String>,
+    ) {
+        for cap in self.plain_multipart_header_re.captures_iter(text) {
+            let Some(whole) = cap.get(0) else {
+                continue;
+            };
+            let field_name = &cap[1];
+            let tail = &text[whole.end()..];
+            let mut has_unredacted_line = false;
+            for line in tail.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("--") {
+                    break;
+                }
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let cleaned = strip_auth_scheme_prefix(trimmed);
+                if !is_redacted_value(cleaned) {
+                    has_unredacted_line = true;
+                    break;
+                }
+            }
+            if has_unredacted_line {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("multipart:{}", field_name.to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{field_name}' multipart form-data field detected in evidence artifact"
+                    ),
+                );
+            }
+        }
+
+        for cap in self.escaped_multipart_header_re.captures_iter(text) {
+            let Some(whole) = cap.get(0) else {
+                continue;
+            };
+            let field_name = &cap[1];
+            let tail = &text[whole.end()..];
+            let end_quote = tail.find('"').unwrap_or(tail.len());
+            let bounded = &tail[..end_quote];
+            let normalized = bounded.replace("\\r\\n", "\n").replace("\\n", "\n");
+            let mut has_unredacted_line = false;
+            for line in normalized.lines() {
+                let trimmed = line.trim().trim_end_matches('\\').trim();
+                if trimmed.starts_with("--") {
+                    break;
+                }
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let cleaned = strip_auth_scheme_prefix(trimmed);
+                if !is_redacted_value(cleaned) {
+                    has_unredacted_line = true;
+                    break;
+                }
+            }
+            if has_unredacted_line {
+                record_secret_finding(
+                    seen_keys,
+                    errors,
+                    format!("multipart:{}", field_name.to_ascii_lowercase()),
+                    format!(
+                        "{label}: unredacted '{field_name}' multipart form-data field detected in evidence artifact"
+                    ),
+                );
+            }
         }
     }
 
@@ -1177,6 +1264,8 @@ impl SecretScanner {
                 );
             }
         }
+
+        self.scan_multipart_parts(decoded, label, seen_keys, errors);
     }
 
     fn scan_json_value(
@@ -1331,6 +1420,8 @@ impl SecretScanner {
                 );
             }
         }
+
+        self.scan_multipart_parts(text, label, seen_keys, errors);
     }
 }
 

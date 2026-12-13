@@ -1665,14 +1665,14 @@ fn verify_internal_http_samples() -> Vec<String> {
         ts("2026-03-05T08:16:00Z"),
     )
     .unwrap();
+    let dispatch_confirmation = shipping_application::use_cases::DispatchConfirmation {
+        order_number: dispatched_o1002.order_number.clone(),
+        carrier_id: "CARR-1".to_owned(),
+        tracking_number: disp_req_dto.tracking_number.clone(),
+        handed_over_at: ts(&disp_req_dto.handed_over_at),
+    };
     assert_eq!(
-        serde_json::to_value(DispatchConfirmationResponse {
-            order_number: dispatched_o1002.order_number.clone(),
-            carrier_id: "CARR-1".to_owned(),
-            tracking_number: disp_req_dto.tracking_number.clone(),
-            handed_over_at: disp_req_dto.handed_over_at.clone(),
-        })
-        .unwrap(),
+        serde_json::to_value(DispatchConfirmationResponse::from(dispatch_confirmation)).unwrap(),
         read_sample(f_disp_conf).1
     );
     let f_carr_after_disp = "http/shipping-carrier-shipments-after-dispatch.json";
@@ -1955,6 +1955,36 @@ async fn verify_bff_session_http_samples() -> Vec<String> {
                     ("role".to_owned(), "carrier".to_owned()),
                 ]),
                 csrf_token: "csrf-carrier-01".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+        (
+            "picking-bff",
+            "http/bff-session-picker-rotated.json",
+            edgekit::bff::SessionRecord {
+                sub: "P-1".to_owned(),
+                role: "picker".to_owned(),
+                email: None,
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "P-1".to_owned()),
+                    ("role".to_owned(), "picker".to_owned()),
+                ]),
+                csrf_token: "csrf-picker-rotated-02".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+        (
+            "carrier-bff",
+            "http/bff-session-carrier-rotated.json",
+            edgekit::bff::SessionRecord {
+                sub: "CARR-1".to_owned(),
+                role: "carrier".to_owned(),
+                email: None,
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "CARR-1".to_owned()),
+                    ("role".to_owned(), "carrier".to_owned()),
+                ]),
+                csrf_token: "csrf-carrier-rotated-02".to_owned(),
                 expires_at_epoch_secs: exp_epoch,
             },
         ),
@@ -2867,6 +2897,22 @@ async fn verify_refusal_samples() -> Vec<String> {
                     latest: ts("2026-03-04T12:00:00Z"),
                 },
             )),
+        ),
+        (
+            "http/refusal-picking-result-invalid-line-not-covered.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::PickingResultInvalid(vec![PickingViolation::LineNotCovered(
+                    "APPL-GALA".to_owned(),
+                )]),
+            ))),
+        ),
+        (
+            "http/refusal-shipment-not-awaiting-picking-picked.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::ShipmentNotAwaitingPicking("picked"),
+            ))),
         ),
     ];
 
