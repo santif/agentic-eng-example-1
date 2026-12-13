@@ -1,4 +1,10 @@
-import { forwardRef, type ComponentPropsWithoutRef, type ElementRef } from 'react';
+import {
+  forwardRef,
+  useLayoutEffect,
+  useRef,
+  type ComponentPropsWithoutRef,
+  type ElementRef,
+} from 'react';
 
 import { useDesignSystem } from '@kit/design-systems';
 import * as SelectPrimitive from '@radix-ui/react-select';
@@ -30,32 +36,155 @@ export const SelectTrigger = forwardRef<
 ));
 SelectTrigger.displayName = SelectPrimitive.Trigger.displayName;
 
+function SelectOpenAccessibilityGuard({ regionLabel }: { readonly regionLabel: string }) {
+  const probeRef = useRef<HTMLSpanElement | null>(null);
+
+  useLayoutEffect(() => {
+    const probeEl = probeRef.current;
+    // When closed, Radix portals children into an unattached DocumentFragment (`isConnected === false`).
+    // Only activate document-level accessibility guards when SelectContentImpl is mounted in the live DOM.
+    if (!probeEl || !probeEl.isConnected) {
+      return undefined;
+    }
+
+    const contentEl = probeEl.closest<HTMLElement>('[role="listbox"]') ?? probeEl;
+    const doc = contentEl.ownerDocument;
+    const hasModalDialog =
+      doc.querySelector(
+        'dialog[open], [role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"])',
+      ) !== null;
+
+    const excludedMains: HTMLElement[] = [];
+    if (!hasModalDialog) {
+      for (const mainEl of Array.from(doc.querySelectorAll<HTMLElement>('main, [role="main"]'))) {
+        if (!mainEl.hasAttribute('data-radix-aria-hidden-exclude')) {
+          mainEl.setAttribute('data-radix-aria-hidden-exclude', '');
+          excludedMains.push(mainEl);
+          mainEl.dispatchEvent(
+            new Event('radix-aria-hidden-exclude-mount', {
+              bubbles: true,
+              composed: true,
+            }),
+          );
+        }
+      }
+    }
+
+    let landmarkWrapper: HTMLElement | null = null;
+    if (
+      !contentEl.closest(
+        '[role="dialog"], [role="alertdialog"], main, [role="main"], [role="region"]',
+      )
+    ) {
+      const wrapper = contentEl.parentElement;
+      if (wrapper && !wrapper.hasAttribute('role')) {
+        wrapper.setAttribute('role', 'region');
+        wrapper.setAttribute('aria-label', regionLabel);
+        landmarkWrapper = wrapper;
+      }
+    }
+
+    const managedInertNodes = new Set<HTMLElement>();
+    const syncInertWithAriaHidden = () => {
+      for (const node of Array.from(managedInertNodes)) {
+        if (node.getAttribute('data-aria-hidden') !== 'true') {
+          node.inert = false;
+          node.removeAttribute('inert');
+          managedInertNodes.delete(node);
+        }
+      }
+      for (const el of Array.from(
+        doc.body.querySelectorAll<HTMLElement>('[data-aria-hidden="true"]'),
+      )) {
+        if (el === contentEl || el.contains(contentEl)) {
+          continue;
+        }
+        if (!el.inert) {
+          el.inert = true;
+          managedInertNodes.add(el);
+        }
+      }
+    };
+
+    syncInertWithAriaHidden();
+    const observer = new MutationObserver(() => {
+      syncInertWithAriaHidden();
+    });
+    observer.observe(doc.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['data-aria-hidden', 'aria-hidden'],
+    });
+
+    return () => {
+      observer.disconnect();
+      for (const node of managedInertNodes) {
+        node.inert = false;
+        node.removeAttribute('inert');
+      }
+      managedInertNodes.clear();
+
+      if (landmarkWrapper) {
+        landmarkWrapper.removeAttribute('role');
+        landmarkWrapper.removeAttribute('aria-label');
+      }
+
+      for (const mainEl of excludedMains) {
+        mainEl.removeAttribute('data-radix-aria-hidden-exclude');
+        mainEl.dispatchEvent(
+          new Event('radix-aria-hidden-exclude-unmount', {
+            bubbles: true,
+            composed: true,
+          }),
+        );
+      }
+    };
+  }, [regionLabel]);
+
+  return <span ref={probeRef} hidden aria-hidden="true" style={{ display: 'none' }} />;
+}
+
 export interface SelectContentProps
   extends ComponentPropsWithoutRef<typeof SelectPrimitive.Content> {
   readonly container?: HTMLElement | null;
+  readonly regionLabel?: string;
 }
 
 export const SelectContent = forwardRef<
   ElementRef<typeof SelectPrimitive.Content>,
   SelectContentProps
->(({ className, children, position = 'popper', container, ...props }, ref) => {
-  const { portalContainer } = useDesignSystem();
-  return (
-    <SelectPrimitive.Portal container={container ?? portalContainer ?? undefined}>
-      <SelectPrimitive.Content
-        ref={ref}
-        position={position}
-        className={cn(
-          'relative z-50 min-w-[8rem] overflow-hidden rounded-surface border border-border bg-surface-raised text-surface-raised-foreground shadow-raised',
-          className,
-        )}
-        {...props}
-      >
-        <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
-      </SelectPrimitive.Content>
-    </SelectPrimitive.Portal>
-  );
-});
+>(
+  (
+    {
+      className,
+      children,
+      position = 'popper',
+      container,
+      regionLabel = 'Popup options',
+      ...props
+    },
+    ref,
+  ) => {
+    const { portalContainer } = useDesignSystem();
+    return (
+      <SelectPrimitive.Portal container={container ?? portalContainer ?? undefined}>
+        <SelectPrimitive.Content
+          ref={ref}
+          position={position}
+          className={cn(
+            'relative z-50 min-w-[8rem] overflow-hidden rounded-surface border border-border bg-surface-raised text-surface-raised-foreground shadow-raised',
+            className,
+          )}
+          {...props}
+        >
+          <SelectOpenAccessibilityGuard regionLabel={regionLabel} />
+          <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    );
+  },
+);
 SelectContent.displayName = SelectPrimitive.Content.displayName;
 
 export const SelectLabel = forwardRef<
