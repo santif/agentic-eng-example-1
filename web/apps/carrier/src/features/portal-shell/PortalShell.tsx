@@ -1,5 +1,5 @@
 // @implements UC-017, ADR-0013, ADR-0014, FR-GEN-001
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
 import { useDesignSystem } from '@kit/design-systems';
 import { isProblemError, normalizeProblemPayload } from '@kit/http';
@@ -65,6 +65,7 @@ export function CarrierWorkspace({ apiClient }: CarrierWorkspaceProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
+  const refreshVersionRef = useRef(0);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [completedMutation, setCompletedMutation] =
     useState<CompletedCarrierMutation | null>(null);
@@ -216,16 +217,17 @@ export function CarrierWorkspace({ apiClient }: CarrierWorkspaceProps) {
     kind: 'dispatched' | 'outcome-recorded',
   ): Promise<void> {
     setStatusNotice(announcement);
-    setRefreshVersion((prev) => {
-      const next = prev + 1;
-      setCompletedMutation({ orderNumber, kind, version: next });
-      return next;
-    });
+    const next = refreshVersionRef.current + 1;
+    refreshVersionRef.current = next;
+    setRefreshVersion(next);
+    setCompletedMutation({ orderNumber, kind, version: next });
     await queryClient.invalidateQueries({ queryKey: ['carrier-shipments'] });
   }
 
   function handleRefreshShipments(): void {
-    setRefreshVersion((prev) => prev + 1);
+    const next = refreshVersionRef.current + 1;
+    refreshVersionRef.current = next;
+    setRefreshVersion(next);
   }
 
   const nextThemeMode = resolvedMode === 'dark' ? 'light' : 'dark';

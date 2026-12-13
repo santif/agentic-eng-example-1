@@ -778,7 +778,10 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           await ctx.expectTextVisible('reloaded:true');
         } else if (ctx.step.text === '2 queue rows are listed in order') {
           await ctx.expectElementCount('listitem', 2);
-          await ctx.expectOrderedTexts('listitem', ['REC-1', 'REC-2']);
+          await ctx.expectOrderedTexts('listitem', ['REC-1', 'REC-2'], {
+            name: /REC/,
+            exact: false,
+          });
         }
       };
 
@@ -815,8 +818,19 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       );
       expect(passRes.evidence.scenarios[0]!.steps[1]!.actions).toContain('reload()');
       expect(passRes.evidence.scenarios[0]!.steps[2]!.actions).toEqual([]);
+      expect(passRes.evidence.scenarios[0]!.steps[3]!.assertions[1]).toMatchObject({
+        kind: 'expectOrderedTexts',
+        expected: {
+          role: 'listitem',
+          name: '/REC/',
+          exact: false,
+          texts: ['REC-1', 'REC-2'],
+        },
+        observed: ['REC-1', 'REC-2'],
+        passed: true,
+      });
 
-      // LC: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
+      // LC + L2: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
       expect(() =>
         assertPureGherkinHttpProse(
           'Feature: F\n  Scenario: S\n    Then the server responds with 422 because the amount is invalid\n',
@@ -831,7 +845,25 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       ).toThrow(/returns 503/i);
       expect(() =>
         assertPureGherkinHttpProse(
-          'Feature: F\n  Scenario: S\n    When the requester returns 300 with a receipt\n    Then the directory search returns 200 records\n',
+          'Feature: F\n  Scenario: S\n    Then error 422 with a message appears\n',
+          'probe.feature',
+        ),
+      ).toThrow(/error 422/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    Then the server says 503\n',
+          'probe.feature',
+        ),
+      ).toThrow(/says 503/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    Then service unavailable 503 appears\n',
+          'probe.feature',
+        ),
+      ).toThrow(/service unavailable 503/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    When the requester returns 300 with a receipt\n    And the line fails 500 to 550 grams tolerance\n    And the coordinator answers 500 to the supplier\n    Then the directory search returns 200 records\n',
           'probe.feature',
         ),
       ).not.toThrow();

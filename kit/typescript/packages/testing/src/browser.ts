@@ -1748,10 +1748,15 @@ export function createBrowserVerificationSession(
                       : await pollAssertion(evaluateOrdered);
                   recordAndEnforceAssertion(
                     'expectOrderedTexts',
-                    expectedArr,
+                    {
+                      role,
+                      name: queryOpts?.name !== undefined ? String(queryOpts.name) : null,
+                      exact: queryOpts?.exact ?? false,
+                      texts: expectedArr,
+                    },
                     observed,
                     passed,
-                    `Expected ordered texts ${JSON.stringify(expectedArr)}, observed ${JSON.stringify(observed)}.`,
+                    `Expected ordered texts ${JSON.stringify(expectedArr)} for "${formatQueryTarget(role, queryOpts)}", observed ${JSON.stringify(observed)}.`,
                   );
                 },
                 async expectPathname(expectedPathname: string | RegExp): Promise<void> {

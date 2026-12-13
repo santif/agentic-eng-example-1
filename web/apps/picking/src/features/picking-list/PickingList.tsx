@@ -72,16 +72,23 @@ export function PickingList({
       completedMutationVersion !== refreshVersion ||
       lastFocusedMutationVersionRef.current === completedMutationVersion ||
       pickingListQuery.isLoading ||
-      pickingListQuery.isFetching ||
-      !pickingListQuery.isSuccess
+      pickingListQuery.isFetching
     ) {
       return;
     }
-    lastFocusedMutationVersionRef.current = completedMutationVersion;
     const root = sectionRef.current;
     if (!root) {
       return;
     }
+    if (pickingListQuery.isError && !isAuthExpiredProblem) {
+      lastFocusedMutationVersionRef.current = completedMutationVersion;
+      root.focus();
+      return;
+    }
+    if (!pickingListQuery.isSuccess) {
+      return;
+    }
+    lastFocusedMutationVersionRef.current = completedMutationVersion;
     const buttons = Array.from(root.querySelectorAll('button'));
     const firstPickBtn = buttons.find((btn) =>
       (btn.getAttribute('aria-label') ?? '').startsWith('Record picking for '),
@@ -104,6 +111,8 @@ export function PickingList({
     pickingListQuery.isLoading,
     pickingListQuery.isFetching,
     pickingListQuery.isSuccess,
+    pickingListQuery.isError,
+    isAuthExpiredProblem,
     shipments,
   ]);
 

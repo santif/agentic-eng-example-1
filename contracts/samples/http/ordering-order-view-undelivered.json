@@ -1,0 +1,70 @@
+{
+  "order_number": "O-1004",
+  "stage": "undelivered",
+  "delivery_date": "2026-03-03",
+  "delivery_address": {
+    "recipient_name": "Ada Lovelace",
+    "street_and_number": "12 High St",
+    "city": "London",
+    "postcode": "SW1A 1AA"
+  },
+  "order_cut_off": "2026-03-02T20:00:00Z",
+  "can_be_cancelled": false,
+  "lines": [
+    {
+      "product_code": "OIL-OLIV-1L",
+      "product_name": "Olive oil, 1 litre",
+      "requested_quantity": {
+        "pieces": 2
+      },
+      "agreed_price_cents": 890,
+      "estimated_amount_cents": 1780,
+      "picked_quantity": {
+        "pieces": 2
+      },
+      "final_amount_cents": 1780
+    }
+  ],
+  "totals": {
+    "delivery_fee_cents": 490,
+    "estimated_total_cents": 2270,
+    "maximum_total_cents": 2270,
+    "final_total_cents": 2270
+  },
+  "payment": {
+    "status": "captured",
+    "authorized_cents": 2270,
+    "captured_cents": 2270,
+    "released_cents": 0,
+    "refunded_cents": 2270
+  },
+  "shipment": {
+    "carrier_id": "C-1",
+    "tracking_number": "TRACK-44",
+    "outcome": "failed",
+    "failure_reason": "parcel-lost"
+  },
+  "refunds": [
+    {
+      "reference": "REF-LOST-1",
+      "amount_cents": 2270,
+      "cause": "delivery-refund",
+      "stage": "paid"
+    }
+  ],
+  "history": [
+    {
+      "event": "Order Placed",
+      "occurred_at": "2026-03-01T10:00:00Z"
+    },
+    {
+      "event": "Delivery Failed",
+      "occurred_at": "2026-03-03T14:00:00Z"
+    },
+    {
+      "event": "Payment Refunded",
+      "occurred_at": "2026-03-03T14:00:02Z"
+    }
+  ],
+  "latest_event_at": "2026-03-03T14:00:02Z"
+}

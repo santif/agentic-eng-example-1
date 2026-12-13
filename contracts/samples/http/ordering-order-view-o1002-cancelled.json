@@ -1,0 +1,64 @@
+{
+  "order_number": "O-1002",
+  "stage": "cancelled",
+  "cancellation_reason": "customer-request",
+  "delivery_date": "2026-03-05",
+  "delivery_address": {
+    "recipient_name": "Ada Lovelace",
+    "street_and_number": "12 High St",
+    "city": "London",
+    "postcode": "SW1A 1AA"
+  },
+  "order_cut_off": "2026-03-04T20:00:00Z",
+  "can_be_cancelled": false,
+  "lines": [
+    {
+      "product_code": "PEAR-CONF",
+      "product_name": "Conference pears",
+      "requested_quantity": {
+        "grams": 500
+      },
+      "agreed_price_cents": 201,
+      "estimated_amount_cents": 101
+    },
+    {
+      "product_code": "APPL-GALA",
+      "product_name": "Gala apples",
+      "requested_quantity": {
+        "grams": 500
+      },
+      "agreed_price_cents": 201,
+      "estimated_amount_cents": 100
+    }
+  ],
+  "totals": {
+    "delivery_fee_cents": 490,
+    "estimated_total_cents": 2270,
+    "maximum_total_cents": 2290
+  },
+  "payment": {
+    "status": "authorized",
+    "authorized_cents": 2290,
+    "refunded_cents": 0
+  },
+  "refunds": [],
+  "history": [
+    {
+      "event": "Order Placed",
+      "occurred_at": "2026-03-02T11:30:00Z"
+    },
+    {
+      "event": "Payment Authorized",
+      "occurred_at": "2026-03-02T11:31:00Z"
+    },
+    {
+      "event": "Order Confirmed",
+      "occurred_at": "2026-03-02T11:31:00Z"
+    },
+    {
+      "event": "Order Cancelled",
+      "occurred_at": "2026-03-04T12:05:00Z"
+    }
+  ],
+  "latest_event_at": "2026-03-04T12:05:00Z"
+}

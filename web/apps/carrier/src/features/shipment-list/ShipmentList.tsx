@@ -276,16 +276,23 @@ export function ShipmentList({
       completedMutation.version !== refreshVersion ||
       lastFocusedMutationVersionRef.current === completedMutation.version ||
       shipmentsQuery.isLoading ||
-      shipmentsQuery.isFetching ||
-      !shipmentsQuery.isSuccess
+      shipmentsQuery.isFetching
     ) {
       return;
     }
-    lastFocusedMutationVersionRef.current = completedMutation.version;
     const root = sectionRef.current;
     if (!root) {
       return;
     }
+    if (shipmentsQuery.isError && !isAuthExpiredProblem) {
+      lastFocusedMutationVersionRef.current = completedMutation.version;
+      root.focus();
+      return;
+    }
+    if (!shipmentsQuery.isSuccess) {
+      return;
+    }
+    lastFocusedMutationVersionRef.current = completedMutation.version;
     const buttons = Array.from(root.querySelectorAll('button'));
     if (completedMutation.kind === 'dispatched') {
       const targetOutcomeLabel = `Record outcome for ${completedMutation.orderNumber}`;
@@ -322,6 +329,8 @@ export function ShipmentList({
     shipmentsQuery.isLoading,
     shipmentsQuery.isFetching,
     shipmentsQuery.isSuccess,
+    shipmentsQuery.isError,
+    isAuthExpiredProblem,
     rows,
   ]);
 
