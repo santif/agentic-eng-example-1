@@ -360,6 +360,12 @@ describe('picking portal deterministic contract-sample & tactile light/dark acce
           await user.click(openBtn);
 
           const dialog = await screen.findByRole('dialog');
+          expect(dialog).toHaveClass(
+            'max-h-[calc(100vh-2rem)]',
+            'overflow-y-auto',
+            'overscroll-contain',
+            'max-w-2xl',
+          );
           expect(
             within(dialog).getByRole('heading', { name: 'Record picking result for O-1001' }),
           ).toBeInTheDocument();

@@ -320,7 +320,7 @@ export function RecordPickingDialog({
         ) : null}
 
         {shipment ? (
-          <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3">
             {shipment.delivery_note ? (
               <div className="rounded-control border border-border-strong bg-muted px-3 py-2 text-xs text-foreground">
                 <span className="font-semibold">Customer delivery note: </span>
@@ -361,7 +361,7 @@ export function RecordPickingDialog({
               </div>
             </div>
 
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-2.5">
               {evaluatedLines.map(({ line, unitKind, raw, parsed }) => {
                 const showClientError =
                   (submitAttempted || Boolean(touchedLines[line.product_code])) && !parsed.valid;
@@ -372,9 +372,9 @@ export function RecordPickingDialog({
                 return (
                   <div
                     key={line.product_code}
-                    className="rounded-control border border-border bg-surface p-3"
+                    className="rounded-control border border-border bg-surface p-2.5"
                   >
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-foreground">
                         <span className="font-mono font-semibold">{line.product_code}</span> ·{' '}
                         {line.product_name}
