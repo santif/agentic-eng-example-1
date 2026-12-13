@@ -504,7 +504,7 @@ services:
   picking-bff:
     build:
       context: .
-      target: dev-service
+      target: dev-picking-bff
       args:
         BIN: picking-bff
     restart: unless-stopped
@@ -513,6 +513,7 @@ services:
     environment:
       RUST_LOG: ${RUST_LOG:-info}
       SHIPPING_UPSTREAM_URL: http://shipping-api:8080
+      STATIC_DIR: /srv/static/picking
       JWT_ALG: ${JWT_ALG:-HS256}
       JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
       REDIS_URL: redis://redis:6379
@@ -532,7 +533,7 @@ services:
   carrier-bff:
     build:
       context: .
-      target: dev-service
+      target: dev-carrier-bff
       args:
         BIN: carrier-bff
     restart: unless-stopped
@@ -541,6 +542,7 @@ services:
     environment:
       RUST_LOG: ${RUST_LOG:-info}
       SHIPPING_UPSTREAM_URL: http://shipping-api:8080
+      STATIC_DIR: /srv/static/carrier
       JWT_ALG: ${JWT_ALG:-HS256}
       JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
       REDIS_URL: redis://redis:6379

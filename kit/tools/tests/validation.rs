@@ -5089,9 +5089,44 @@ portals:
             "HTTP status phrase 'error 422'",
         ),
         (
-            "L6 code is 404 phrase is flagged",
-            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the status indicator shows code is 404\n",
-            "HTTP status phrase 'code is 404'",
+            "L6 status code is 404 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the indicator shows status code is 404\n",
+            "HTTP status phrase 'status code is 404'",
+        ),
+        (
+            "R2-L1 is refused with a 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the request is refused with a 422\n",
+            "HTTP status phrase 'is refused with a 422'",
+        ),
+        (
+            "R2-L1 refuses it with a 409 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the service refuses it with a 409\n",
+            "HTTP status phrase 'refuses it with a 409'",
+        ),
+        (
+            "R3-L4 is refused with code 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the submission is refused with code 422\n",
+            "HTTP status phrase 'is refused with code 422'",
+        ),
+        (
+            "R3-L4 a 422 is returned phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then a 422 is returned by the gateway\n",
+            "HTTP status phrase 'a 422 is returned'",
+        ),
+        (
+            "R3-L4 error 422 blocks submission phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then error 422 blocks the submission\n",
+            "HTTP status phrase 'error 422'",
+        ),
+        (
+            "R3-L4 the refusal code is 409 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the refusal code is 409\n",
+            "HTTP status phrase 'refusal code is 409'",
+        ),
+        (
+            "R3-L4 the returned code is 404 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the returned code is 404\n",
+            "HTTP status phrase 'returned code is 404'",
         ),
     ] {
         tmp.write(
@@ -5149,6 +5184,11 @@ Feature: Portal intake search and returns
       Then the directory search returns 200 records
       And the legacy import summary lists 500 errors across 401 codes
       And the reward balance credits 500 loyalty points to the member
+      And the voucher code is 412 for the seasonal promotion
+      And the transfer is refused with 400 damaged items
+      And the operator reports error 404 crates missing
+      And the supervisor refuses the substitution with 409 reasons
+      And the audit fails 401 records across the batch
       And operators react promptly to the updated count
 "##,
     );
@@ -5312,7 +5352,7 @@ Feature: Intake ticket verification
                         },
                         {
                             "kind": "expectElementCount",
-                            "expected": 1,
+                            "expected": { "role": "listitem", "name": null, "exact": false, "count": 1 },
                             "observed": 1,
                             "passed": true
                         }
@@ -6018,6 +6058,81 @@ Feature: Intake ticket verification
             ),
             "expected symlink inside evidence dir to be rejected, got: {errs_l5:?}"
         );
+
+        // (7f-bis) R2-L2 HAR postData.params and form-encoded postData.text at index 0
+        restore_clean_files();
+        fs::write(
+            ev_dir.join("post-params.har"),
+            r#"{"log":{"entries":[{"request":{"postData":{"mimeType":"application/x-www-form-urlencoded","params":[{"name":"csrf_token","value":"raw_param_csrf"},{"name":"password","value":"raw_param_pw"}],"text":"token=raw_form_tok&session_state=raw_form_state"}}}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("leading-form.txt"),
+            "access_token=raw_leading_access_tok\ncode=raw_leading_code&state=raw_leading_state\n",
+        )
+        .unwrap();
+        let errs_r2_l2 = evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+            .expect("verify R2-L2 HAR postData.params and form postData.text");
+        let _ = fs::remove_file(ev_dir.join("post-params.har"));
+        let _ = fs::remove_file(ev_dir.join("leading-form.txt"));
+        for needles in [
+            &[
+                "post-params.har",
+                "unredacted HAR request postData parameter 'csrf_token'",
+            ][..],
+            &[
+                "post-params.har",
+                "unredacted HAR request postData parameter 'password'",
+            ],
+            &[
+                "post-params.har",
+                "unredacted HAR request postData.text parameter 'token'",
+            ],
+            &[
+                "post-params.har",
+                "unredacted HAR request postData.text parameter 'session_state'",
+            ],
+            &["leading-form.txt", "'access_token'"],
+            &["leading-form.txt", "'code'"],
+            &["leading-form.txt", "'state'"],
+        ] {
+            assert!(
+                has_all(&errs_r2_l2, needles),
+                "expected R2-L2 secret error {needles:?}, got: {errs_r2_l2:?}"
+            );
+        }
+
+        // (7f-ter) R3-L5 multipart/form-data sensitive fields in HAR and raw logs
+        restore_clean_files();
+        fs::write(
+            ev_dir.join("multipart-leak.har"),
+            r#"{"log":{"entries":[{"request":{"postData":{"mimeType":"multipart/form-data; boundary=----B1","text":"------B1\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\nraw_mp_har_csrf\r\n------B1\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\npublic_note\r\n------B1--"}}}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("multipart-escaped.log"),
+            "dump: \"------B1\\r\\nContent-Disposition: form-data; name=\\\"password\\\"\\r\\nContent-Type: text/plain\\r\\n\\r\\nraw_mp_log_pw\\r\\n------B1--\"\n",
+        )
+        .unwrap();
+        let errs_r3_l5 = evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+            .expect("verify R3-L5 multipart secret detection");
+        let _ = fs::remove_file(ev_dir.join("multipart-leak.har"));
+        let _ = fs::remove_file(ev_dir.join("multipart-escaped.log"));
+        for needles in [
+            &[
+                "multipart-leak.har",
+                "unredacted 'csrf_token' multipart form-data field",
+            ][..],
+            &[
+                "multipart-escaped.log",
+                "unredacted 'password' multipart form-data field",
+            ],
+        ] {
+            assert!(
+                has_all(&errs_r3_l5, needles),
+                "expected R3-L5 multipart secret error {needles:?}, got: {errs_r3_l5:?}"
+            );
+        }
 
         // (7g) Positive control: valid receipt with `[REDACTED]` (including multi-line `\nCookie: [REDACTED]\nAuthorization: Bearer [REDACTED]`) passes cleanly
         restore_clean_files();

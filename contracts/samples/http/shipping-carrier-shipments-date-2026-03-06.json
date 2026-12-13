@@ -1,0 +1,22 @@
+{
+  "shipments": [
+    {
+      "order_number": "O-1003",
+      "shipment_stage": "delivered",
+      "delivery_date": "2026-03-06",
+      "order_cut_off": "2026-03-05T20:00:00Z",
+      "delivery_address": {
+        "recipient_name": "Grace Hopper",
+        "street_and_number": "44 Fleet St",
+        "city": "London",
+        "postcode": "EC4Y 1AA"
+      },
+      "line_count": 2,
+      "carrier_id": "CARR-1",
+      "tracking_number": "TRK-1003",
+      "handed_over_at": "2026-03-06T07:15:00Z",
+      "delivered_at": "2026-03-06T10:45:00Z"
+    }
+  ],
+  "next_cursor": null
+}

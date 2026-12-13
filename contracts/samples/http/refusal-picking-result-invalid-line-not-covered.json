@@ -1,0 +1,9 @@
+{
+  "refusal": "picking-result-invalid",
+  "violations": [
+    {
+      "violation": "line-not-covered",
+      "product_code": "APPL-GALA"
+    }
+  ]
+}

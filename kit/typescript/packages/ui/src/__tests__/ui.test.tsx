@@ -278,6 +278,12 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
 
       await user.click(screen.getByRole('button', { name: 'Open Scoped Dialog' }));
       const dialog = await screen.findByRole('dialog', { name: 'Confirm archive action' });
+      expect(dialog).toHaveClass(
+        'max-h-[calc(100vh-2rem)]',
+        'supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]',
+        'overflow-y-auto',
+        'overscroll-contain',
+      );
       const dialogScope = dialog.closest('[data-ds]');
       expect(dialogScope).not.toBeNull();
       expect(dialogScope).toHaveAttribute('data-ds', system);
@@ -296,6 +302,60 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
       await user.click(screen.getByRole('option', { name: 'Expedited' }));
     },
   );
+
+  it('bounds tall DialogContent to the viewport height with internal vertical scrolling even when max-width is overridden', async () => {
+    const { user } = renderWithDesignSystem(
+      <Dialog defaultOpen>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Inspect multi-row batch</DialogTitle>
+            <DialogDescription>
+              Review every flagged row and confirm or cancel the batch update.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            {Array.from({ length: 6 }, (_, index) => (
+              <FormField
+                key={index}
+                label={`Row ${String(index + 1)} count`}
+                error={`Row ${String(index + 1)} exceeds the allowed upper bound.`}
+              >
+                {(controlProps) => <Input {...controlProps} defaultValue={String(index + 10)} />}
+              </FormField>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline">
+              Cancel
+            </Button>
+            <Button type="button" variant="primary">
+              Confirm batch
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>,
+      { system: 'tactile', mode: 'light' },
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Inspect multi-row batch' });
+    expect(dialog).toHaveClass(
+      'fixed',
+      'left-1/2',
+      'top-1/2',
+      '-translate-x-1/2',
+      '-translate-y-1/2',
+      'max-h-[calc(100vh-2rem)]',
+      'supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]',
+      'overflow-y-auto',
+      'overscroll-contain',
+      'max-w-2xl',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Confirm batch' })).toBeInTheDocument();
+    await expectNoAxeViolations(dialog.closest('[data-ds]')!);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 
   it('supports keyboard roving focus on Tabs, Space toggling on Checkbox/Switch, and option selection on Select', async () => {
     function InteractiveControls() {

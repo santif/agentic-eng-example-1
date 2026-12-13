@@ -264,6 +264,158 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/tall-dialog') {
+        const scrollable = url.searchParams.get('scrollable') === '1';
+        const rowsHtml = Array.from(
+          { length: 6 },
+          (_, index) => `
+          <div class="field-card">
+            <label for="row-input-${String(index + 1)}">Entry ${String(index + 1)} quantity</label>
+            <input id="row-input-${String(index + 1)}" type="text" value="${String((index + 1) * 100)}" aria-invalid="true" aria-describedby="row-err-${String(index + 1)}" />
+            <p id="row-err-${String(index + 1)}" class="field-err">Entry ${String(index + 1)} exceeds the allowed upper bound of 50.</p>
+          </div>`,
+        ).join('\n');
+        const tallDialogHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="icon" href="data:," />
+  <title>Tall Fixed Dialog Viewport Check</title>
+  <style>
+    :root, [data-mode="light"] {
+      --surface-bg: #f8fafc;
+      --surface-fg: #0f172a;
+      --dialog-bg: #ffffff;
+      --dialog-border: #334155;
+      --alert-bg: #fef2f2;
+      --alert-fg: #7f1d1d;
+      --btn-bg: #0f172a;
+      --btn-fg: #ffffff;
+    }
+    [data-mode="dark"] {
+      --surface-bg: #0f172a;
+      --surface-fg: #f8fafc;
+      --dialog-bg: #1e293b;
+      --dialog-border: #94a3b8;
+      --alert-bg: #450a0a;
+      --alert-fg: #fecaca;
+      --btn-bg: #f8fafc;
+      --btn-fg: #0f172a;
+    }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, sans-serif;
+      background-color: var(--surface-bg);
+      color: var(--surface-fg);
+    }
+    .dialog-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: rgba(15, 23, 42, 0.55);
+    }
+    .dialog-panel {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      z-index: 50;
+      display: grid;
+      width: 100%;
+      max-width: 42rem;
+      transform: translate(-50%, -50%);
+      gap: 16px;
+      box-sizing: border-box;
+      border: 1px solid var(--dialog-border);
+      border-radius: 8px;
+      background-color: var(--dialog-bg);
+      color: var(--surface-fg);
+      padding: 24px;
+      ${scrollable ? 'max-height: calc(100vh - 2rem); overflow-y: auto; overscroll-behavior: contain;' : ''}
+    }
+    .refusal-banner {
+      border: 1px solid currentColor;
+      border-radius: 6px;
+      padding: 12px 16px;
+      background-color: var(--alert-bg);
+      color: var(--alert-fg);
+    }
+    .field-card {
+      border: 1px solid var(--dialog-border);
+      border-radius: 6px;
+      padding: 14px;
+      display: grid;
+      gap: 8px;
+    }
+    .field-card input {
+      min-height: 44px;
+      padding: 8px 12px;
+      font-size: 16px;
+      border: 1px solid var(--dialog-border);
+      background-color: var(--dialog-bg);
+      color: var(--surface-fg);
+    }
+    .field-err {
+      margin: 0;
+      font-size: 14px;
+      color: var(--alert-fg);
+    }
+    .dialog-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 12px;
+      padding-top: 8px;
+    }
+    .action-btn {
+      min-height: 44px;
+      padding: 10px 16px;
+      border: 1px solid var(--dialog-border);
+      border-radius: 6px;
+      background-color: var(--btn-bg);
+      color: var(--btn-fg);
+      font-size: 15px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body data-mode="light">
+  <main>
+    <h1>Batch Queue</h1>
+    <button type="button" id="reopen-trigger" class="action-btn">Inspect batch B-204</button>
+    <p id="dialog-status">Modal currently open</p>
+  </main>
+  <div id="modal-root">
+    <div class="dialog-backdrop" aria-hidden="true"></div>
+    <div role="dialog" aria-modal="true" aria-labelledby="tall-dialog-title" class="dialog-panel">
+      <h2 id="tall-dialog-title">Record batch B-204 quantities</h2>
+      <div role="alert" class="refusal-banner">
+        <strong>Unable to record batch result</strong>
+        <p>6 entries exceed their allowed upper bounds.</p>
+      </div>
+      ${rowsHtml}
+      <div class="dialog-footer">
+        <button type="button" id="cancel-modal-btn" class="action-btn">Cancel</button>
+        <button type="button" id="confirm-modal-btn" class="action-btn">Confirm batch</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    document.getElementById('cancel-modal-btn').addEventListener('click', () => {
+      const root = document.getElementById('modal-root');
+      if (root) {
+        root.remove();
+      }
+      document.getElementById('dialog-status').textContent = 'Modal dismissed cleanly';
+      document.getElementById('reopen-trigger').focus();
+    });
+  </script>
+</body>
+</html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(tallDialogHtml);
+        return;
+      }
+
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('not found');
     });
@@ -881,6 +1033,122 @@ describe('H1.4: live Chromium real-browser auto-wait, network quiescence, reload
         expect(brokenDarkScen.axe.violations.some((v) => v.id === 'color-contrast [dark]')).toBe(
           true,
         );
+      } finally {
+        rmSync(ws, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  it.skipIf(!detectedChromiumPath)(
+    'detects 1280x720 viewport clipping on unbounded fixed centered dialogs and scrolls footer actions cleanly when viewport max-height + overflow-y:auto are present',
+    async () => {
+      const ws = mkdtempSync(join(tmpdir(), 'kit-live-chromium-tall-dialog-'));
+      try {
+        mkdirSync(join(ws, 'contracts'), { recursive: true });
+        mkdirSync(join(ws, 'web', 'apps', 'ops-portal', 'src', 'features', 'live'), {
+          recursive: true,
+        });
+
+        const tallDialogFeatureAbs = join(
+          ws,
+          'web',
+          'apps',
+          'ops-portal',
+          'src',
+          'features',
+          'live',
+          'tall-dialog-viewport.feature',
+        );
+        writeFileSync(
+          tallDialogFeatureAbs,
+          [
+            '# Design: UC-101',
+            'Feature: Tall modal footer reachability at 1280x720 viewport',
+            '  Scenario: Operator cancels a tall modal with accumulated validation errors and returns focus to trigger',
+            '    Given a tall validation modal is open on a 1280x720 viewport',
+            '    When the operator cancels the modal from the footer',
+            '    Then the modal closes and focus returns to the row action trigger',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+
+        // 1. Unbounded fixed centered dialog (?scrollable=0) clips Cancel outside 1280x720 -> FAIL ("outside of the viewport")
+        const clippedOutDir = join(ws, 'target', 'evidence', 'tall-dialog-clipped');
+        const clippedSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(tallDialogFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: clippedOutDir,
+          assertionTimeoutMs: 600,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+            timeoutMs: 600,
+          },
+        });
+
+        const clippedRes = await clippedSession.run(async (ctx) => {
+          if (ctx.step.text === 'a tall validation modal is open on a 1280x720 viewport') {
+            await ctx.navigate('/tall-dialog?scrollable=0');
+          } else if (ctx.step.text === 'the operator cancels the modal from the footer') {
+            await ctx.clickByRole('button', { name: 'Cancel' });
+          } else if (
+            ctx.step.text === 'the modal closes and focus returns to the row action trigger'
+          ) {
+            await ctx.expectTextVisible('Modal dismissed cleanly');
+          }
+        });
+
+        expect(clippedRes.evidence.status).toBe('FAIL');
+        const clippedScen = clippedRes.evidence.scenarios[0]!;
+        expect(clippedScen.status).toBe('FAIL');
+        expect(clippedScen.steps[1]!.status).toBe('FAIL');
+        expect(clippedScen.diagnostic ?? '').toMatch(/outside of the viewport/i);
+
+        // 2. Viewport-bounded dialog (?scrollable=1: max-height: calc(100vh - 2rem); overflow-y: auto; overscroll-behavior: contain) scrolls to Cancel and PASSES
+        const scrollableOutDir = join(ws, 'target', 'evidence', 'tall-dialog-scrollable');
+        const scrollableSession = createBrowserVerificationSession({
+          spec: loadFeatureSpec(tallDialogFeatureAbs),
+          mode: 'portal-browser',
+          portal: 'ops-portal',
+          baseUrl,
+          workspaceRoot: ws,
+          outputDir: scrollableOutDir,
+          assertionTimeoutMs: 2_500,
+          pollIntervalMs: 40,
+          playwright: {
+            executablePath: detectedChromiumPath!,
+            headless: true,
+          },
+        });
+
+        const scrollableRes = await scrollableSession.run(async (ctx) => {
+          if (ctx.step.text === 'a tall validation modal is open on a 1280x720 viewport') {
+            await ctx.navigate('/tall-dialog?scrollable=1');
+          } else if (ctx.step.text === 'the operator cancels the modal from the footer') {
+            await ctx.clickByRole('button', { name: 'Cancel' });
+          } else if (
+            ctx.step.text === 'the modal closes and focus returns to the row action trigger'
+          ) {
+            await ctx.expectTextVisible('Modal dismissed cleanly');
+            await ctx.expectFocusedByRole('button', { name: 'Inspect batch B-204' });
+            await ctx.expectAxeClean();
+          }
+        });
+
+        const scrollableScen = scrollableRes.evidence.scenarios[0]!;
+        expect(
+          scrollableRes.evidence.status,
+          `diagnostic=${String(scrollableScen.diagnostic)} axe=${JSON.stringify(scrollableScen.axe)}`,
+        ).toBe('PASS');
+        expect(scrollableScen.status).toBe('PASS');
+        expect(scrollableScen.axe.ran).toBe(true);
+        expect(scrollableScen.axe.serious_or_critical_violations).toBe(0);
       } finally {
         rmSync(ws, { recursive: true, force: true });
       }

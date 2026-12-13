@@ -72,13 +72,16 @@ use shipping_domain::queries::{
     list_carrier_shipments,
 };
 use shipping_domain::shipment::{
-    self, DeliveryAddress as ShpAddress, FailureReason as ShpFailureReason, PickRefusal,
-    PickingProblem, PickingViolation, Quantity, SellingMethod as ShpSellingMethod, ShipmentLine,
-    ShipmentStage, ShippingEscalation, ShippingEvent,
+    self, DeliveryAddress as ShpAddress, DeliveryOutcomeRefusal, DispatchRefusal,
+    FailureReason as ShpFailureReason, PickRefusal, PickingProblem, PickingViolation, Quantity,
+    SellingMethod as ShpSellingMethod, ShipmentLine, ShipmentStage, ShippingEscalation,
+    ShippingEvent,
 };
 use shipping_infra::messaging::events_dto as shp_events;
 use shipping_presentation::dto::{
-    CarrierShipmentsResponse, PickingListResponse, PickingResultRequest,
+    CarrierShipmentsResponse, DeliveryConfirmationResponse, DeliveryOutcomeRequest,
+    DispatchConfirmationResponse, DispatchRequest, PickingConfirmationResponse,
+    PickingListResponse, PickingResultRequest,
 };
 use shipping_presentation::refusals as shp_refusals;
 use tower::ServiceExt;
@@ -1086,8 +1089,94 @@ fn verify_internal_http_samples() -> Vec<String> {
         read_sample(f_pick_list_note).1
     );
 
+    let f_pick_list_empty = "http/shipping-picking-list-empty.json";
+    assert_eq!(
+        serde_json::to_value(PickingListResponse::from_shipments(&[])).unwrap(),
+        read_sample(f_pick_list_empty).1
+    );
+
+    let mut domain_shipment_o1002 = domain_shipment.clone();
+    domain_shipment_o1002.order_number = "O-1002".to_owned();
+    domain_shipment_o1002.delivery_date =
+        NaiveDate::parse_from_str("2026-03-05", "%Y-%m-%d").unwrap();
+    domain_shipment_o1002.order_cut_off = ts("2026-03-04T20:00:00Z");
+    domain_shipment_o1002.delivery_note = None;
+    domain_shipment_o1002.lines.truncate(2);
+
+    let f_pick_list_multi = "http/shipping-picking-list-multi.json";
+    assert_eq!(
+        serde_json::to_value(PickingListResponse::from_shipments(&[
+            domain_shipment.clone(),
+            domain_shipment_o1002.clone(),
+        ]))
+        .unwrap(),
+        read_sample(f_pick_list_multi).1
+    );
+
+    let f_pick_list_after = "http/shipping-picking-list-after-o1001.json";
+    assert_eq!(
+        serde_json::to_value(PickingListResponse::from_shipments(std::slice::from_ref(
+            &domain_shipment_o1002
+        )))
+        .unwrap(),
+        read_sample(f_pick_list_after).1
+    );
+
+    let mut domain_shipment_special = domain_shipment.clone();
+    domain_shipment_special.order_number = "O-1001/B".to_owned();
+    domain_shipment_special.delivery_note = None;
+    domain_shipment_special.lines = vec![domain_shipment.lines[2].clone()];
+    let f_pick_list_special = "http/shipping-picking-list-special-order.json";
+    assert_eq!(
+        serde_json::to_value(PickingListResponse::from_shipments(std::slice::from_ref(
+            &domain_shipment_special
+        )))
+        .unwrap(),
+        read_sample(f_pick_list_special).1
+    );
+
     let f_pick_req = "http/shipping-picking-result-request.json";
     assert_dto_roundtrip::<PickingResultRequest>(f_pick_req);
+    let pick_req_dto: PickingResultRequest =
+        serde_json::from_str(&read_sample(f_pick_req).0).unwrap();
+    let (picked_ship, _) = shipment::pick(
+        Some(&domain_shipment),
+        &pick_req_dto.to_domain_lines(),
+        ts("2026-03-04T06:00:00Z"),
+    )
+    .unwrap();
+    let f_pick_conf_picked = "http/shipping-picking-confirmation-picked.json";
+    assert_eq!(
+        serde_json::to_value(PickingConfirmationResponse {
+            order_number: picked_ship.order_number.clone(),
+            shipment_stage: picked_ship.stage.as_str().to_owned(),
+        })
+        .unwrap(),
+        read_sample(f_pick_conf_picked).1
+    );
+
+    let f_pick_unfulfillable_req = "http/shipping-picking-result-unfulfillable-request.json";
+    assert_dto_roundtrip::<PickingResultRequest>(f_pick_unfulfillable_req);
+    let unfulf_req_dto: PickingResultRequest =
+        serde_json::from_str(&read_sample(f_pick_unfulfillable_req).0).unwrap();
+    let (unfulf_ship, _) = shipment::pick(
+        Some(&domain_shipment),
+        &unfulf_req_dto.to_domain_lines(),
+        ts("2026-03-04T06:00:00Z"),
+    )
+    .unwrap();
+    let f_pick_conf_unfulfillable = "http/shipping-picking-confirmation-unfulfillable.json";
+    assert_eq!(
+        serde_json::to_value(PickingConfirmationResponse {
+            order_number: unfulf_ship.order_number.clone(),
+            shipment_stage: unfulf_ship.stage.as_str().to_owned(),
+        })
+        .unwrap(),
+        read_sample(f_pick_conf_unfulfillable).1
+    );
+
+    let f_pick_conf_special = "http/shipping-picking-confirmation-special-order.json";
+    assert_dto_roundtrip::<PickingConfirmationResponse>(f_pick_conf_special);
 
     // UC-014, UC-015 (full + page 1 with deterministic cursor), UC-016, UC-017 domain -> DTO projections
     let f_cat_offered = "http/ordering-offered-catalogue.json";
@@ -1378,11 +1467,315 @@ fn verify_internal_http_samples() -> Vec<String> {
     };
     let q_uc017 =
         CarrierShipmentsQuery::validate("CARR-1", None, None, None, None, None, None).unwrap();
-    let res_uc017 =
-        CarrierShipmentsResponse::from(list_carrier_shipments(&[shp_o1002, shp_o1001], &q_uc017));
+    let res_uc017 = CarrierShipmentsResponse::from(list_carrier_shipments(
+        &[shp_o1002.clone(), shp_o1001.clone()],
+        &q_uc017,
+    ));
     assert_eq!(
         serde_json::to_value(res_uc017).unwrap(),
         read_sample(f_carrier_shipments).1
+    );
+
+    // Extended UC-017, UC-007, UC-008 carrier golden samples
+    let mut shp_o1003 = shp_o1002.clone();
+    shp_o1003.order_number = "O-1003".to_owned();
+    shp_o1003.delivery_date = NaiveDate::parse_from_str("2026-03-06", "%Y-%m-%d").unwrap();
+    shp_o1003.order_cut_off = ts("2026-03-05T20:00:00Z");
+    shp_o1003.delivery_address = ShpAddress {
+        recipient_name: "Grace Hopper".to_owned(),
+        street_and_number: "44 Fleet St".to_owned(),
+        city: "London".to_owned(),
+        postcode: "EC4Y 1AA".to_owned(),
+    };
+    shp_o1003.stage = ShipmentStage::Delivered {
+        picked_at: ts("2026-03-06T06:00:00Z"),
+        carrier_id: "CARR-1".to_owned(),
+        tracking_number: "TRK-1003".to_owned(),
+        handed_over_at: ts("2026-03-06T07:15:00Z"),
+        dispatch_recorded_at: ts("2026-03-06T07:15:00Z"),
+        delivered_at: ts("2026-03-06T10:45:00Z"),
+    };
+
+    let mut shp_o1004 = shp_o1002.clone();
+    shp_o1004.order_number = "O-1004".to_owned();
+    shp_o1004.delivery_date = NaiveDate::parse_from_str("2026-03-03", "%Y-%m-%d").unwrap();
+    shp_o1004.order_cut_off = ts("2026-03-02T20:00:00Z");
+    shp_o1004.delivery_address = ShpAddress {
+        recipient_name: "Alan Turing".to_owned(),
+        street_and_number: "8 King's Parade".to_owned(),
+        city: "Cambridge".to_owned(),
+        postcode: "CB2 1SJ".to_owned(),
+    };
+    shp_o1004.delivery_note = Some("Ring bell twice".to_owned());
+    shp_o1004.lines.truncate(1);
+    shp_o1004.stage = ShipmentStage::DeliveryFailed {
+        picked_at: ts("2026-03-03T06:00:00Z"),
+        carrier_id: "CARR-1".to_owned(),
+        tracking_number: "TRK-1004".to_owned(),
+        handed_over_at: ts("2026-03-03T08:00:00Z"),
+        dispatch_recorded_at: ts("2026-03-03T08:00:00Z"),
+        failure_reason: ShpFailureReason::RecipientAbsent,
+    };
+
+    let carrier_dataset = vec![
+        shp_o1001.clone(),
+        shp_o1002.clone(),
+        shp_o1003.clone(),
+        shp_o1004.clone(),
+    ];
+
+    let f_carr_all = "http/shipping-carrier-shipments-all.json";
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &carrier_dataset,
+            &q_uc017
+        )))
+        .unwrap(),
+        read_sample(f_carr_all).1
+    );
+
+    let f_carr_p1 = "http/shipping-carrier-shipments-page-1.json";
+    let q_carr_p1 =
+        CarrierShipmentsQuery::validate("CARR-1", None, None, None, None, Some("2"), None).unwrap();
+    let res_carr_p1 =
+        CarrierShipmentsResponse::from(list_carrier_shipments(&carrier_dataset, &q_carr_p1));
+    assert_eq!(
+        serde_json::to_value(&res_carr_p1).unwrap(),
+        read_sample(f_carr_p1).1
+    );
+
+    let f_carr_p2 = "http/shipping-carrier-shipments-page-2.json";
+    let q_carr_p2 = CarrierShipmentsQuery::validate(
+        "CARR-1",
+        None,
+        None,
+        None,
+        None,
+        Some("2"),
+        res_carr_p1.next_cursor.as_deref(),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &carrier_dataset,
+            &q_carr_p2
+        )))
+        .unwrap(),
+        read_sample(f_carr_p2).1
+    );
+
+    let f_carr_empty = "http/shipping-carrier-shipments-empty.json";
+    let q_carr_empty =
+        CarrierShipmentsQuery::validate("CARR-1", Some("nomatch"), None, None, None, None, None)
+            .unwrap();
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &carrier_dataset,
+            &q_carr_empty
+        )))
+        .unwrap(),
+        read_sample(f_carr_empty).1
+    );
+
+    let f_carr_picked = "http/shipping-carrier-shipments-picked.json";
+    let q_carr_picked =
+        CarrierShipmentsQuery::validate("CARR-1", None, Some("picked"), None, None, None, None)
+            .unwrap();
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &carrier_dataset,
+            &q_carr_picked
+        )))
+        .unwrap(),
+        read_sample(f_carr_picked).1
+    );
+
+    let f_carr_dispatched = "http/shipping-carrier-shipments-dispatched.json";
+    let q_carr_dispatched =
+        CarrierShipmentsQuery::validate("CARR-1", None, Some("dispatched"), None, None, None, None)
+            .unwrap();
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &carrier_dataset,
+            &q_carr_dispatched
+        )))
+        .unwrap(),
+        read_sample(f_carr_dispatched).1
+    );
+
+    let f_carr_date = "http/shipping-carrier-shipments-date-2026-03-06.json";
+    let q_carr_date =
+        CarrierShipmentsQuery::validate("CARR-1", None, None, Some("2026-03-06"), None, None, None)
+            .unwrap();
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &carrier_dataset,
+            &q_carr_date
+        )))
+        .unwrap(),
+        read_sample(f_carr_date).1
+    );
+
+    let f_carr_order_asc = "http/shipping-carrier-shipments-order-asc.json";
+    let q_carr_order_asc = CarrierShipmentsQuery::validate(
+        "CARR-1",
+        None,
+        None,
+        None,
+        Some("order_number_asc"),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &carrier_dataset,
+            &q_carr_order_asc
+        )))
+        .unwrap(),
+        read_sample(f_carr_order_asc).1
+    );
+
+    let f_carr_search = "http/shipping-carrier-shipments-search-cb2.json";
+    let q_carr_search =
+        CarrierShipmentsQuery::validate("CARR-1", Some("CB2"), None, None, None, None, None)
+            .unwrap();
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &carrier_dataset,
+            &q_carr_search
+        )))
+        .unwrap(),
+        read_sample(f_carr_search).1
+    );
+
+    // UC-007 dispatch & UC-008 delivery-outcome projections
+    let f_disp_req = "http/shipping-dispatch-request.json";
+    let f_disp_conf = "http/shipping-dispatch-confirmation.json";
+    let f_disp_conf_special = "http/shipping-dispatch-confirmation-special-order.json";
+    assert_dto_roundtrip::<DispatchRequest>(f_disp_req);
+    assert_dto_roundtrip::<DispatchConfirmationResponse>(f_disp_conf_special);
+    let disp_req_dto: DispatchRequest = serde_json::from_str(&read_sample(f_disp_req).0).unwrap();
+    let (dispatched_o1002, _) = shipment::dispatch(
+        Some(&shp_o1002),
+        "CARR-1",
+        &disp_req_dto.tracking_number,
+        ts(&disp_req_dto.handed_over_at),
+        false,
+        ts("2026-03-05T08:16:00Z"),
+    )
+    .unwrap();
+    let dispatch_confirmation = shipping_application::use_cases::DispatchConfirmation {
+        order_number: dispatched_o1002.order_number.clone(),
+        carrier_id: "CARR-1".to_owned(),
+        tracking_number: disp_req_dto.tracking_number.clone(),
+        handed_over_at: ts(&disp_req_dto.handed_over_at),
+    };
+    assert_eq!(
+        serde_json::to_value(DispatchConfirmationResponse::from(dispatch_confirmation)).unwrap(),
+        read_sample(f_disp_conf).1
+    );
+    let f_carr_after_disp = "http/shipping-carrier-shipments-after-dispatch.json";
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &[shp_o1001.clone(), dispatched_o1002],
+            &q_uc017
+        )))
+        .unwrap(),
+        read_sample(f_carr_after_disp).1
+    );
+
+    let f_del_ok_req = "http/shipping-delivery-outcome-delivered-request.json";
+    let f_del_fail_req = "http/shipping-delivery-outcome-failed-request.json";
+    let f_del_absent_req = "http/shipping-delivery-outcome-absent-request.json";
+    let f_del_lost_req = "http/shipping-delivery-outcome-lost-request.json";
+    let f_del_ok_conf = "http/shipping-delivery-confirmation-delivered.json";
+    let f_del_fail_conf = "http/shipping-delivery-confirmation-failed.json";
+    let f_del_special_conf = "http/shipping-delivery-confirmation-special-order.json";
+    assert_dto_roundtrip::<DeliveryOutcomeRequest>(f_del_ok_req);
+    assert_dto_roundtrip::<DeliveryOutcomeRequest>(f_del_fail_req);
+    assert_dto_roundtrip::<DeliveryOutcomeRequest>(f_del_absent_req);
+    assert_dto_roundtrip::<DeliveryOutcomeRequest>(f_del_lost_req);
+    assert_dto_roundtrip::<DeliveryConfirmationResponse>(f_del_special_conf);
+
+    let del_ok_dto: DeliveryOutcomeRequest =
+        serde_json::from_str(&read_sample(f_del_ok_req).0).unwrap();
+    let parsed_del_ok = shipment::parse_delivery_outcome(
+        &del_ok_dto.outcome,
+        del_ok_dto.delivered_at.as_deref().map(ts),
+        del_ok_dto.failure_reason.as_deref(),
+    )
+    .unwrap();
+    let (delivered_o1001, _) = shipment::report_delivery_outcome(
+        Some(&shp_o1001),
+        "CARR-1",
+        parsed_del_ok,
+        ts("2026-03-04T11:30:00Z"),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(DeliveryConfirmationResponse {
+            order_number: delivered_o1001.order_number.clone(),
+            shipment_stage: delivered_o1001.stage.as_str().to_owned(),
+        })
+        .unwrap(),
+        read_sample(f_del_ok_conf).1
+    );
+    let f_carr_after_del = "http/shipping-carrier-shipments-after-delivered.json";
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &[delivered_o1001, shp_o1002.clone()],
+            &q_uc017
+        )))
+        .unwrap(),
+        read_sample(f_carr_after_del).1
+    );
+
+    let del_fail_dto: DeliveryOutcomeRequest =
+        serde_json::from_str(&read_sample(f_del_fail_req).0).unwrap();
+    let parsed_del_fail = shipment::parse_delivery_outcome(
+        &del_fail_dto.outcome,
+        None,
+        del_fail_dto.failure_reason.as_deref(),
+    )
+    .unwrap();
+    let (failed_o1001, _) = shipment::report_delivery_outcome(
+        Some(&shp_o1001),
+        "CARR-1",
+        parsed_del_fail,
+        ts("2026-03-04T11:30:00Z"),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(DeliveryConfirmationResponse {
+            order_number: failed_o1001.order_number.clone(),
+            shipment_stage: failed_o1001.stage.as_str().to_owned(),
+        })
+        .unwrap(),
+        read_sample(f_del_fail_conf).1
+    );
+    let f_carr_after_fail = "http/shipping-carrier-shipments-after-failed.json";
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &[failed_o1001, shp_o1002.clone()],
+            &q_uc017
+        )))
+        .unwrap(),
+        read_sample(f_carr_after_fail).1
+    );
+
+    let mut shp_special_disp = shp_o1001.clone();
+    shp_special_disp.order_number = "O-1001/B".to_owned();
+    let mut shp_special_pick = shp_o1002.clone();
+    shp_special_pick.order_number = "O-1002/B".to_owned();
+    let f_carr_special = "http/shipping-carrier-shipments-special-order.json";
+    assert_eq!(
+        serde_json::to_value(CarrierShipmentsResponse::from(list_carrier_shipments(
+            &[shp_special_disp, shp_special_pick],
+            &q_uc017
+        )))
+        .unwrap(),
+        read_sample(f_carr_special).1
     );
 
     vec![
@@ -1415,8 +1808,39 @@ fn verify_internal_http_samples() -> Vec<String> {
         f_attempt,
         f_pick_list,
         f_pick_list_note,
+        f_pick_list_empty,
+        f_pick_list_multi,
+        f_pick_list_after,
+        f_pick_list_special,
         f_pick_req,
+        f_pick_unfulfillable_req,
+        f_pick_conf_picked,
+        f_pick_conf_unfulfillable,
+        f_pick_conf_special,
         f_carrier_shipments,
+        f_carr_all,
+        f_carr_p1,
+        f_carr_p2,
+        f_carr_empty,
+        f_carr_picked,
+        f_carr_dispatched,
+        f_carr_date,
+        f_carr_order_asc,
+        f_carr_search,
+        f_carr_after_disp,
+        f_carr_after_del,
+        f_carr_after_fail,
+        f_carr_special,
+        f_disp_req,
+        f_disp_conf,
+        f_disp_conf_special,
+        f_del_ok_req,
+        f_del_fail_req,
+        f_del_absent_req,
+        f_del_lost_req,
+        f_del_ok_conf,
+        f_del_fail_conf,
+        f_del_special_conf,
     ]
     .into_iter()
     .map(ToOwned::to_owned)
@@ -1531,6 +1955,36 @@ async fn verify_bff_session_http_samples() -> Vec<String> {
                     ("role".to_owned(), "carrier".to_owned()),
                 ]),
                 csrf_token: "csrf-carrier-01".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+        (
+            "picking-bff",
+            "http/bff-session-picker-rotated.json",
+            edgekit::bff::SessionRecord {
+                sub: "P-1".to_owned(),
+                role: "picker".to_owned(),
+                email: None,
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "P-1".to_owned()),
+                    ("role".to_owned(), "picker".to_owned()),
+                ]),
+                csrf_token: "csrf-picker-rotated-02".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+        (
+            "carrier-bff",
+            "http/bff-session-carrier-rotated.json",
+            edgekit::bff::SessionRecord {
+                sub: "CARR-1".to_owned(),
+                role: "carrier".to_owned(),
+                email: None,
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "CARR-1".to_owned()),
+                    ("role".to_owned(), "carrier".to_owned()),
+                ]),
+                csrf_token: "csrf-carrier-rotated-02".to_owned(),
                 expires_at_epoch_secs: exp_epoch,
             },
         ),
@@ -2315,6 +2769,150 @@ async fn verify_refusal_samples() -> Vec<String> {
             "http/refusal-ordering-unavailable.json",
             StatusCode::SERVICE_UNAVAILABLE,
             ord_refusals::map_catalogue_failure(Failure::Unavailable("db down".to_owned())),
+        ),
+        (
+            "http/refusal-shipping-unavailable.json",
+            StatusCode::SERVICE_UNAVAILABLE,
+            shp_refusals::map_unavailable(),
+        ),
+        (
+            "http/refusal-shipment-not-found.json",
+            StatusCode::NOT_FOUND,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::ShipmentNotFound,
+            ))),
+        ),
+        (
+            "http/refusal-request-identifier-conflict.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::RequestConflict)),
+        ),
+        (
+            "http/refusal-picking-conflict.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::PickingConflict,
+            ))),
+        ),
+        (
+            "http/refusal-shipment-not-awaiting-picking.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::ShipmentNotAwaitingPicking("cancelled"),
+            ))),
+        ),
+        (
+            "http/refusal-order-cut-off-not-reached.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::OrderCutOffNotReached(ts("2026-03-03T20:00:00Z")),
+            ))),
+        ),
+        (
+            "http/refusal-picking-result-invalid-multi.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::PickingResultInvalid(vec![
+                    PickingViolation::WeightOutOfBounds {
+                        product_code: "PEAR-CONF".to_owned(),
+                        upper_weight_limit_grams: 550,
+                    },
+                    PickingViolation::PieceCountOutOfBounds {
+                        product_code: "OIL-OLIV-1L".to_owned(),
+                        requested_pieces: 2,
+                    },
+                ]),
+            ))),
+        ),
+        (
+            "http/refusal-tracking-number-malformed.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            shp_refusals::map_dispatch_failure(Failure::Refusal(
+                DispatchRefusal::TrackingNumberMalformed,
+            )),
+        ),
+        (
+            "http/refusal-handover-timestamp-out-of-bounds.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            shp_refusals::map_dispatch_failure(Failure::Refusal(
+                DispatchRefusal::HandoverTimestampOutOfBounds {
+                    earliest: ts("2026-03-04T21:00:00Z"),
+                    latest: ts("2026-03-05T09:00:00Z"),
+                },
+            )),
+        ),
+        (
+            "http/refusal-tracking-number-taken.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_dispatch_failure(Failure::Refusal(
+                DispatchRefusal::TrackingNumberTaken,
+            )),
+        ),
+        (
+            "http/refusal-dispatch-conflict.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_dispatch_failure(Failure::Refusal(DispatchRefusal::DispatchConflict)),
+        ),
+        (
+            "http/refusal-shipment-cancelled.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_dispatch_failure(Failure::Refusal(
+                DispatchRefusal::ShipmentCancelled,
+            )),
+        ),
+        (
+            "http/refusal-shipment-not-picked.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_dispatch_failure(Failure::Refusal(
+                DispatchRefusal::ShipmentNotPicked("awaiting-picking"),
+            )),
+        ),
+        (
+            "http/refusal-not-the-dispatching-carrier.json",
+            StatusCode::FORBIDDEN,
+            shp_refusals::map_delivery_outcome_failure(Failure::Refusal(
+                DeliveryOutcomeRefusal::NotTheDispatchingCarrier,
+            )),
+        ),
+        (
+            "http/refusal-shipment-not-dispatched.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_delivery_outcome_failure(Failure::Refusal(
+                DeliveryOutcomeRefusal::ShipmentNotDispatched("picked"),
+            )),
+        ),
+        (
+            "http/refusal-delivery-outcome-conflict.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_delivery_outcome_failure(Failure::Refusal(
+                DeliveryOutcomeRefusal::DeliveryOutcomeConflict,
+            )),
+        ),
+        (
+            "http/refusal-delivery-timestamp-out-of-bounds.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            shp_refusals::map_delivery_outcome_failure(Failure::Refusal(
+                DeliveryOutcomeRefusal::DeliveryTimestampOutOfBounds {
+                    earliest: ts("2026-03-04T07:30:00Z"),
+                    latest: ts("2026-03-04T12:00:00Z"),
+                },
+            )),
+        ),
+        (
+            "http/refusal-picking-result-invalid-line-not-covered.json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::PickingResultInvalid(vec![PickingViolation::LineNotCovered(
+                    "APPL-GALA".to_owned(),
+                )]),
+            ))),
+        ),
+        (
+            "http/refusal-shipment-not-awaiting-picking-picked.json",
+            StatusCode::CONFLICT,
+            shp_refusals::map_pick_failure(Failure::Refusal(PickFailureRefusal::Failed(
+                PickRefusal::ShipmentNotAwaitingPicking("picked"),
+            ))),
         ),
     ];
 

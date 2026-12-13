@@ -74,6 +74,7 @@ HTTP 200
 header "Content-Type" contains "text/html"
 header "X-Content-Type-Options" == "nosniff"
 header "Cache-Control" == "no-cache"
+body contains "<title>Merchandising Catalogue — The Shop</title>"
 body contains "<div id=\"root\"></div>"
 
 GET {{merchandising_bff}}/catalogue
@@ -82,6 +83,7 @@ HTTP 200
 header "Content-Type" contains "text/html"
 header "X-Content-Type-Options" == "nosniff"
 header "Cache-Control" == "no-cache"
+body contains "<title>Merchandising Catalogue — The Shop</title>"
 body contains "<div id=\"root\"></div>"
 
 GET {{merchandising_bff}}/assets/missing-bundle.js
@@ -456,8 +458,47 @@ HTTP 401
 jsonpath "$.refusal" == "not-authenticated"
 
 # =============================================================================
-# 5. Picking BFF: Pick O-1001 and O-1002 (leaving O-1003 awaiting-picking)
+# 5. Picking BFF: Static SPA hosting and Pick O-1001 & O-1002 (leaving O-1003 awaiting-picking)
 # =============================================================================
+
+# 5.0. Static SPA index and client-route fallback on picking-bff (`STATIC_DIR`)
+GET {{picking_bff}}/
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<title>Warehouse Picking — The Shop</title>"
+body contains "<div id=\"root\"></div>"
+
+GET {{picking_bff}}/picking
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<title>Warehouse Picking — The Shop</title>"
+body contains "<div id=\"root\"></div>"
+
+GET {{picking_bff}}/assets/missing.js
+HTTP 404
+[Asserts]
+jsonpath "$.refusal" == "route-not-found"
+
+# 5a. Cross-role isolation on picking-bff: carrier JWT is refused with 403 not-authorised
+POST {{picking_bff}}/auth/session
+Content-Type: application/json
+Sec-Fetch-Site: same-origin
+{"token": "{{carr1_tok}}"}
+HTTP 403
+[Asserts]
+jsonpath "$.refusal" == "not-authorised"
+
+GET {{picking_bff}}/api/shipping/picking-list
+Authorization: Bearer {{carr1_tok}}
+HTTP 403
+[Asserts]
+jsonpath "$.refusal" == "not-authorised"
 
 PUT {{ops}}/clock
 Content-Type: application/json
@@ -511,8 +552,47 @@ HTTP 200
 jsonpath "$.settled" == true
 
 # =============================================================================
-# 6. Carrier BFF: UC-017 carrier visibility, filters, search, cursor, delivery
+# 6. Carrier BFF: Static SPA hosting, UC-017 carrier visibility, filters, search, cursor, delivery
 # =============================================================================
+
+# 6.0. Static SPA index and client-route fallback on carrier-bff (`STATIC_DIR`)
+GET {{carrier_bff}}/
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<title>Carrier Dispatch &amp; Delivery — The Shop</title>"
+body contains "<div id=\"root\"></div>"
+
+GET {{carrier_bff}}/shipments
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<title>Carrier Dispatch &amp; Delivery — The Shop</title>"
+body contains "<div id=\"root\"></div>"
+
+GET {{carrier_bff}}/assets/missing.js
+HTTP 404
+[Asserts]
+jsonpath "$.refusal" == "route-not-found"
+
+# 6.1. Cross-role isolation on carrier-bff: picker JWT is refused with 403 not-authorised
+POST {{carrier_bff}}/auth/session
+Content-Type: application/json
+Sec-Fetch-Site: same-origin
+{"token": "{{picker_tok}}"}
+HTTP 403
+[Asserts]
+jsonpath "$.refusal" == "not-authorised"
+
+GET {{carrier_bff}}/api/shipping/shipments
+Authorization: Bearer {{picker_tok}}
+HTTP 403
+[Asserts]
+jsonpath "$.refusal" == "not-authorised"
 
 POST {{carrier_bff}}/auth/session
 Content-Type: application/json
