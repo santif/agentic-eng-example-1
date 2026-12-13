@@ -25,7 +25,10 @@ Feature: Browse offered fresh produce and pantry catalogue
     Scenario: Typing an unsubmitted search draft does not activate Clear filters until applied, and clearing restores all offered products
       Given the shop catalogue has on-offer Conference pears, Gala apples, and Olive oil
       When the customer types "pear" into the catalogue search box without submitting
-      And the customer submits the catalogue search and then activates Clear filters
+      Then Clear filters is not offered while all three offered products remain listed
+      When the customer submits the catalogue search
+      Then only Conference pears are listed with Clear filters available
+      When the customer activates Clear filters
       Then all three offered products are visible again in ascending name order
 
     Scenario: Filtering by weighed or unit selling method and sorting by ascending price breaks equal prices by product code
@@ -37,7 +40,12 @@ Feature: Browse offered fresh produce and pantry catalogue
     Scenario: Navigating forward and backward across catalogue cursor pages resets cleanly when sort order changes
       Given the shop catalogue has three on-offer products and the page size is set to 2 items per page
       When the customer advances to the second catalogue page
-      And the customer changes the catalogue sort order to descending price
+      Then page 2 of the catalogue is displayed with the remaining offered product
+      When the customer returns to the previous catalogue page
+      Then page 1 of the catalogue is displayed with the first 2 offered products
+      When the customer advances to the second catalogue page
+      Then page 2 of the catalogue is displayed with the remaining offered product
+      When the customer changes the catalogue sort order to descending price
       Then pagination resets to page 1 with the highest-priced product listed first
 
     Scenario: Customer adds weighed produce in grams and unit pantry items in pieces into the shopping basket

@@ -39,10 +39,16 @@ Feature: Compose shopping basket and place a delivery order
       When the customer leaves the postcode blank, enters a delivery note starting with a leading space, and submits the order
       Then validation alerts highlight the postcode and delivery note fields while keeping the untrimmed note draft intact
 
-    Scenario: Delivery date whose 20:00 Shop-time cut-off has already passed or a newly withdrawn basket item is refused while preserving checkout inputs
+    Scenario: Delivery date whose 20:00 Shop-time cut-off has already passed is refused while preserving checkout inputs
       Given the customer has a valid basket above the minimum order value and enters a complete delivery address
       When the customer selects a past delivery date whose 20:00 Shop-time cut-off has already elapsed and submits the order
       Then a refusal alert explains that the order cut-off has passed for that delivery date while preserving the customer address and basket lines
+
+    Scenario: Basket item withdrawn from offer before order submission is refused while preserving checkout inputs
+      Given the customer adds 5 pieces of Olive oil to the basket and enters a valid future delivery date and complete delivery address
+      And Olive oil is no longer on offer in the shop catalogue
+      When the customer submits the order
+      Then a refusal alert explains that Olive oil is no longer on offer while preserving the customer address and basket lines
 
     Scenario: Placing a valid order with an optional delivery note records the order and focuses the payment authorization action
       Given the customer adds 500 grams of Conference pears, 500 grams of Gala apples, and 2 pieces of Olive oil to the basket

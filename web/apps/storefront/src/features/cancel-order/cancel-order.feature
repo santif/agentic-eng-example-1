@@ -11,7 +11,9 @@ Feature: Cancel an unpaid or confirmed order before cut-off
 
     Scenario: Dismissing the Cancel order confirmation dialog keeps the order active and restores trigger focus
       Given the signed-in customer has a cancellable confirmed order before cut-off in My Orders
-      When the customer opens Cancel order for that order and activates Keep order
+      When the customer opens Cancel order for that order
+      Then the Cancel order confirmation dialog is displayed for that order
+      When the customer activates Keep order
       Then the Cancel order dialog closes with the order still in confirmed stage
       And keyboard focus returns to the Cancel order button
 

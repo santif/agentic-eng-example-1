@@ -18,7 +18,7 @@ Feature: Customer storefront authentication, navigation, and atelier theme shell
       Then a sign-in refusal alert explains that the customer role is required
       And the storefront workspace remains unauthenticated
 
-    Scenario: Invalid or expired customer credential is refused on storefront sign-in
+    Scenario: Invalid customer credential is refused on storefront sign-in
       Given the visitor opens the customer storefront sign-in screen
       When the visitor submits an invalid customer token
       Then a sign-in refusal alert explains that authentication could not be verified
@@ -29,15 +29,23 @@ Feature: Customer storefront authentication, navigation, and atelier theme shell
     Scenario: Customer signs in and navigates between the fresh produce catalogue and customer orders
       Given the visitor opens the customer storefront sign-in screen
       When the customer signs in with a valid customer credential
-      And the customer navigates to My Orders and back to Catalogue & Basket
       Then the authenticated customer badge displays the customer role and identity
       And the fresh produce catalogue workspace is displayed
+      When the customer navigates to My Orders
+      Then the customer orders explorer workspace is displayed
+      When the customer navigates to Catalogue & Basket
+      Then the fresh produce catalogue workspace is displayed
 
     Scenario: Selected atelier dark and light theme persists across a storefront page reload
       Given an authenticated customer is viewing the storefront in the light atelier theme
       When the customer switches the storefront to the dark atelier theme
-      And the customer reloads the storefront page
+      Then the storefront renders in the dark atelier theme
+      When the customer reloads the storefront page
       Then the storefront remains in the dark atelier theme after reload
+      When the customer switches the storefront to the light atelier theme
+      Then the storefront renders in the light atelier theme
+      When the customer reloads the storefront page
+      Then the storefront remains in the light atelier theme after reload
 
     Scenario: Signed-in customer signs out and revokes the active storefront session
       Given an authenticated customer is viewing the storefront workspace

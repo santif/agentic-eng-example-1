@@ -12,13 +12,15 @@ Feature: List and track personal customer orders
     Scenario: Customer filters orders by stage, sorts by earliest delivery date, and resets cursor pagination from page 2 to page 1
       Given the signed-in customer has orders across awaiting-payment, confirmed, and delivered stages with page size set to 2
       When the customer advances to page 2 of My Orders
-      And the customer filters My Orders by delivered stage and sorts by earliest delivery date
+      Then page 2 of My Orders is displayed with the remaining customer order
+      When the customer filters My Orders by delivered stage and sorts by earliest delivery date
       Then pagination resets to page 1 showing only the customer's delivered orders
 
     Scenario: Unmatched order number search shows a filtered empty state and Clear filters restores the customer's order list
       Given the signed-in customer has existing orders in My Orders
       When the customer searches My Orders for "NO-SUCH-ORDER"
-      And the customer activates Clear filters
+      Then a filtered empty orders state explains that no customer orders match the current filters with Clear filters available
+      When the customer activates Clear filters
       Then the customer's full order list is displayed again
 
   Rule: Consolidated order detail exposes finalized quantities, payment settlement, shipment tracking, refunds, timeline, and privacy boundaries

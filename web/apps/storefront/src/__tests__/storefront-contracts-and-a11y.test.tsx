@@ -879,7 +879,7 @@ describe('storefront portal deterministic contract-sample, atelier light/dark a1
         expect(within(declinedAlert).queryByRole('button', { name: 'Retry' })).toBeNull();
         expect(payKeys[2]).toBe(payKeys[0]);
 
-        // 4. Submit with card-visa-4242 -> 409 earlier-attempt-awaiting-reply (ZERO Retry, rotates key)
+        // 4. Submit with card-visa-4242 -> 409 earlier-attempt-awaiting-reply, 409 order-cut-off-reached, and 409 payment-closed-to-attempts (ZERO Retry, rotates key, harmonized "Payment authorization is closed")
         await user.clear(methodInput);
         await user.type(methodInput, 'card-visa-4242');
         server.useRefusal({
@@ -897,6 +897,30 @@ describe('storefront portal deterministic contract-sample, atelier light/dark a1
         const conflictAlert = await within(dialog).findByRole('alert');
         expect(within(conflictAlert).queryByRole('button', { name: 'Retry' })).toBeNull();
         expect(payKeys[3]).not.toBe(payKeys[2]);
+
+        for (const closedRefusal of [
+          {
+            refusal: 'order-cut-off-reached',
+            sample: 'http/refusal-order-cut-off-reached.json',
+          },
+          {
+            refusal: 'payment-closed-to-attempts',
+            sample: 'http/refusal-payment-closed-to-attempts.json',
+          },
+        ] as const) {
+          server.useRefusal({
+            method: 'post',
+            path: '/api/billing/payments/O-1003/attempts',
+            refusal: closedRefusal.refusal,
+            sample: closedRefusal.sample,
+          });
+          await user.click(
+            within(dialog).getByRole('button', { name: 'Confirm payment authorization' }),
+          );
+          const closedAlert = await within(dialog).findByRole('alert');
+          expect(closedAlert).toHaveTextContent(/Payment authorization is closed/i);
+          expect(within(closedAlert).queryByRole('button', { name: 'Retry' })).toBeNull();
+        }
 
         // 5. Submit again -> 503 billing-unavailable (Retry present, preserves new key)
         server.useRefusal({

@@ -11,7 +11,9 @@ Feature: Request a partial line refund on a delivered order
 
     Scenario: Refund reason starts unselected, blocks submission when omitted, and cancelling restores trigger focus
       Given the signed-in customer is viewing a delivered order within the 48-hour refund window
-      When the customer opens Request line refund, submits without selecting a refund reason, and then activates Cancel
+      When the customer opens Request line refund and submits without selecting a refund reason
+      Then an inline refund reason validation message requires selecting a refund reason before submitting
+      When the customer cancels the Request line refund dialog
       Then the Request line refund dialog closes without granting a refund
       And keyboard focus returns to the Request line refund button
 

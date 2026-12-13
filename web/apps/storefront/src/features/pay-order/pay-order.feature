@@ -11,7 +11,9 @@ Feature: Authorize payment for an awaiting-payment order
 
     Scenario: Blank payment method blocks submission locally and cancelling restores focus to the payment trigger
       Given the customer has an awaiting-payment order open in My Orders
-      When the customer opens Authorize payment, submits with a blank payment method, and then activates Cancel
+      When the customer opens Authorize payment and submits with a blank payment method
+      Then an inline payment method validation message explains that a payment method identifier is required
+      When the customer cancels the Authorize payment dialog
       Then the payment authorization dialog closes without confirming the order
       And keyboard focus returns to the Authorize payment button for that order
 
@@ -20,11 +22,12 @@ Feature: Authorize payment for an awaiting-payment order
     Scenario: Declined payment attempt displays the provider decline reason and succeeds when retried with another payment method
       Given the customer has an awaiting-payment order before cut-off and payment method "pm-decline" is configured to decline for insufficient funds while "pm-ok" is configured to authorize
       When the customer submits payment method "pm-decline" in the Authorize payment dialog
-      And the customer changes the payment method to "pm-ok" and submits the payment attempt again
+      Then a payment decline alert inside the dialog displays the "insufficient funds" decline reason
+      When the customer changes the payment method to "pm-ok" and submits the payment attempt again
       Then the order transitions to confirmed with authorized payment status for the full maximum total
       And keyboard focus lands on an interactive control within the customer orders workspace
 
     Scenario: Payment attempt after the order cut-off has elapsed is refused without a retry button
       Given the customer opened an awaiting-payment order before cut-off and shop time has since reached the order cut-off
       When the customer submits payment method "pm-ok" in the Authorize payment dialog
-      Then a refusal alert explains that payment authorization is closed after the order cut-off with no Retry action offered
+      Then a refusal alert explains that payment authorization is closed with no Retry action offered

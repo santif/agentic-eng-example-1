@@ -336,8 +336,8 @@ export function toStructuredProblem(err: unknown): StructuredProblem {
       ...base,
       title: 'Order cut-off reached',
       detail: cutOff
-        ? `The order cut-off (${cutOff}) has already passed, so this action is closed.`
-        : 'The order cut-off has already passed, so this action is closed.',
+        ? `Payment authorization is closed and pre-cut-off order changes are unavailable because the order cut-off (${cutOff}) has already passed.`
+        : 'Payment authorization is closed and pre-cut-off order changes are unavailable because the order cut-off has already passed.',
     };
   }
 
@@ -375,10 +375,10 @@ export function toStructuredProblem(err: unknown): StructuredProblem {
       typeof base.raw.payment_stage === 'string' ? base.raw.payment_stage : null;
     return {
       ...base,
-      title: 'Payment is closed to new attempts',
+      title: 'Payment authorization is closed',
       detail: paymentStage
-        ? `Payment is already in stage "${paymentStage}" and does not accept further authorization attempts.`
-        : 'Payment is closed and does not accept further authorization attempts.',
+        ? `Payment authorization is closed because payment is already in stage "${paymentStage}" and does not accept further authorization attempts.`
+        : 'Payment authorization is closed and does not accept further authorization attempts.',
     };
   }
 
