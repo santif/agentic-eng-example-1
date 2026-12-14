@@ -659,7 +659,7 @@ describe('storefront portal deterministic contract-sample, atelier light/dark a1
         server.useSample({
           method: 'get',
           path: '/api/ordering/orders',
-          sample: 'http/ordering-customer-orders-all.json',
+          sample: 'http/ordering-customer-orders-o1001-awaiting.json',
         });
         server.useSample({
           method: 'get',
@@ -672,7 +672,9 @@ describe('storefront portal deterministic contract-sample, atelier light/dark a1
         expect(await screen.findByRole('status')).toHaveTextContent(/Placed order O-1001/i);
 
         await waitFor(() => {
-          expect(screen.getByRole('button', { name: 'Pay for order O-1001' })).toHaveFocus();
+          expect(
+            screen.getByRole('button', { name: 'Authorize payment for O-1001' }),
+          ).toHaveFocus();
         });
         expect(document.activeElement).not.toBe(document.body);
       },
@@ -860,9 +862,10 @@ describe('storefront portal deterministic contract-sample, atelier light/dark a1
         await user.click(within(pendingAlert).getByRole('button', { name: 'Retry' }));
         const procAlert = await within(dialog).findByRole('alert');
         expect(procAlert).toHaveTextContent(/still processing/i);
+        expect(methodInput).toBeDisabled();
         expect(payKeys[1]).toBe(payKeys[0]);
 
-        // 3. Retry -> 201 declined -> shows decline_reason, ZERO Retry button, rotates key!
+        // 3. Retry -> 201 declined -> shows decline_reason, ZERO Retry button, re-enables input, rotates key!
         server.useSample({
           method: 'post',
           path: '/api/billing/payments/O-1003/attempts',
@@ -876,6 +879,7 @@ describe('storefront portal deterministic contract-sample, atelier light/dark a1
         await user.click(within(procAlert).getByRole('button', { name: 'Retry' }));
         const declinedAlert = await within(dialog).findByRole('alert');
         expect(declinedAlert).toHaveTextContent(/insufficient funds/i);
+        expect(methodInput).not.toBeDisabled();
         expect(within(declinedAlert).queryByRole('button', { name: 'Retry' })).toBeNull();
         expect(payKeys[2]).toBe(payKeys[0]);
 
@@ -1344,7 +1348,9 @@ describe('storefront portal deterministic contract-sample, atelier light/dark a1
 
         await user.click(within(cancel503).getByRole('button', { name: 'Retry' }));
         expect(cancelKeys[3]).toBe(cancelKeys[2]);
-        expect(await screen.findByRole('status')).toHaveTextContent(/Cancelled order O-1002/i);
+        expect(await screen.findByRole('status')).toHaveTextContent(
+          'Cancelled order O-1002 (Customer request, €0.00 charged).',
+        );
 
         await waitFor(() => {
           expect(screen.getByRole('button', { name: 'View details for O-1002' })).toHaveFocus();
@@ -2447,6 +2453,1044 @@ describe('storefront portal deterministic contract-sample, atelier light/dark a1
           await new Promise((r) => setTimeout(r, 35));
         });
         expect(onRefunded).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  it('prevents M1 basket quantity draft desynchronization on repeated catalogue Add to basket and kills PlaceOrderPanel boundary mutants (S-P3, S-M19, S-M20)', async () => {
+    await withContractTest(
+      server,
+      'M1 basket draft resynchronization after valid and malformed basket input edits + S-M20 + S-M19 429',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/catalogue',
+          sample: 'http/ordering-offered-catalogue.json',
+        });
+
+        const user = userEvent.setup();
+        renderStorefrontPortal('light');
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+
+        // Add PEAR-CONF (500 g) + OIL-OLIV-1L x 2 (2 pieces)
+        await user.click(
+          screen.getByRole('button', { name: 'Add to basket: Conference pears (PEAR-CONF)' }),
+        );
+        await user.click(
+          screen.getByRole('button', { name: 'Add to basket: Olive oil, 1 litre (OIL-OLIV-1L)' }),
+        );
+        await user.click(
+          screen.getByRole('button', { name: 'Add to basket: Olive oil, 1 litre (OIL-OLIV-1L)' }),
+        );
+
+        const checkoutRegion = screen.getByRole('region', {
+          name: 'Shopping basket and checkout',
+        });
+        const pearBasketInput = within(checkoutRegion).getByLabelText(
+          'Basket quantity for PEAR-CONF (grams)',
+        ) as HTMLInputElement;
+        expect(pearBasketInput.value).toBe('500');
+
+        // Edit basket input manually from 500 -> 1000, then re-add PEAR-CONF (+500 g) from BrowseCatalogue
+        await user.clear(pearBasketInput);
+        await user.type(pearBasketInput, '1000');
+        expect(pearBasketInput.value).toBe('1000');
+
+        await user.click(
+          screen.getByRole('button', { name: 'Add to basket: Conference pears (PEAR-CONF)' }),
+        );
+        expect(pearBasketInput.value).toBe('1500');
+        expect(screen.getByText('In basket: 1500 g')).toBeInTheDocument();
+        expect(within(checkoutRegion).getByText('€20.82')).toBeInTheDocument();
+        expect(within(checkoutRegion).getByText('€25.72')).toBeInTheDocument();
+        expect(within(checkoutRegion).getByText('€26.02')).toBeInTheDocument();
+
+        // Leave malformed draft '1500.' with inline error, then re-add PEAR-CONF (+500 g) -> syncs to '2000' and clears error!
+        await user.type(pearBasketInput, '.');
+        expect(pearBasketInput.value).toBe('1500.');
+        await user.click(within(checkoutRegion).getByRole('button', { name: 'Place order' }));
+        expect(pearBasketInput).toHaveAttribute('aria-invalid', 'true');
+
+        await user.click(
+          screen.getByRole('button', { name: 'Add to basket: Conference pears (PEAR-CONF)' }),
+        );
+        expect(pearBasketInput.value).toBe('2000');
+        expect(pearBasketInput).not.toHaveAttribute('aria-invalid', 'true');
+
+        await user.type(within(checkoutRegion).getByLabelText('Recipient full name'), 'Ada Lovelace');
+        await user.type(within(checkoutRegion).getByLabelText('Street and number'), '12 High St');
+        await user.type(within(checkoutRegion).getByLabelText('City'), 'London');
+        await user.type(within(checkoutRegion).getByLabelText('Postcode'), 'SW1A 1AA');
+
+        // Submit against 422 refusal-order-request-invalid-multi.json (S-M20) -> verifies wire payload sent 2000 g AND delivery_date gets cut-off error
+        const capturedBodies: Array<Record<string, unknown>> = [];
+        const capturedKeys: Array<string | null> = [];
+        server.useRefusal({
+          method: 'post',
+          path: '/api/ordering/orders',
+          refusal: 'order-request-invalid',
+          sample: 'http/refusal-order-request-invalid-multi.json',
+          onRequest: async ({ request }) => {
+            capturedKeys.push(request.headers.get('idempotency-key'));
+            capturedBodies.push((await request.clone().json()) as Record<string, unknown>);
+          },
+        });
+
+        await user.click(within(checkoutRegion).getByRole('button', { name: 'Place order' }));
+        const multiAlerts = await within(checkoutRegion).findAllByRole('alert');
+        expect(multiAlerts.length).toBeGreaterThan(0);
+        expect(capturedBodies[0]?.lines).toEqual([
+          { product_code: 'PEAR-CONF', requested_quantity: { grams: 2000 } },
+          { product_code: 'OIL-OLIV-1L', requested_quantity: { pieces: 2 } },
+        ]);
+        const dateInput = within(checkoutRegion).getByLabelText('Scheduled delivery date');
+        expect(dateInput).toHaveAttribute('aria-invalid', 'true');
+
+        // Clear date error, then submit against direct 409 order-cut-off-reached -> marks delivery_date invalid again (S-M20)
+        await user.clear(dateInput);
+        await user.type(dateInput, '2026-03-05');
+        expect(dateInput).not.toHaveAttribute('aria-invalid', 'true');
+
+        server.useRefusal({
+          method: 'post',
+          path: '/api/ordering/orders',
+          refusal: 'order-cut-off-reached',
+          sample: 'http/refusal-order-cut-off-reached.json',
+          onRequest: ({ request }) => {
+            capturedKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        await user.click(within(checkoutRegion).getByRole('button', { name: 'Place order' }));
+        await within(checkoutRegion).findAllByRole('alert');
+        expect(dateInput).toHaveAttribute('aria-invalid', 'true');
+        expect(capturedKeys[1]).not.toBe(capturedKeys[0]);
+
+        // 429 rate-limited (S-M19 / L4) -> renders Retry and preserves Idempotency-Key across Retry
+        server.useRefusal({
+          method: 'post',
+          path: '/api/ordering/orders',
+          refusal: 'rate-limited',
+          retryAfterSeconds: 5,
+          onRequest: ({ request }) => {
+            capturedKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        await user.click(within(checkoutRegion).getByRole('button', { name: 'Place order' }));
+        const rateAlerts = await within(checkoutRegion).findAllByRole('alert');
+        const rateAlert = rateAlerts[0]!;
+        expect(capturedKeys[2]).not.toBe(capturedKeys[1]);
+
+        server.useSample({
+          method: 'post',
+          path: '/api/ordering/orders',
+          status: 201,
+          sample: 'http/ordering-placed-order-response.json',
+          onRequest: ({ request }) => {
+            capturedKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders',
+          sample: 'http/ordering-customer-orders-empty.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders/O-1001',
+          sample: 'http/ordering-order-view-o1001-awaiting-payment.json',
+        });
+
+        await user.click(within(rateAlert).getByRole('button', { name: 'Retry' }));
+        expect(capturedKeys[3]).toBe(capturedKeys[2]);
+        await waitFor(() => {
+          expect(screen.getByRole('button', { name: 'Pay for order O-1001' })).toHaveFocus();
+        });
+      },
+    );
+
+    // Network transport failure (status === 0, L4 / S-M19) + exact €15.00 (1500 cents vs 1499 cents, S-P3) on PlaceOrderPanel
+    cleanup();
+    await withContractTest(
+      server,
+      'PlaceOrderPanel status === 0 network failure Retry key preservation and exact €15.00 S-P3 boundary',
+      async () => {
+        const transportKeys: string[] = [];
+        let failNextPost = true;
+        const api = createStorefrontApiClient({
+          fetchImpl(input, init) {
+            const hdrs = new Headers(init?.headers);
+            const idem = hdrs.get('Idempotency-Key');
+            if (idem) {
+              transportKeys.push(idem);
+            }
+            if (failNextPost && init?.method === 'POST') {
+              failNextPost = false;
+              return Promise.reject(new TypeError('Failed to fetch'));
+            }
+            return globalThis.fetch(input, init);
+          },
+        });
+        api.setCsrfToken('csrf-customer-01');
+
+        const user = userEvent.setup();
+        const belowMinLines: ReadonlyArray<BasketLineItem> = [
+          {
+            productCode: 'BOUND-1499',
+            productName: 'Below minimum item',
+            sellingMethod: 'unit',
+            agreedPriceCents: 1499,
+            quantity: 1,
+          },
+        ];
+        const exactMinLines: ReadonlyArray<BasketLineItem> = [
+          {
+            productCode: 'BOUND-1500',
+            productName: 'Exact minimum item',
+            sellingMethod: 'unit',
+            agreedPriceCents: 500,
+            quantity: 3,
+          },
+        ];
+
+        const onOrderPlaced = vi.fn();
+        const renderBoundaryPanel = (lines: ReadonlyArray<BasketLineItem>) => (
+          <DesignSystemProvider system="atelier" mode="light">
+            <PlaceOrderPanel
+              api={api}
+              basketLines={lines}
+              basketEpoch={1}
+              defaultDeliveryDate="2026-03-04"
+              onUpdateLineQuantity={vi.fn()}
+              onRemoveLine={vi.fn()}
+              onClearBasket={vi.fn()}
+              onSessionExpired={vi.fn()}
+              onCsrfRejected={async () => 'resynced'}
+              onOrderPlaced={onOrderPlaced}
+            />
+          </DesignSystemProvider>
+        );
+
+        const mounted = render(renderBoundaryPanel(belowMinLines));
+        expect(
+          screen.getByText(/Add €0\.01 more merchandise to reach €15\.00 minimum/i),
+        ).toBeInTheDocument();
+
+        mounted.rerender(renderBoundaryPanel(exactMinLines));
+        expect(screen.getByText('Minimum €15.00 merchandise value met')).toBeInTheDocument();
+        expect(screen.queryByText(/more merchandise to reach €15\.00 minimum/i)).toBeNull();
+
+        await user.type(screen.getByLabelText('Recipient full name'), 'Ada Lovelace');
+        await user.type(screen.getByLabelText('Street and number'), '12 High St');
+        await user.type(screen.getByLabelText('City'), 'London');
+        await user.type(screen.getByLabelText('Postcode'), 'SW1A 1AA');
+
+        server.useSample({
+          method: 'post',
+          path: '/api/ordering/orders',
+          status: 201,
+          sample: 'http/ordering-placed-order-response.json',
+        });
+
+        // 1st click fails with TypeError (status === 0) -> renders Retry banner
+        await user.click(screen.getByRole('button', { name: 'Place order' }));
+        const netAlert = await screen.findByRole('alert');
+        expect(netAlert).toHaveTextContent(/Failed to fetch/i);
+
+        // Retry succeeds with exact same Idempotency-Key
+        await user.click(within(netAlert).getByRole('button', { name: 'Retry' }));
+        await waitFor(() => {
+          expect(onOrderPlaced).toHaveBeenCalledTimes(1);
+        });
+        expect(transportKeys).toHaveLength(2);
+        expect(transportKeys[0]).toBeTruthy();
+        expect(transportKeys[1]).toBe(transportKeys[0]);
+      },
+    );
+  });
+
+  it('kills PayOrderDialog & CancelOrderDialog mutants: S-M1 same-method declined key rotation, S-M4 default 8 auto-retries, S-M5/L2 default 10 sync polls fallback announcement, and S-M21/S-C1 in-flight close guards', async () => {
+    await withContractTest(
+      server,
+      'PayOrderDialog S-M1 declined same-method key rotation, S-M4 default 8 retries, S-M5/L2 default 10 polls, and S-M21/S-C1 guards',
+      async () => {
+        const api = createStorefrontApiClient();
+        api.setCsrfToken('csrf-customer-01');
+        const user = userEvent.setup();
+        const ord = {
+          order_number: 'O-1003',
+          estimated_total_cents: 2270,
+          maximum_total_cents: 2270,
+          order_cut_off: '2026-03-05T20:00:00Z',
+        };
+
+        // 1. S-M1 (same payment_method after 201 declined rotates Idempotency-Key) + S-M4 (default 8 auto-retries = 9 POSTs)
+        const onClose = vi.fn();
+        const onPaid = vi.fn();
+        const mounted = render(
+          <DesignSystemProvider system="atelier" mode="light">
+            <PayOrderDialog
+              api={api}
+              order={ord}
+              paymentPendingRetryDelayMs={0}
+              orderSyncPollDelayMs={0}
+              onClose={onClose}
+              onSessionExpired={vi.fn()}
+              onCsrfRejected={async () => 'resynced'}
+              onPaymentAuthorized={onPaid}
+            />
+          </DesignSystemProvider>,
+        );
+
+        const dialog = await screen.findByRole('dialog');
+        const methodInput = within(dialog).getByLabelText('Payment method');
+        await user.type(methodInput, 'card-declined-0002');
+
+        const declinedKeys: Array<string | null> = [];
+        server.useSample({
+          method: 'post',
+          path: '/api/billing/payments/O-1003/attempts',
+          status: 201,
+          sample: 'http/billing-attempt-declined.json',
+          onRequest: ({ request }) => {
+            declinedKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+
+        await user.click(
+          within(dialog).getByRole('button', { name: 'Confirm payment authorization' }),
+        );
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(/insufficient funds/i);
+
+        // Resubmit WITHOUT changing payment_method -> key MUST rotate (S-M1)
+        await user.click(
+          within(dialog).getByRole('button', { name: 'Confirm payment authorization' }),
+        );
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(/insufficient funds/i);
+        expect(declinedKeys).toHaveLength(2);
+        expect(declinedKeys[0]).toBeTruthy();
+        expect(declinedKeys[1]).not.toBe(declinedKeys[0]);
+
+        // S-M4: persistent 404 payment-pending with default paymentPendingMaxAutoRetries (8) -> 9 automatic POSTs + manual Retry = 10th POST with identical key
+        const pendingKeys: Array<string | null> = [];
+        server.useRefusal({
+          method: 'post',
+          path: '/api/billing/payments/O-1003/attempts',
+          refusal: 'payment-pending',
+          sample: 'http/refusal-payment-pending.json',
+          onRequest: ({ request }) => {
+            pendingKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+
+        await user.click(
+          within(dialog).getByRole('button', { name: 'Confirm payment authorization' }),
+        );
+        const pendingAlert = await within(dialog).findByRole('alert');
+        expect(pendingKeys).toHaveLength(9);
+        expect(new Set(pendingKeys).size).toBe(1);
+
+        await user.click(within(pendingAlert).getByRole('button', { name: 'Retry' }));
+        await within(dialog).findByRole('alert');
+        expect(pendingKeys).toHaveLength(18);
+        expect(new Set(pendingKeys).size).toBe(1);
+
+        // S-M21 & S-C1: while POST is in-flight, inputs/buttons are disabled and Escape + Close dialog button do NOT close dialog
+        let markInFlight!: () => void;
+        let releaseInFlight!: () => void;
+        const enteredInFlight = new Promise<void>((r) => {
+          markInFlight = r;
+        });
+        const gateInFlight = new Promise<void>((r) => {
+          releaseInFlight = r;
+        });
+
+        let trackPollCount = 0;
+        server.useSample({
+          method: 'post',
+          path: '/api/billing/payments/O-1003/attempts',
+          status: 201,
+          sample: 'http/billing-attempt-authorized-o1003.json',
+          onRequest: async () => {
+            markInFlight();
+            await gateInFlight;
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders/O-1003',
+          sample: 'http/ordering-order-view-o1003-awaiting-payment.json',
+          onRequest: () => {
+            trackPollCount += 1;
+          },
+        });
+
+        await user.clear(methodInput);
+        await user.type(methodInput, 'card-visa-4242');
+        await user.click(
+          within(dialog).getByRole('button', { name: 'Confirm payment authorization' }),
+        );
+        await enteredInFlight;
+
+        expect(methodInput).toBeDisabled();
+        expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+        expect(
+          within(dialog).getByRole('button', { name: /Authorizing payment/i }),
+        ).toBeDisabled();
+
+        await user.keyboard('{Escape}');
+        await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
+        expect(onClose).not.toHaveBeenCalled();
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+        // Release -> S-M5 & L2: exhausts default 10 GET polls while order stays awaiting-payment and announces syncing message
+        releaseInFlight();
+        await waitFor(() => {
+          expect(onPaid).toHaveBeenCalledTimes(1);
+        });
+        expect(trackPollCount).toBe(10);
+        expect(onPaid).toHaveBeenCalledWith(
+          'Authorized €22.70 for order O-1003. Order confirmation is syncing.',
+          'O-1003',
+        );
+        mounted.unmount();
+
+        // Also verify CancelOrderDialog in-flight Escape & Close dialog guard
+        let markCancelInFlight!: () => void;
+        let releaseCancelInFlight!: () => void;
+        const cancelEntered = new Promise<void>((r) => {
+          markCancelInFlight = r;
+        });
+        const cancelGate = new Promise<void>((r) => {
+          releaseCancelInFlight = r;
+        });
+        const onCancelClose = vi.fn();
+        const onCancelled = vi.fn();
+
+        server.useSample({
+          method: 'put',
+          path: '/api/ordering/orders/O-1002/cancellation',
+          sample: 'http/ordering-cancellation-response.json',
+          onRequest: async () => {
+            markCancelInFlight();
+            await cancelGate;
+          },
+        });
+
+        render(
+          <DesignSystemProvider system="atelier" mode="light">
+            <CancelOrderDialog
+              api={api}
+              order={{
+                order_number: 'O-1002',
+                stage: 'confirmed',
+                order_cut_off: '2026-03-04T20:00:00Z',
+              }}
+              onClose={onCancelClose}
+              onSessionExpired={vi.fn()}
+              onCsrfRejected={async () => 'resynced'}
+              onOrderCancelled={onCancelled}
+            />
+          </DesignSystemProvider>,
+        );
+
+        const cancelDialog = await screen.findByRole('dialog');
+        await user.click(
+          within(cancelDialog).getByRole('button', { name: 'Confirm cancellation' }),
+        );
+        await cancelEntered;
+
+        expect(within(cancelDialog).getByRole('button', { name: 'Keep order' })).toBeDisabled();
+        expect(
+          within(cancelDialog).getByRole('button', { name: /Cancelling order/i }),
+        ).toBeDisabled();
+        await user.keyboard('{Escape}');
+        await user.click(within(cancelDialog).getByRole('button', { name: 'Close dialog' }));
+        expect(onCancelClose).not.toHaveBeenCalled();
+
+        releaseCancelInFlight();
+        await waitFor(() => {
+          expect(onCancelled).toHaveBeenCalledWith(
+            'Cancelled order O-1002 (Customer request, €0.00 charged).',
+            'O-1002',
+          );
+        });
+      },
+    );
+  });
+
+  it('preserves Idempotency-Key across 403 csrf-rejected resync + Retry on all 4 mutations (S-M12..S-M14), enforces L1 principal sub mismatch expiry, and verifies L5 workspace/refund hygiene', async () => {
+    // 1. PlaceOrderPanel + PayOrderDialog + CancelOrderDialog + RequestRefundDialog: 403 csrf-rejected -> Retry preserves exact Idempotency-Key and uses rotated CSRF token
+    await withContractTest(
+      server,
+      'All 4 storefront mutations preserve Idempotency-Key across 403 csrf-rejected resync Retry',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/catalogue',
+          sample: 'http/ordering-offered-catalogue.json',
+        });
+
+        const user = userEvent.setup();
+        renderStorefrontPortal('light');
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+
+        // (a) PlaceOrderPanel CSRF resync -> Retry succeeds with same Idempotency-Key
+        await user.click(
+          screen.getByRole('button', { name: 'Add to basket: Olive oil, 1 litre (OIL-OLIV-1L)' }),
+        );
+        await user.click(
+          screen.getByRole('button', { name: 'Add to basket: Olive oil, 1 litre (OIL-OLIV-1L)' }),
+        );
+        const checkout = screen.getByRole('region', { name: 'Shopping basket and checkout' });
+        await user.type(within(checkout).getByLabelText('Recipient full name'), 'Ada Lovelace');
+        await user.type(within(checkout).getByLabelText('Street and number'), '12 High St');
+        await user.type(within(checkout).getByLabelText('City'), 'London');
+        await user.type(within(checkout).getByLabelText('Postcode'), 'SW1A 1AA');
+
+        const placeKeys: Array<string | null> = [];
+        const placeCsrf: Array<string | null> = [];
+        server.useRefusal({
+          method: 'post',
+          path: '/api/ordering/orders',
+          refusal: 'csrf-rejected',
+          sample: 'http/refusal-csrf-rejected.json',
+          onRequest: ({ request }) => {
+            placeKeys.push(request.headers.get('idempotency-key'));
+            placeCsrf.push(request.headers.get('x-csrf-token'));
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer-rotated.json',
+        });
+
+        await user.click(within(checkout).getByRole('button', { name: 'Place order' }));
+        const placeCsrfAlert = await within(checkout).findByRole('alert');
+        expect(placeCsrfAlert).toHaveTextContent(/Session security token synchronized/i);
+
+        server.useSample({
+          method: 'post',
+          path: '/api/ordering/orders',
+          status: 201,
+          sample: 'http/ordering-placed-order-response.json',
+          onRequest: ({ request }) => {
+            placeKeys.push(request.headers.get('idempotency-key'));
+            placeCsrf.push(request.headers.get('x-csrf-token'));
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders',
+          sample: 'http/ordering-customer-orders-all.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders/O-1001',
+          sample: 'http/ordering-order-view-delivered.json',
+        });
+
+        await user.click(within(placeCsrfAlert).getByRole('button', { name: 'Retry' }));
+        expect(await screen.findByText('Order O-1001')).toBeInTheDocument();
+        expect(placeKeys).toHaveLength(2);
+        expect(placeKeys[1]).toBe(placeKeys[0]);
+        expect(placeCsrf).toEqual(['csrf-customer-01', 'csrf-customer-rotated-02']);
+
+        // (b) PayOrderDialog CSRF resync -> Retry preserves Idempotency-Key (S-M12..S-M14)
+        await user.click(
+          screen.getByRole('button', { name: 'Authorize payment for O-1003' }),
+        );
+        const payDlg = await screen.findByRole('dialog');
+        await user.type(within(payDlg).getByLabelText('Payment method'), 'card-visa-4242');
+
+        const payKeys: Array<string | null> = [];
+        server.useRefusal({
+          method: 'post',
+          path: '/api/billing/payments/O-1003/attempts',
+          refusal: 'csrf-rejected',
+          sample: 'http/refusal-csrf-rejected.json',
+          onRequest: ({ request }) => {
+            payKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer.json',
+        });
+
+        await user.click(
+          within(payDlg).getByRole('button', { name: 'Confirm payment authorization' }),
+        );
+        const payCsrfAlert = await within(payDlg).findByRole('alert');
+        expect(payCsrfAlert).toHaveTextContent(/Session security token synchronized/i);
+
+        server.useSample({
+          method: 'post',
+          path: '/api/billing/payments/O-1003/attempts',
+          status: 201,
+          sample: 'http/billing-attempt-authorized-o1003.json',
+          onRequest: ({ request }) => {
+            payKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders/O-1003',
+          sample: 'http/ordering-order-view-o1003-confirmed.json',
+        });
+        await user.click(within(payCsrfAlert).getByRole('button', { name: 'Retry' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).toBeNull();
+        });
+        expect(payKeys).toHaveLength(2);
+        expect(payKeys[1]).toBe(payKeys[0]);
+
+        // (c) CancelOrderDialog CSRF resync -> Retry preserves Idempotency-Key (S-M12..S-M14)
+        await user.click(screen.getByRole('button', { name: 'Cancel order O-1002' }));
+        const cancelDlg = await screen.findByRole('dialog');
+        const cancelKeys: Array<string | null> = [];
+        server.useRefusal({
+          method: 'put',
+          path: '/api/ordering/orders/O-1002/cancellation',
+          refusal: 'csrf-rejected',
+          sample: 'http/refusal-csrf-rejected.json',
+          onRequest: ({ request }) => {
+            cancelKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer-rotated.json',
+        });
+
+        await user.click(
+          within(cancelDlg).getByRole('button', { name: 'Confirm cancellation' }),
+        );
+        const cancelCsrfAlert = await within(cancelDlg).findByRole('alert');
+        expect(cancelCsrfAlert).toHaveTextContent(/Session security token synchronized/i);
+
+        server.useSample({
+          method: 'put',
+          path: '/api/ordering/orders/O-1002/cancellation',
+          sample: 'http/ordering-cancellation-response.json',
+          onRequest: ({ request }) => {
+            cancelKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        await user.click(within(cancelCsrfAlert).getByRole('button', { name: 'Retry' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).toBeNull();
+        });
+        expect(cancelKeys).toHaveLength(2);
+        expect(cancelKeys[1]).toBe(cancelKeys[0]);
+
+        // (d) RequestRefundDialog on delivered O-1001 (L5: skips refunded PEAR-CONF and zero-charged APPL-GALA to preselect OIL-OLIV-1L) + CSRF resync -> Retry preserves Idempotency-Key
+        await user.click(
+          screen.getByRole('button', { name: 'Request line refund for O-1001' }),
+        );
+        const refundDlg = await screen.findByRole('dialog');
+        expect(within(refundDlg).getByLabelText('Order line')).toHaveTextContent(
+          /Olive oil, 1 litre/i,
+        );
+        await user.click(within(refundDlg).getByLabelText('Refund reason'));
+        await user.click(await screen.findByRole('option', { name: 'Damaged item' }));
+
+        const refundKeys: Array<string | null> = [];
+        server.useRefusal({
+          method: 'post',
+          path: '/api/ordering/orders/O-1001/line-refunds',
+          refusal: 'csrf-rejected',
+          sample: 'http/refusal-csrf-rejected.json',
+          onRequest: ({ request }) => {
+            refundKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer.json',
+        });
+
+        await user.click(
+          within(refundDlg).getByRole('button', { name: 'Submit refund request' }),
+        );
+        const refundCsrfAlert = await within(refundDlg).findByRole('alert');
+        expect(refundCsrfAlert).toHaveTextContent(/Session security token synchronized/i);
+
+        server.useSample({
+          method: 'post',
+          path: '/api/ordering/orders/O-1001/line-refunds',
+          status: 201,
+          sample: 'http/ordering-line-refund-response.json',
+          onRequest: ({ request }) => {
+            refundKeys.push(request.headers.get('idempotency-key'));
+          },
+        });
+        await user.click(within(refundCsrfAlert).getByRole('button', { name: 'Retry' }));
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).toBeNull();
+        });
+        expect(refundKeys).toHaveLength(2);
+        expect(refundKeys[1]).toBe(refundKeys[0]);
+
+        // L5: Sign out clears selectedOrderNumber so re-signing in does NOT retain stale O-1001 detail view
+        server.useNoContent({
+          method: 'delete',
+          path: '/auth/session',
+        });
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to The Shop' }),
+        ).toBeInTheDocument();
+
+        server.useSample({
+          method: 'post',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer.json',
+        });
+        await user.type(screen.getByLabelText('Customer access token'), 'customer-jwt');
+        await user.click(screen.getByRole('button', { name: /Sign in with customer token/i }));
+        expect(await screen.findByText('O-1003')).toBeInTheDocument();
+        expect(window.location.pathname).toBe('/orders');
+        expect(
+          screen.queryByRole('article', { name: 'Consolidated order detail for O-1001' }),
+        ).toBeNull();
+
+        // L1: 403 csrf-rejected where GET /auth/session returns different customer sub ('CUST-2' !== 'CUST-1') -> expires session immediately!
+        await user.click(screen.getByRole('button', { name: 'Cancel order O-1002' }));
+        const mismatchDlg = await screen.findByRole('dialog');
+        server.useRefusal({
+          method: 'put',
+          path: '/api/ordering/orders/O-1002/cancellation',
+          refusal: 'csrf-rejected',
+          sample: 'http/refusal-csrf-rejected.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-other-customer.json',
+        });
+        await user.click(
+          within(mismatchDlg).getByRole('button', { name: 'Confirm cancellation' }),
+        );
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to The Shop' }),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/Session expired/i);
+      },
+    );
+
+    // L5: RequestRefundDialog when zero lines remain eligible does NOT preselect lines[0] and blocks submission cleanly
+    cleanup();
+    await withContractTest(
+      server,
+      'RequestRefundDialog with zero eligible lines leaves Order line unselected',
+      async () => {
+        const api = createStorefrontApiClient();
+        const exhaustedOrder = catalog.resolveOpenApiSample(
+          'http/ordering-order-view-after-line-refund.json',
+        ) as OrderViewResponse;
+
+        const user = userEvent.setup();
+        render(
+          <DesignSystemProvider system="atelier" mode="light">
+            <RequestRefundDialog
+              api={api}
+              order={exhaustedOrder}
+              onClose={vi.fn()}
+              onSessionExpired={vi.fn()}
+              onCsrfRejected={async () => 'resynced'}
+              onRefundRequested={vi.fn()}
+            />
+          </DesignSystemProvider>,
+        );
+
+        const dlg = await screen.findByRole('dialog');
+        expect(within(dlg).getByLabelText('Order line')).toHaveTextContent(
+          'Select order line...',
+        );
+        await user.click(within(dlg).getByRole('button', { name: 'Submit refund request' }));
+        expect(within(dlg).getByText('Select an order line to refund.')).toBeInTheDocument();
+      },
+      {
+        isNoHttp: true,
+        noHttpReason: 'Pure client-side validation when all delivered lines are already refunded or zero-charged',
+      },
+    );
+  });
+
+  it('kills BrowseCatalogue (S-M6, S-M7, S-M8, S-M15, S-M18) and OrderTracking (S-M2, S-M3, S-M9, S-M10, S-M11, S-M16, S-M17, L4, L5) query and projection mutants', async () => {
+    await withContractTest(
+      server,
+      'BrowseCatalogue limit, Previous page, sort cursor reset, and 401 session expiry',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer.json',
+        });
+        const catUrls: string[] = [];
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/catalogue',
+          sample: 'http/ordering-offered-catalogue-page-1.json',
+          onRequest: ({ request }) => {
+            catUrls.push(request.url);
+          },
+        });
+
+        const user = userEvent.setup();
+        renderStorefrontPortal('light');
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+
+        // S-M18: default limit=20 & sort=name_asc
+        const initialCatUrl = new URL(catUrls[0]!);
+        expect(initialCatUrl.searchParams.get('limit')).toBe('20');
+        expect(initialCatUrl.searchParams.get('sort')).toBe('name_asc');
+        expect(initialCatUrl.searchParams.get('cursor')).toBeNull();
+
+        // S-M7: changing Items per page to 2 sends limit=2
+        await user.click(screen.getByLabelText('Items per page'));
+        await user.click(await screen.findByRole('option', { name: '2' }));
+        await waitFor(() => {
+          const u = new URL(catUrls[catUrls.length - 1]!);
+          expect(u.searchParams.get('limit')).toBe('2');
+          expect(u.searchParams.get('cursor')).toBeNull();
+        });
+
+        // S-M6: Next page -> Page 2 (cursor set) -> Previous page -> Page 1 (cursor null)
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/catalogue',
+          sample: 'http/ordering-offered-catalogue-page-2.json',
+          onRequest: ({ request }) => {
+            catUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'Next page' }));
+        expect(await screen.findByText('Olive oil, 1 litre')).toBeInTheDocument();
+        expect(new URL(catUrls[catUrls.length - 1]!).searchParams.get('cursor')).toBeTruthy();
+
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/catalogue',
+          sample: 'http/ordering-offered-catalogue-page-1.json',
+          onRequest: ({ request }) => {
+            catUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'Previous page' }));
+        expect(await screen.findByText('Conference pears')).toBeInTheDocument();
+        expect(new URL(catUrls[catUrls.length - 1]!).searchParams.get('cursor')).toBeNull();
+
+        // S-M8: advance to Page 2, then change Sort catalogue to Price (high to low) -> sort=price_desc AND cursor=null
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/catalogue',
+          sample: 'http/ordering-offered-catalogue-page-2.json',
+          onRequest: ({ request }) => {
+            catUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'Next page' }));
+        expect(await screen.findByText('Olive oil, 1 litre')).toBeInTheDocument();
+
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/catalogue',
+          sample: 'http/ordering-offered-catalogue-price-desc.json',
+          onRequest: ({ request }) => {
+            catUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByLabelText('Sort catalogue'));
+        await user.click(await screen.findByRole('option', { name: 'Price (high to low)' }));
+        await waitFor(() => {
+          const u = new URL(catUrls[catUrls.length - 1]!);
+          expect(u.searchParams.get('sort')).toBe('price_desc');
+          expect(u.searchParams.get('cursor')).toBeNull();
+        });
+
+        // S-M15: 401 not-authenticated on GET /api/ordering/catalogue transitions immediately to Sign-in
+        server.useRefusal({
+          method: 'get',
+          path: '/api/ordering/catalogue',
+          refusal: 'not-authenticated',
+          sample: 'http/refusal-not-authenticated.json',
+        });
+        await user.click(screen.getByRole('button', { name: 'Refresh catalogue' }));
+        expect(
+          await screen.findByRole('heading', { name: 'Sign in to The Shop' }),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/Session expired/i);
+      },
+    );
+
+    cleanup();
+    await withContractTest(
+      server,
+      'OrderTracking S-M2 limit/pagination, S-M3 est vs max, S-M9 awaiting-payment, S-M10 empty states, S-M11 cancellable, S-M16/S-M17 picked & final totals, and L4/L5',
+      async () => {
+        window.history.pushState({}, '', '/orders');
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-customer.json',
+        });
+        const ordUrls: string[] = [];
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders',
+          sample: 'http/ordering-customer-orders-page-1.json',
+          onRequest: ({ request }) => {
+            ordUrls.push(request.url);
+          },
+        });
+
+        const user = userEvent.setup();
+        renderStorefrontPortal('light');
+        expect(await screen.findByText('O-1003')).toBeInTheDocument();
+
+        // S-M3: O-1002 row renders distinct estimated (€23.71) vs maximum (€23.81) totals
+        expect(screen.getByText('Est. €23.71 (max €23.81)')).toBeInTheDocument();
+
+        // S-M2: Orders per page -> 2 sends limit=2, Next page sends cursor + limit=2, Previous page clears cursor
+        await user.click(screen.getByLabelText('Orders per page'));
+        await user.click(await screen.findByRole('option', { name: '2' }));
+        await waitFor(() => {
+          const u = new URL(ordUrls[ordUrls.length - 1]!);
+          expect(u.searchParams.get('limit')).toBe('2');
+          expect(u.searchParams.get('cursor')).toBeNull();
+        });
+
+        const expectedPage1Cursor = (
+          catalog.resolveOpenApiSample('http/ordering-customer-orders-page-1.json') as {
+            next_cursor: string;
+          }
+        ).next_cursor;
+
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders',
+          sample: 'http/ordering-customer-orders-page-2.json',
+          onRequest: ({ request }) => {
+            ordUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'Next page' }));
+        expect(await screen.findByText('O-1001')).toBeInTheDocument();
+        const page2Url = new URL(ordUrls[ordUrls.length - 1]!);
+        expect(page2Url.searchParams.get('limit')).toBe('2');
+        expect(page2Url.searchParams.get('cursor')).toBe(expectedPage1Cursor);
+
+        // S-M16 & S-M17: View details of delivered O-1001 -> asserts Picked 540 g, Picked 0 g, and Finalized total: €23.79
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders/O-1001',
+          sample: 'http/ordering-order-view-delivered.json',
+        });
+        await user.click(screen.getByRole('button', { name: 'View details for O-1001' }));
+        const detailArticle = await screen.findByRole('article', {
+          name: 'Consolidated order detail for O-1001',
+        });
+        expect(
+          within(detailArticle).getByText('PEAR-CONF · Requested 500 g · Picked 540 g'),
+        ).toBeInTheDocument();
+        expect(
+          within(detailArticle).getByText('APPL-GALA · Requested 500 g · Picked 0 g'),
+        ).toBeInTheDocument();
+        expect(
+          within(detailArticle).getByText('Estimated: €24.71 (max €24.91)'),
+        ).toBeInTheDocument();
+        expect(within(detailArticle).getByText('Finalized total: €23.79')).toBeInTheDocument();
+
+        // Previous page returns to Page 1 (cursor null)
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders',
+          sample: 'http/ordering-customer-orders-page-1.json',
+          onRequest: ({ request }) => {
+            ordUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByRole('button', { name: 'Previous page' }));
+        expect(await screen.findByText('O-1003')).toBeInTheDocument();
+        expect(new URL(ordUrls[ordUrls.length - 1]!).searchParams.get('cursor')).toBeNull();
+
+        // L4 on detail banner (429 rate-limited offers Retry) + L5 human-readable cancellation_reason on cancelled O-1002 detail
+        server.useRefusal({
+          method: 'get',
+          path: '/api/ordering/orders/O-1002',
+          refusal: 'rate-limited',
+        });
+        await user.click(screen.getByRole('button', { name: 'View details for O-1002' }));
+        const detail429 = await screen.findByRole('alert');
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders/O-1002',
+          sample: 'http/ordering-order-view-o1002-cancelled.json',
+        });
+        await user.click(within(detail429).getByRole('button', { name: 'Retry' }));
+        expect(
+          await screen.findByText('Cancellation reason: Customer request'),
+        ).toBeInTheDocument();
+
+        // S-M9: filter Order stage = Awaiting payment -> stage=awaiting-payment
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders',
+          sample: 'http/ordering-customer-orders-awaiting-payment.json',
+          onRequest: ({ request }) => {
+            ordUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByLabelText('Order stage'));
+        await user.click(await screen.findByRole('option', { name: 'Awaiting payment' }));
+        await waitFor(() => {
+          expect(new URL(ordUrls[ordUrls.length - 1]!).searchParams.get('stage')).toBe(
+            'awaiting-payment',
+          );
+        });
+
+        // S-M10: filtered empty state vs global empty state
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders',
+          sample: 'http/ordering-customer-orders-empty.json',
+        });
+        await user.click(screen.getByRole('button', { name: 'Refresh orders' }));
+        expect(
+          await screen.findByText('No customer orders match the current filters'),
+        ).toBeInTheDocument();
+
+        await user.click(screen.getAllByRole('button', { name: /Clear filters/i })[0]!);
+        expect(
+          await screen.findByText('You have not placed any orders yet'),
+        ).toBeInTheDocument();
+
+        // S-M11 (confirmed order past cut-off with cancellable: false hides Cancel order) + L5 (awaiting-payment with payment_status: 'authorized' hides Authorize payment)
+        server.useSample({
+          method: 'get',
+          path: '/api/ordering/orders',
+          sample: 'http/ordering-customer-orders-confirmed-past-cutoff.json',
+        });
+        await user.click(screen.getByRole('button', { name: 'Refresh orders' }));
+        expect(await screen.findByText('O-1002')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Cancel order O-1002' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Cancel order O-1003' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Authorize payment for O-1003' })).toBeNull();
       },
     );
   });

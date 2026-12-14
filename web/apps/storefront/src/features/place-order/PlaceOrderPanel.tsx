@@ -99,10 +99,14 @@ export function PlaceOrderPanel({
 
   const activeEpochRef = useRef(0);
   const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const lastSyncedLinesRef = useRef<
+    Map<string, { quantity: number; externalRevision: number }>
+  >(new Map());
 
   useEffect(() => {
     activeEpochRef.current += 1;
     idempotencyRef.current = null;
+    lastSyncedLinesRef.current = new Map();
     setLineDraftOverrides({});
     setLineFieldErrors({});
     setFieldErrors({});
@@ -113,9 +117,74 @@ export function PlaceOrderPanel({
     };
   }, [basketEpoch]);
 
+  useEffect(() => {
+    const prevMap = lastSyncedLinesRef.current;
+    const nextMap = new Map<string, { quantity: number; externalRevision: number }>();
+    const codesToClear: string[] = [];
+    const activeCodes = new Set<string>();
+
+    for (const line of basketLines) {
+      activeCodes.add(line.productCode);
+      const rev = line.externalRevision ?? 0;
+      const prev = prevMap.get(line.productCode);
+      if (prev && (prev.quantity !== line.quantity || prev.externalRevision !== rev)) {
+        codesToClear.push(line.productCode);
+      }
+      nextMap.set(line.productCode, { quantity: line.quantity, externalRevision: rev });
+    }
+
+    for (const oldCode of prevMap.keys()) {
+      if (!activeCodes.has(oldCode)) {
+        codesToClear.push(oldCode);
+      }
+    }
+
+    lastSyncedLinesRef.current = nextMap;
+
+    if (codesToClear.length > 0) {
+      idempotencyRef.current = null;
+      setLineDraftOverrides((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const code of codesToClear) {
+          if (code in next) {
+            delete next[code];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setLineFieldErrors((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const code of codesToClear) {
+          if (code in next) {
+            delete next[code];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [basketLines]);
+
   const pricing = useMemo(() => computeBasketPricingSummary(basketLines), [basketLines]);
 
+  function hasPendingExternalLineSync(line: BasketLineItem): boolean {
+    const tracked = lastSyncedLinesRef.current.get(line.productCode);
+    if (!tracked) {
+      return false;
+    }
+    return (
+      tracked.quantity !== line.quantity ||
+      tracked.externalRevision !== (line.externalRevision ?? 0)
+    );
+  }
+
   function getLineDraft(line: BasketLineItem): string {
+    if (hasPendingExternalLineSync(line)) {
+      return String(line.quantity);
+    }
     const override = lineDraftOverrides[line.productCode];
     return override !== undefined ? override : String(line.quantity);
   }
@@ -134,9 +203,25 @@ export function PlaceOrderPanel({
   function handleLineDraftChange(line: BasketLineItem, rawValue: string): void {
     idempotencyRef.current = null;
     setSubmitProblem(null);
-    setLineDraftOverrides((prev) => ({ ...prev, [line.productCode]: rawValue }));
     const parsed = parseStrictBasketQuantityDraft(rawValue, line.sellingMethod);
     if (parsed.valid && parsed.value !== null) {
+      const validQty = parsed.value;
+      lastSyncedLinesRef.current.set(line.productCode, {
+        quantity: validQty,
+        externalRevision: line.externalRevision ?? 0,
+      });
+      if (rawValue === String(validQty)) {
+        setLineDraftOverrides((prev) => {
+          if (!(line.productCode in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[line.productCode];
+          return next;
+        });
+      } else {
+        setLineDraftOverrides((prev) => ({ ...prev, [line.productCode]: rawValue }));
+      }
       setLineFieldErrors((prev) => {
         if (!(line.productCode in prev)) {
           return prev;
@@ -145,8 +230,10 @@ export function PlaceOrderPanel({
         delete next[line.productCode];
         return next;
       });
-      onUpdateLineQuantity(line.productCode, parsed.value);
+      onUpdateLineQuantity(line.productCode, validQty);
+      return;
     }
+    setLineDraftOverrides((prev) => ({ ...prev, [line.productCode]: rawValue }));
   }
 
   function validateAndBuildPayload(): PlaceOrderRequestWire | null {
@@ -286,6 +373,11 @@ export function PlaceOrderPanel({
         }
         setLineFieldErrors(mappedLineErrs);
         setFieldErrors(mappedFieldErrs);
+      } else if (prob.code === 'order-cut-off-reached') {
+        setFieldErrors((prev) => ({
+          ...prev,
+          delivery_date: prob.detail ?? prob.title,
+        }));
       }
 
       setSubmitProblem(prob);

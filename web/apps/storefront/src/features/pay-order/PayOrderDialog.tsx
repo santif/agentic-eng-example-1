@@ -71,6 +71,11 @@ function abortableDelay(delayMs: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+interface PaymentResilienceOutcome {
+  readonly attempt: AttemptStatusResponse;
+  readonly orderConfirmed: boolean;
+}
+
 async function performPaymentAttemptWithOutboxResilience(
   api: StorefrontApiClient,
   orderNumber: string,
@@ -81,7 +86,7 @@ async function performPaymentAttemptWithOutboxResilience(
   syncMaxPolls: number,
   syncPollDelayMs: number,
   signal: AbortSignal,
-): Promise<AttemptStatusResponse> {
+): Promise<PaymentResilienceOutcome> {
   let attemptResult: AttemptStatusResponse | null = null;
 
   for (let attemptIdx = 0; attemptIdx <= maxAutoRetries; attemptIdx += 1) {
@@ -102,6 +107,7 @@ async function performPaymentAttemptWithOutboxResilience(
   }
 
   const settled = attemptResult!;
+  let orderConfirmed = false;
   if (settled.attempt_status === 'authorized' && syncMaxPolls > 0 && !signal.aborted) {
     for (let pollIdx = 0; pollIdx < syncMaxPolls; pollIdx += 1) {
       if (signal.aborted) {
@@ -114,6 +120,7 @@ async function performPaymentAttemptWithOutboxResilience(
           view.payment.status === 'authorized' ||
           view.payment.status === 'captured'
         ) {
+          orderConfirmed = true;
           break;
         }
       } catch {
@@ -125,7 +132,7 @@ async function performPaymentAttemptWithOutboxResilience(
     }
   }
 
-  return settled;
+  return { attempt: settled, orderConfirmed };
 }
 
 function restoreControlledDialogFocus(
@@ -244,7 +251,7 @@ export function PayOrderDialog({
     setSubmitProblem(null);
 
     try {
-      const result = await performPaymentAttemptWithOutboxResilience(
+      const outcome = await performPaymentAttemptWithOutboxResilience(
         api,
         currentOrder.order_number,
         payload,
@@ -258,6 +265,7 @@ export function PayOrderDialog({
       if (epoch !== activeEpochRef.current) {
         return;
       }
+      const result = outcome.attempt;
 
       if (result.attempt_status === 'processing') {
         setSubmitProblem({
@@ -289,7 +297,9 @@ export function PayOrderDialog({
 
       idempotencyRef.current = null;
       const authorizedCents = result.authorized_cents ?? currentOrder.maximum_total_cents;
-      const announcement = `Authorized ${formatEuroCents(authorizedCents)} for order ${result.order_number}. Order is now confirmed for fulfillment.`;
+      const announcement = outcome.orderConfirmed
+        ? `Authorized ${formatEuroCents(authorizedCents)} for order ${result.order_number}. Order is now confirmed for fulfillment.`
+        : `Authorized ${formatEuroCents(authorizedCents)} for order ${result.order_number}. Order confirmation is syncing.`;
       closeIntentRef.current = 'completed';
       onClose();
       await onPaymentAuthorized(announcement, result.order_number);
@@ -435,7 +445,7 @@ export function PayOrderDialog({
                   value={paymentMethodDraft}
                   placeholder="card-visa-4242"
                   autoComplete="off"
-                  disabled={submitting}
+                  disabled={submitting || submitProblem?.uiKind === 'payment-processing'}
                   onChange={(e) => {
                     idempotencyRef.current = null;
                     setPaymentMethodDraft(e.target.value);

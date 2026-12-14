@@ -67,6 +67,7 @@ export interface BasketLineItem {
   readonly sellingMethod: SellingMethod;
   readonly agreedPriceCents: number;
   readonly quantity: number;
+  readonly externalRevision?: number;
 }
 
 export interface PricedBasketLine extends BasketLineItem {
@@ -411,9 +412,9 @@ export function formatPaymentStatusLabel(status: string): string {
 export function formatCancellationReasonLabel(reason: string): string {
   switch (reason) {
     case 'customer-request':
-      return 'Customer request (€0.00 charged)';
+      return 'Customer request';
     case 'payment-lapsed':
-      return 'Payment window lapsed at cut-off';
+      return 'Payment window lapsed';
     case 'shipment-unfulfillable':
       return 'Warehouse shortage (unfulfillable)';
     default:

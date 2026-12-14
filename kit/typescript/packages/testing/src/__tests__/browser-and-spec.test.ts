@@ -782,6 +782,7 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
             name: /REC/,
             exact: false,
           });
+          await ctx.expectInputValueByLabel('Filter query', 'REC-1', { exact: true });
         }
       };
 
@@ -792,6 +793,9 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           roleItems: {
             heading: ['Workspace Queue'],
             listitem: ['REC-1', 'REC-2'],
+          },
+          inputValues: {
+            'Filter query': 'REC-1',
           },
           httpResponses: [
             {
@@ -829,8 +833,18 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         observed: ['REC-1', 'REC-2'],
         passed: true,
       });
+      expect(passRes.evidence.scenarios[0]!.steps[3]!.assertions[2]).toMatchObject({
+        kind: 'expectInputValueByLabel',
+        expected: {
+          label: 'Filter query',
+          exact: true,
+          value: 'REC-1',
+        },
+        observed: 'REC-1',
+        passed: true,
+      });
 
-      // LC + L2: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
+      // LC + L2 + L-K2: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
       expect(() =>
         assertPureGherkinHttpProse(
           'Feature: F\n  Scenario: S\n    Then the server responds with 422 because the amount is invalid\n',
@@ -861,6 +875,20 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           'probe.feature',
         ),
       ).toThrow(/service unavailable 503/i);
+      for (const conj of ['Then', 'And', 'But', 'When', 'that', 'if']) {
+        expect(() =>
+          assertPureGherkinHttpProse(
+            `Feature: F\n  Scenario: S\n    Then the form checks ${conj} 422 is returned\n`,
+            'probe.feature',
+          ),
+        ).toThrow(/422 is returned/i);
+        expect(() =>
+          assertPureGherkinHttpProse(
+            `Feature: F\n  Scenario: S\n    ${conj === 'that' || conj === 'if' ? 'Then ' + conj : conj} 503 is returned\n`,
+            'probe.feature',
+          ),
+        ).toThrow(/503 is returned/i);
+      }
       expect(() =>
         assertPureGherkinHttpProse(
           'Feature: F\n  Scenario: S\n    When the requester returns 300 with a receipt\n    And the line fails 500 to 550 grams tolerance\n    And the coordinator answers 500 to the supplier\n    Then the directory search returns 200 records\n',

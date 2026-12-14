@@ -1,10 +1,16 @@
+import { normalizeProblemPayload } from '@kit/http';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import {
+  isRetryableMutationProblem,
+  isTransientHttpStatus,
+} from '../lib/api.js';
 import { createRequestIdempotencyKey } from '../lib/idempotency.js';
 import {
   allocateLineAmounts,
   computeBasketPricingSummary,
   computeDeliveryFeeCents,
+  formatCancellationReasonLabel,
   formatEuroCents,
   formatProductPriceLabel,
   parseStrictBasketQuantityDraft,
@@ -78,6 +84,33 @@ describe('storefront pure pricing, strict integer validation, and theme helpers'
     expect(smallBasket.estimatedMerchandiseTotalCents).toBe(101);
     expect(smallBasket.meetsMinimumOrderValue).toBe(false);
     expect(smallBasket.remainingForMinimumCents).toBe(1399);
+
+    // Exact €15.00 minimum order boundary: 1499 cents vs 1500 cents (S-P3 / BR-ORD-013)
+    const boundaryBelow = computeBasketPricingSummary([
+      {
+        productCode: 'TEST-1499',
+        productName: 'Boundary below minimum',
+        sellingMethod: 'unit',
+        agreedPriceCents: 1499,
+        quantity: 1,
+      },
+    ]);
+    expect(boundaryBelow.estimatedMerchandiseTotalCents).toBe(1499);
+    expect(boundaryBelow.meetsMinimumOrderValue).toBe(false);
+    expect(boundaryBelow.remainingForMinimumCents).toBe(1);
+
+    const boundaryExact = computeBasketPricingSummary([
+      {
+        productCode: 'TEST-1500',
+        productName: 'Boundary exact minimum',
+        sellingMethod: 'unit',
+        agreedPriceCents: 500,
+        quantity: 3,
+      },
+    ]);
+    expect(boundaryExact.estimatedMerchandiseTotalCents).toBe(1500);
+    expect(boundaryExact.meetsMinimumOrderValue).toBe(true);
+    expect(boundaryExact.remainingForMinimumCents).toBe(0);
   });
 
   it('rejects malformed decimal, trailing-dot, scientific, negative, and out-of-step quantities without silent truncation', () => {
@@ -148,5 +181,56 @@ describe('storefront pure pricing, strict integer validation, and theme helpers'
     expect(readPersistedThemeMode()).toBe('light');
     clearPersistedThemeMode();
     expect(readPersistedThemeMode()).toBe('system');
+
+    expect(formatCancellationReasonLabel('customer-request')).toBe('Customer request');
+    expect(formatCancellationReasonLabel('payment-lapsed')).toBe('Payment window lapsed');
+    expect(formatCancellationReasonLabel('shipment-unfulfillable')).toBe(
+      'Warehouse shortage (unfulfillable)',
+    );
+
+    for (const retryStatus of [0, 429, 500, 502, 503, 504]) {
+      expect(isTransientHttpStatus(retryStatus)).toBe(true);
+      expect(
+        isRetryableMutationProblem(
+          normalizeProblemPayload(retryStatus, {
+            code: 'transient-test',
+            title: 'Transient error',
+          }),
+        ),
+      ).toBe(true);
+    }
+
+    for (const nonRetryStatus of [400, 401, 403, 404, 409, 422, 499]) {
+      expect(isTransientHttpStatus(nonRetryStatus)).toBe(false);
+      expect(
+        isRetryableMutationProblem(
+          normalizeProblemPayload(nonRetryStatus, {
+            code: 'domain-refusal',
+            title: 'Domain refusal',
+          }),
+        ),
+      ).toBe(false);
+    }
+
+    expect(
+      isRetryableMutationProblem({
+        ...normalizeProblemPayload(403, { code: 'csrf-rejected', title: 'CSRF rejected' }),
+        uiKind: 'csrf-resynced',
+      }),
+    ).toBe(true);
+    expect(
+      isRetryableMutationProblem({
+        ...normalizeProblemPayload(202, {
+          code: 'payment-attempt-processing',
+          title: 'Processing',
+        }),
+        uiKind: 'payment-processing',
+      }),
+    ).toBe(true);
+    expect(
+      isRetryableMutationProblem(
+        normalizeProblemPayload(404, { code: 'payment-pending', title: 'Pending' }),
+      ),
+    ).toBe(true);
   });
 });

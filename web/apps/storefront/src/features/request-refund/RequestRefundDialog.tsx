@@ -129,7 +129,7 @@ export function RequestRefundDialog({
     const firstEligible = lines.find(
       (l) => (l.final_amount_cents ?? 0) > 0 && !refundedLineCodes.has(l.product_code),
     );
-    setSelectedProductCode(firstEligible?.product_code ?? lines[0]?.product_code ?? '');
+    setSelectedProductCode(firstEligible?.product_code ?? '');
     // Strictly empty initial reason — never preselected by default
     setReasonDraft('');
     setLineFieldError(null);

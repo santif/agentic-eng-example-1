@@ -832,6 +832,18 @@
       "schema": "CustomerOrderListResponse"
     },
     {
+      "file": "http/ordering-customer-orders-confirmed-past-cutoff.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CustomerOrderListResponse"
+    },
+    {
+      "file": "http/ordering-customer-orders-o1001-awaiting.json",
+      "kind": "openapi",
+      "spec": "http/ordering.openapi.yaml",
+      "schema": "CustomerOrderListResponse"
+    },
+    {
       "file": "http/ordering-order-view-o1001-awaiting-payment.json",
       "kind": "openapi",
       "spec": "http/ordering.openapi.yaml",
@@ -965,6 +977,12 @@
     },
     {
       "file": "http/bff-session-customer-rotated.json",
+      "kind": "openapi",
+      "spec": "external/bff-session.openapi.yaml",
+      "schema": "BffSessionResponse"
+    },
+    {
+      "file": "http/bff-session-other-customer.json",
       "kind": "openapi",
       "spec": "external/bff-session.openapi.yaml",
       "schema": "BffSessionResponse"

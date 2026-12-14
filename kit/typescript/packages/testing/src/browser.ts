@@ -1792,7 +1792,11 @@ export function createBrowserVerificationSession(
                   });
                   recordAndEnforceAssertion(
                     'expectInputValueByLabel',
-                    expectedValue,
+                    {
+                      label: String(label),
+                      exact: queryOpts?.exact ?? false,
+                      value: expectedValue,
+                    },
                     observed,
                     passed,
                     `Expected input "${String(label)}" to have value "${expectedValue}", observed ${JSON.stringify(observed)}.`,

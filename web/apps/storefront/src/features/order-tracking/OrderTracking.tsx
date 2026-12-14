@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 
 import {
+  isTransientHttpStatus,
   toStructuredProblem,
   type CustomerOrderSummaryItem,
   type OrderViewResponse,
@@ -361,7 +362,7 @@ export function OrderTracking({
               <span>View details</span>
             </Button>
 
-            {row.stage === 'awaiting-payment' ? (
+            {row.stage === 'awaiting-payment' && row.payment_status === 'open' ? (
               <Button
                 type="button"
                 variant="primary"
@@ -414,11 +415,7 @@ export function OrderTracking({
 
   const detail = detailQuery.data ?? null;
   const isDetailRetryable =
-    detailProblem !== null &&
-    (detailProblem.status === 502 ||
-      detailProblem.status === 503 ||
-      detailProblem.status === 504 ||
-      detailProblem.status === 0);
+    detailProblem !== null && isTransientHttpStatus(detailProblem.status);
 
   return (
     <section
@@ -737,7 +734,7 @@ export function OrderTracking({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {detail.stage === 'awaiting-payment' ? (
+                    {detail.stage === 'awaiting-payment' && detail.payment.status === 'open' ? (
                       <Button
                         type="button"
                         variant="primary"

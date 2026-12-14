@@ -22,23 +22,23 @@
       "estimated_amount_cents": 101
     },
     {
-      "product_code": "APPL-GALA",
-      "product_name": "Gala apples",
+      "product_code": "OIL-OLIV-1L",
+      "product_name": "Olive oil, 1 litre",
       "requested_quantity": {
-        "grams": 500
+        "pieces": 2
       },
-      "agreed_price_cents": 201,
-      "estimated_amount_cents": 100
+      "agreed_price_cents": 890,
+      "estimated_amount_cents": 1780
     }
   ],
   "totals": {
     "delivery_fee_cents": 490,
-    "estimated_total_cents": 2270,
-    "maximum_total_cents": 2290
+    "estimated_total_cents": 2371,
+    "maximum_total_cents": 2381
   },
   "payment": {
     "status": "authorized",
-    "authorized_cents": 2290,
+    "authorized_cents": 2381,
     "refunded_cents": 0
   },
   "refunds": [],

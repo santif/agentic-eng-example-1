@@ -1618,19 +1618,32 @@ fn verify_internal_http_samples() -> Vec<String> {
     );
 
     let f_cust_orders = "http/ordering-customer-orders.json";
-    let mut order_o1002 = domain_o1001_awaiting.clone();
-    order_o1002.order_number = "O-1002".to_owned();
-    order_o1002.placed_at = ts("2026-03-02T11:30:00Z");
-    order_o1002.delivery_date = NaiveDate::parse_from_str("2026-03-05", "%Y-%m-%d").unwrap();
-    order_o1002.order_cut_off = ts("2026-03-04T20:00:00Z");
-    order_o1002.lines.truncate(2);
-    order_o1002.estimated_total_cents = 2270;
-    order_o1002.maximum_total_cents = 2290;
-    order_o1002.history = vec![HistoryEntry {
-        event: "Order Placed".to_owned(),
-        occurred_at: ts("2026-03-02T11:30:00Z"),
-    }];
-    let (order_o1002, _) = ord_order::confirm(&order_o1002, 2290, ts("2026-03-02T11:31:00Z"));
+    let (order_o1002_placed, _) = ord_order::place(
+        "O-1002".to_owned(),
+        "CUST-1".to_owned(),
+        "ada@example.com".to_owned(),
+        NaiveDate::parse_from_str("2026-03-05", "%Y-%m-%d").unwrap(),
+        addr.clone(),
+        None,
+        &[
+            ordering_domain::order::OrderLineInput {
+                product_code: "PEAR-CONF".to_owned(),
+                requested_quantity: RequestedQuantity::Grams(500),
+            },
+            ordering_domain::order::OrderLineInput {
+                product_code: "OIL-OLIV-1L".to_owned(),
+                requested_quantity: RequestedQuantity::Pieces(2),
+            },
+        ],
+        &cat_map,
+        ts("2026-03-02T11:30:00Z"),
+    )
+    .unwrap();
+    let (order_o1002, _) = ord_order::confirm(
+        &order_o1002_placed,
+        order_o1002_placed.maximum_total_cents,
+        ts("2026-03-02T11:31:00Z"),
+    );
 
     let q_uc016 = CustomerOrdersQuery::validate("CUST-1", None, None, None, None, None).unwrap();
     let res_uc016 = CustomerOrdersResponse::from(list_customer_orders(
@@ -1850,6 +1863,31 @@ fn verify_internal_http_samples() -> Vec<String> {
         )))
         .unwrap(),
         read_sample(f_cust_special).1
+    );
+
+    let mut order_o1003_payment_syncing = order_o1003.clone();
+    order_o1003_payment_syncing.payment.status = PaymentDisplayStatus::Authorized;
+    order_o1003_payment_syncing.payment.authorized_cents = Some(2270);
+    let f_cust_past_cutoff = "http/ordering-customer-orders-confirmed-past-cutoff.json";
+    assert_eq!(
+        serde_json::to_value(CustomerOrdersResponse::from(list_customer_orders(
+            &[order_o1003_payment_syncing, order_o1002.clone()],
+            &q_uc016,
+            ts("2026-03-05T12:00:00Z")
+        )))
+        .unwrap(),
+        read_sample(f_cust_past_cutoff).1
+    );
+
+    let f_cust_o1001_awaiting = "http/ordering-customer-orders-o1001-awaiting.json";
+    assert_eq!(
+        serde_json::to_value(CustomerOrdersResponse::from(list_customer_orders(
+            &[domain_o1001_awaiting.clone()],
+            &q_uc016,
+            ts("2026-03-02T10:16:00Z")
+        )))
+        .unwrap(),
+        read_sample(f_cust_o1001_awaiting).1
     );
 
     // UC-010 OrderViewResponse projections across stages
@@ -2426,6 +2464,8 @@ fn verify_internal_http_samples() -> Vec<String> {
         f_cust_after_pay,
         f_cust_after_cancel,
         f_cust_special,
+        f_cust_past_cutoff,
+        f_cust_o1001_awaiting,
         f_cancel_resp,
         f_cancel_o1001_resp,
         f_cancel_special_resp,
@@ -2635,6 +2675,22 @@ async fn verify_bff_session_http_samples() -> Vec<String> {
                     ("email".to_owned(), "ada@example.com".to_owned()),
                 ]),
                 csrf_token: "csrf-customer-rotated-02".to_owned(),
+                expires_at_epoch_secs: exp_epoch,
+            },
+        ),
+        (
+            "storefront-bff",
+            "http/bff-session-other-customer.json",
+            edgekit::bff::SessionRecord {
+                sub: "CUST-2".to_owned(),
+                role: "customer".to_owned(),
+                email: Some("grace@example.com".to_owned()),
+                claims: BTreeMap::from([
+                    ("sub".to_owned(), "CUST-2".to_owned()),
+                    ("role".to_owned(), "customer".to_owned()),
+                    ("email".to_owned(), "grace@example.com".to_owned()),
+                ]),
+                csrf_token: "csrf-customer-other-99".to_owned(),
                 expires_at_epoch_secs: exp_epoch,
             },
         ),

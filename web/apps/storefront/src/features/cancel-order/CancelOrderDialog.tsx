@@ -22,7 +22,11 @@ import {
   type StorefrontApiClient,
 } from '../../lib/api.js';
 import { createRequestIdempotencyKey } from '../../lib/idempotency.js';
-import { formatOrderStageLabel, orderStageBadgeTone } from '../../lib/pricing.js';
+import {
+  formatCancellationReasonLabel,
+  formatOrderStageLabel,
+  orderStageBadgeTone,
+} from '../../lib/pricing.js';
 import type { CsrfResyncOutcome } from '../place-order/PlaceOrderPanel.js';
 
 export interface CancelOrderTarget {
@@ -139,7 +143,7 @@ export function CancelOrderDialog({
         return;
       }
       idempotencyRef.current = null;
-      const announcement = `Cancelled order ${cancelled.order_number} (${cancelled.cancellation_reason}, €0.00 charged).`;
+      const announcement = `Cancelled order ${cancelled.order_number} (${formatCancellationReasonLabel(cancelled.cancellation_reason)}, €0.00 charged).`;
       closeIntentRef.current = 'completed';
       onClose();
       await onOrderCancelled(announcement, cancelled.order_number);

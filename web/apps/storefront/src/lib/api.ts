@@ -256,6 +256,10 @@ export function isCsrfRejectionProblem(problem: StructuredProblem): boolean {
   return problem.status === 403 && problem.code === 'csrf-rejected';
 }
 
+export function isTransientHttpStatus(status: number): boolean {
+  return status === 429 || status >= 500 || status === 0;
+}
+
 export function isRetryableMutationProblem(problem: PortalUiProblem): boolean {
   if (problem.uiKind === 'csrf-resynced') {
     return true;
@@ -266,12 +270,7 @@ export function isRetryableMutationProblem(problem: PortalUiProblem): boolean {
   if (problem.code === 'payment-pending') {
     return true;
   }
-  return (
-    problem.status === 502 ||
-    problem.status === 503 ||
-    problem.status === 504 ||
-    problem.status === 0
-  );
+  return isTransientHttpStatus(problem.status);
 }
 
 export function toStructuredProblem(err: unknown): StructuredProblem {

@@ -125,6 +125,7 @@ export function StorefrontWorkspace({
     'checking',
   );
   const [session, setSession] = useState<BffSessionResponse | null>(null);
+  const sessionSubRef = useRef<string | null>(null);
   const [authProblem, setAuthProblem] = useState<PortalUiProblem | null>(null);
   const [tokenInput, setTokenInput] = useState('');
   const [signingIn, setSigningIn] = useState(false);
@@ -207,7 +208,12 @@ export function StorefrontWorkspace({
       queryClient.removeQueries({ queryKey: ['storefront-catalogue'] });
       queryClient.removeQueries({ queryKey: ['storefront-customer-orders'] });
       queryClient.removeQueries({ queryKey: ['storefront-order-detail'] });
+      sessionSubRef.current = null;
       setSession(null);
+      setSelectedOrderNumber(null);
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/orders/')) {
+        syncBrowserPath('/orders');
+      }
       setStatusNotice(null);
       setBasketLines([]);
       setBasketEpoch((prev) => prev + 1);
@@ -219,7 +225,7 @@ export function StorefrontWorkspace({
       setAuthProblem(signInBanner);
       setSessionState('unauthenticated');
     },
-    [api, queryClient],
+    [api, queryClient, syncBrowserPath],
   );
 
   const handleSessionExpired = useCallback(async (): Promise<void> => {
@@ -235,7 +241,13 @@ export function StorefrontWorkspace({
 
   const handleCsrfRejected = useCallback(async (): Promise<CsrfResyncOutcome> => {
     try {
+      const previousSub = sessionSubRef.current;
       const refreshed = await api.getBffSession();
+      if (previousSub !== null && refreshed.sub !== previousSub) {
+        await handleSessionExpired();
+        return 'expired';
+      }
+      sessionSubRef.current = refreshed.sub;
       setSession(refreshed);
       return 'resynced';
     } catch (err) {
@@ -256,6 +268,7 @@ export function StorefrontWorkspace({
         if (cancelled) {
           return;
         }
+        sessionSubRef.current = activeSession.sub;
         setSession(activeSession);
         setAuthProblem(null);
         setSessionState('authenticated');
@@ -265,6 +278,7 @@ export function StorefrontWorkspace({
           return;
         }
         api.setCsrfToken(null);
+        sessionSubRef.current = null;
         setSession(null);
         if (isProblemError(err) && err.problem.status === 401) {
           setAuthProblem(null);
@@ -298,12 +312,14 @@ export function StorefrontWorkspace({
     try {
       const established = await api.exchangeDevBffSession(trimmedToken);
       setTokenInput('');
+      sessionSubRef.current = established.sub;
       setSession(established);
       setStatusNotice(null);
       setSessionState('authenticated');
     } catch (err) {
       api.setCsrfToken(null);
       setAuthProblem(toStructuredProblem(err));
+      sessionSubRef.current = null;
       setSession(null);
       setSessionState('unauthenticated');
     } finally {
@@ -364,6 +380,7 @@ export function StorefrontWorkspace({
               ...line,
               agreedPriceCents: product.price_cents,
               quantity: Math.min(maxCap, line.quantity + quantityToAdd),
+              externalRevision: (line.externalRevision ?? 0) + 1,
             }
           : line,
       );

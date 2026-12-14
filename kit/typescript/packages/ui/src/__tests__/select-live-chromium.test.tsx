@@ -124,6 +124,8 @@ describe('SelectContent live Chromium 1280x720 axe accessibility while open in A
             const excludeNodes = document.querySelectorAll('[data-radix-aria-hidden-exclude]');
             const mainEl = document.querySelector('main');
             const isMainHidden = Boolean(mainEl && mainEl.closest('[aria-hidden="true"]'));
+            const dialogEl = document.querySelector('[role="dialog"]');
+            const dialogHidden = dialogEl ? String(dialogEl.getAttribute('aria-hidden')) : 'closed';
             setMainTreeHidden(isMainHidden);
             setDomProbe(
               'inertCount=' +
@@ -131,7 +133,9 @@ describe('SelectContent live Chromium 1280x720 axe accessibility while open in A
                 ' excludeCount=' +
                 String(excludeNodes.length) +
                 ' mainTreeHidden=' +
-                String(isMainHidden),
+                String(isMainHidden) +
+                ' dialogAriaHidden=' +
+                dialogHidden,
             );
           };
           computeProbe();
@@ -230,6 +234,15 @@ describe('SelectContent live Chromium 1280x720 axe accessibility while open in A
                           </SelectGroup>
                         </SelectContent>
                       </Select>
+                    )}
+                  </FormField>
+                  <FormField label="Dialog probe state">
+                    {(controlProps) => (
+                      <Input
+                        {...controlProps}
+                        readOnly
+                        value={\`priority=\${priority} \${domProbe}\`}
+                      />
                     )}
                   </FormField>
                   <DialogFooter>
@@ -367,11 +380,19 @@ describe('SelectContent live Chromium 1280x720 axe accessibility while open in A
             '    Given the modal priority dialog is open in light mode',
             '    When the operator opens the Priority tier selector inside the dialog',
             '    Then the dialog selector popup has zero axe violations while main remains hidden behind the dialog',
+            '    When the operator chooses the Expedited priority option',
+            '    Then the dialog remains interactive with zero residual inert while main stays hidden behind the dialog',
+            '    When the operator dismisses the modal priority dialog',
+            '    Then the dialog closes with main restored and zero residual inert or exclude attributes in light mode',
             '',
             '  Scenario: Open SelectContent inside modal DialogContent passes axe in dark mode while keeping main hidden',
             '    Given the modal priority dialog is open in dark mode',
             '    When the operator opens the Priority tier selector inside the dialog',
             '    Then the dialog selector popup has zero axe violations while main remains hidden behind the dialog',
+            '    When the operator chooses the Critical priority option',
+            '    Then the dialog remains interactive in dark mode with zero residual inert while main stays hidden behind the dialog',
+            '    When the operator dismisses the modal priority dialog',
+            '    Then the dialog closes with main restored and zero residual inert or exclude attributes in dark mode',
             '',
           ].join('\n'),
           'utf8',
@@ -432,13 +453,19 @@ describe('SelectContent live Chromium 1280x720 axe accessibility while open in A
             text ===
             'the selector closes with zero residual inert or exclude attributes and zero axe violations'
           ) {
-            await ctx.expectInputValueByLabel('Probe state', 'status=in-review priority=standard inertCount=0 excludeCount=0 mainTreeHidden=false');
+            await ctx.expectInputValueByLabel(
+              'Probe state',
+              'status=in-review priority=standard inertCount=0 excludeCount=0 mainTreeHidden=false dialogAriaHidden=closed',
+            );
             await ctx.expectAxeClean();
           } else if (
             text ===
             'the selector closes in dark mode with zero residual inert or exclude attributes and zero axe violations'
           ) {
-            await ctx.expectInputValueByLabel('Probe state', 'status=completed priority=standard inertCount=0 excludeCount=0 mainTreeHidden=false');
+            await ctx.expectInputValueByLabel(
+              'Probe state',
+              'status=completed priority=standard inertCount=0 excludeCount=0 mainTreeHidden=false dialogAriaHidden=closed',
+            );
             await ctx.expectAxeClean();
           } else if (
             text === 'the operator opens the Priority tier selector inside the dialog'
@@ -450,6 +477,48 @@ describe('SelectContent live Chromium 1280x720 axe accessibility while open in A
           ) {
             await ctx.expectVisibleByRole('option', { name: 'Expedited' });
             await ctx.expectTextVisible('dialogMainTreeHidden=true');
+            await ctx.expectAxeClean();
+          } else if (text === 'the operator chooses the Expedited priority option') {
+            await ctx.clickByRole('option', { name: 'Expedited' });
+          } else if (text === 'the operator chooses the Critical priority option') {
+            await ctx.clickByRole('option', { name: 'Critical' });
+          } else if (
+            text ===
+            'the dialog remains interactive with zero residual inert while main stays hidden behind the dialog'
+          ) {
+            await ctx.expectInputValueByLabel(
+              'Dialog probe state',
+              'priority=expedited inertCount=0 excludeCount=0 mainTreeHidden=true dialogAriaHidden=null',
+            );
+            await ctx.expectAxeClean();
+          } else if (
+            text ===
+            'the dialog remains interactive in dark mode with zero residual inert while main stays hidden behind the dialog'
+          ) {
+            await ctx.expectInputValueByLabel(
+              'Dialog probe state',
+              'priority=critical inertCount=0 excludeCount=0 mainTreeHidden=true dialogAriaHidden=null',
+            );
+            await ctx.expectAxeClean();
+          } else if (text === 'the operator dismisses the modal priority dialog') {
+            await ctx.clickByRole('button', { name: 'Cancel' });
+          } else if (
+            text ===
+            'the dialog closes with main restored and zero residual inert or exclude attributes in light mode'
+          ) {
+            await ctx.expectInputValueByLabel(
+              'Probe state',
+              'status=all priority=expedited inertCount=0 excludeCount=0 mainTreeHidden=false dialogAriaHidden=closed',
+            );
+            await ctx.expectAxeClean();
+          } else if (
+            text ===
+            'the dialog closes with main restored and zero residual inert or exclude attributes in dark mode'
+          ) {
+            await ctx.expectInputValueByLabel(
+              'Probe state',
+              'status=all priority=critical inertCount=0 excludeCount=0 mainTreeHidden=false dialogAriaHidden=closed',
+            );
             await ctx.expectAxeClean();
           }
         });
