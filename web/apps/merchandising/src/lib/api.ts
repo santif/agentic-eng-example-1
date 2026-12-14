@@ -64,6 +64,12 @@ export interface ProductConfirmationResponse {
   readonly product_code: string;
 }
 
+export type PortalProblemUiKind = 'default' | 'session-expired' | 'csrf-resynced';
+
+export interface PortalUiProblem extends StructuredProblem {
+  readonly uiKind?: PortalProblemUiKind;
+}
+
 const REFUSAL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   'not-authenticated': 'Your session is not authenticated or the supplied credential could not be verified.',
   'not-authorised': 'This credential does not hold the merchandiser role required for catalogue administration.',

@@ -627,6 +627,28 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           }
         }),
       ).rejects.toThrow(PhaseBoundaryViolationError);
+      await expect(
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            await ctx.capability('seedAuth');
+          } else if (ctx.step.phase === 'When') {
+            await ctx.navigate('/queue');
+          } else if (ctx.step.phase === 'Then') {
+            await ctx.reload();
+          }
+        }),
+      ).rejects.toThrow(PhaseBoundaryViolationError);
+      await expect(
+        phaseSession.run(async (ctx) => {
+          if (ctx.step.phase === 'Given') {
+            await ctx.capability('seedAuth');
+          } else if (ctx.step.phase === 'When') {
+            await ctx.navigate('/queue');
+          } else if (ctx.step.phase === 'Then') {
+            await ctx.setColorScheme('dark');
+          }
+        }),
+      ).rejects.toThrow(PhaseBoundaryViolationError);
 
       // M5.2: allowHttpStatus(>= 500) is strictly rejected (5xx can never be allowlisted to PASS),
       // while allowHttpStatus(403) / allowRequestFailure(...) record auditable entries in step.actions
@@ -689,7 +711,7 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       expect(failAssertRes.evidence.scenarios[0]!.steps[2]!.status).toBe('FAIL');
       expect(failAssertRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
         kind: 'expectElementCount',
-        expected: 5,
+        expected: { role: 'listitem', name: null, exact: false, count: 5 },
         observed: 1,
         passed: false,
       });
@@ -743,20 +765,24 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       ).rejects.toThrow(BrowserVerificationIntegrityError);
       writeFileSync(featureAbs, featureText, 'utf8');
 
-      // Happy-path PASS including reload() inside Then (M1)
+      // Happy-path PASS with reload() in When and strictly observational Then (zero actions in Then)
       const runCleanSteps = async (ctx: Parameters<Parameters<typeof phaseSession.run>[0]>[0]) => {
         if (ctx.step.text === 'the operator is authenticated') {
           await ctx.capability('seedAuth');
         } else if (ctx.step.text === 'the operator opens the queue page') {
           await ctx.navigate('/queue');
-        } else if (ctx.step.text === 'the heading "Workspace Queue" is visible') {
           await ctx.reload();
+        } else if (ctx.step.text === 'the heading "Workspace Queue" is visible') {
           await ctx.expectPathname('/queue');
           await ctx.expectVisibleByRole('heading', { name: 'Workspace Queue' });
           await ctx.expectTextVisible('reloaded:true');
         } else if (ctx.step.text === '2 queue rows are listed in order') {
           await ctx.expectElementCount('listitem', 2);
-          await ctx.expectOrderedTexts('listitem', ['REC-1', 'REC-2']);
+          await ctx.expectOrderedTexts('listitem', ['REC-1', 'REC-2'], {
+            name: /REC/,
+            exact: false,
+          });
+          await ctx.expectInputValueByLabel('Filter query', 'REC-1', { exact: true });
         }
       };
 
@@ -767,6 +793,9 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           roleItems: {
             heading: ['Workspace Queue'],
             listitem: ['REC-1', 'REC-2'],
+          },
+          inputValues: {
+            'Filter query': 'REC-1',
           },
           httpResponses: [
             {
@@ -791,9 +820,31 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       expect(passRes.evidence.scenarios[0]!.network_trace[0]!.url).toBe(
         'http://127.0.0.1:4173/api/records?token=[REDACTED]',
       );
-      expect(passRes.evidence.scenarios[0]!.steps[2]!.actions).toContain('reload()');
+      expect(passRes.evidence.scenarios[0]!.steps[1]!.actions).toContain('reload()');
+      expect(passRes.evidence.scenarios[0]!.steps[2]!.actions).toEqual([]);
+      expect(passRes.evidence.scenarios[0]!.steps[3]!.assertions[1]).toMatchObject({
+        kind: 'expectOrderedTexts',
+        expected: {
+          role: 'listitem',
+          name: '/REC/',
+          exact: false,
+          texts: ['REC-1', 'REC-2'],
+        },
+        observed: ['REC-1', 'REC-2'],
+        passed: true,
+      });
+      expect(passRes.evidence.scenarios[0]!.steps[3]!.assertions[2]).toMatchObject({
+        kind: 'expectInputValueByLabel',
+        expected: {
+          label: 'Filter query',
+          exact: true,
+          value: 'REC-1',
+        },
+        observed: 'REC-1',
+        passed: true,
+      });
 
-      // LC: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
+      // LC + L2 + L-K2: HTTP status prose leak parity in gherkin-spec.ts (loadFeatureSpec)
       expect(() =>
         assertPureGherkinHttpProse(
           'Feature: F\n  Scenario: S\n    Then the server responds with 422 because the amount is invalid\n',
@@ -808,7 +859,39 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       ).toThrow(/returns 503/i);
       expect(() =>
         assertPureGherkinHttpProse(
-          'Feature: F\n  Scenario: S\n    When the requester returns 300 with a receipt\n    Then the directory search returns 200 records\n',
+          'Feature: F\n  Scenario: S\n    Then error 422 with a message appears\n',
+          'probe.feature',
+        ),
+      ).toThrow(/error 422/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    Then the server says 503\n',
+          'probe.feature',
+        ),
+      ).toThrow(/says 503/i);
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    Then service unavailable 503 appears\n',
+          'probe.feature',
+        ),
+      ).toThrow(/service unavailable 503/i);
+      for (const conj of ['Then', 'And', 'But', 'When', 'that', 'if']) {
+        expect(() =>
+          assertPureGherkinHttpProse(
+            `Feature: F\n  Scenario: S\n    Then the form checks ${conj} 422 is returned\n`,
+            'probe.feature',
+          ),
+        ).toThrow(/422 is returned/i);
+        expect(() =>
+          assertPureGherkinHttpProse(
+            `Feature: F\n  Scenario: S\n    ${conj === 'that' || conj === 'if' ? 'Then ' + conj : conj} 503 is returned\n`,
+            'probe.feature',
+          ),
+        ).toThrow(/503 is returned/i);
+      }
+      expect(() =>
+        assertPureGherkinHttpProse(
+          'Feature: F\n  Scenario: S\n    When the requester returns 300 with a receipt\n    And the line fails 500 to 550 grams tolerance\n    And the coordinator answers 500 to the supplier\n    Then the directory search returns 200 records\n',
           'probe.feature',
         ),
       ).not.toThrow();
@@ -892,7 +975,24 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
       expect(delayedZeroCountRes.evidence.status).toBe('FAIL');
       expect(delayedZeroCountRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
         kind: 'expectElementCount',
-        expected: 0,
+        expected: { role: 'listitem', name: null, exact: false, count: 0 },
+        observed: 1,
+        passed: false,
+      });
+
+      const namedCountRes = await failAssertSession.run(async (ctx) => {
+        if (ctx.step.phase === 'Given') {
+          await ctx.capability('seedAuth');
+        } else if (ctx.step.phase === 'When') {
+          await ctx.navigate('/queue');
+        } else if (ctx.step.text.includes('heading')) {
+          await ctx.expectElementCount('listitem', 2, { name: 'REC-1', exact: true });
+        }
+      });
+      expect(namedCountRes.evidence.status).toBe('FAIL');
+      expect(namedCountRes.evidence.scenarios[0]!.steps[2]!.assertions[0]).toEqual({
+        kind: 'expectElementCount',
+        expected: { role: 'listitem', name: 'REC-1', exact: true, count: 2 },
         observed: 1,
         passed: false,
       });
@@ -958,6 +1058,24 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         'Then the operation fails with 409 due to a duplicate key',
         'Then the form displays a 422 refusal to the operator',
         'Then the form displays a 409 rejection banner',
+        'Then the service rejects it with 422',
+        'Then the operator receives 422',
+        'Then the visitor gets 404',
+        'Then the dialog reports 400 Bad Request',
+        'Then the gate reports 401 Unauthorized and 403 Forbidden',
+        'Then the lookup reports 404 Not Found or 409 Conflict',
+        'Then validation reports 422 Unprocessable',
+        'Then outage reports 503 Service Unavailable or 500 Internal Server Error',
+        'Then the request is refused with 403',
+        'Then the request is refused with a 422',
+        'Then the service refuses it with 422',
+        'Then the service refuses it with a 409',
+        'Then the duplicate entry refused 409',
+        'Then the gateway replies 503',
+        'Then the upstream replied with 404',
+        'Then an error 422 banner appears',
+        'Then the response code is 404',
+        'Then the status code is 422',
       ]) {
         writeFileSync(
           fPath,
@@ -976,7 +1094,7 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
         );
       }
 
-      // Business quantities such as "200 items", "300 entries", and "404 grams" MUST pass without false positives
+      // Business quantities and generic count nouns such as "200 items", "300 entries", "404 grams", "500 errors", and "401 codes" MUST pass without false positives
       writeFileSync(
         fPath,
         [
@@ -984,6 +1102,12 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
           'Feature: Pure business quantities',
           '  Scenario: Large batch counts',
           '    Given the warehouse holds 200 items and 300 entries',
+          '    And the legacy import summary lists 500 errors across 401 codes',
+          '    And the reward balance credits 500 loyalty points to the member',
+          '    And the voucher code is 412 for the seasonal promotion',
+          '    And the transfer is refused with 400 damaged items',
+          '    And the operator reports error 404 crates missing',
+          '    And the supervisor refuses the substitution with 409 reasons',
           '    When the operator weighs 404 grams into a 500 gram container',
           '    Then the batch returns 200 items to the active shelf',
           '',
@@ -995,5 +1119,134 @@ describe('@kit/testing subpath isolation, loadFeatureSpec, withContractTest, and
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
+  });
+
+  it('T5 boundary redaction: redacts JWTs and sensitive headers after real/escaped newlines, without word boundaries, and across HAR payloads', () => {
+    const sampleJwt =
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345';
+
+    expect(redactSensitiveText(`- text:\n${sampleJwt}`)).toBe('- text:\n[REDACTED]');
+    expect(redactSensitiveText(`- text:\\n${sampleJwt}`)).toBe('- text:\\n[REDACTED]');
+    expect(redactSensitiveText(`prefix_${sampleJwt} suffix`)).toBe('prefix_[REDACTED] suffix');
+    expect(
+      redactSensitiveText(
+        `escaped:\\u0065yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345 pct:%65yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345`,
+      ),
+    ).toBe('escaped:[REDACTED] pct:[REDACTED]');
+    expect(
+      redactSensitiveText(
+        'http://127.0.0.1:4173/cb?session_state=raw_oidc_session&state=raw_state',
+      ),
+    ).toBe('http://127.0.0.1:4173/cb?session_state=[REDACTED]&state=[REDACTED]');
+    expect(
+      redactSensitiveText('{"authenticated":true,"csrf_token":"raw_csrf_tok","csrf":"raw_csrf2"}'),
+    ).toBe('{"authenticated":true,"csrf_token":"[REDACTED]","csrf":"[REDACTED]"}');
+    expect(
+      redactSensitiveText(
+        'token=raw_form_tok&csrf_token=raw_form_csrf\ncode=raw_form_code&state=raw_form_state',
+      ),
+    ).toBe('token=[REDACTED]&csrf_token=[REDACTED]\ncode=[REDACTED]&state=[REDACTED]');
+    expect(redactSensitiveText('{"x":"session=raw_quoted_sess","y":"code=raw_qcode&state=raw_qstate"}')).toBe(
+      '{"x":"session=[REDACTED]","y":"code=[REDACTED]&state=[REDACTED]"}',
+    );
+    const rawMultipart = [
+      '------FormBoundary99',
+      'Content-Disposition: form-data; name="csrf_token"',
+      '',
+      'raw_multipart_csrf_secret',
+      '------FormBoundary99',
+      'Content-Disposition: form-data; name="title"',
+      '',
+      'Safe public title',
+      '------FormBoundary99',
+      'Content-Disposition: form-data; name="password"',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'raw_multipart_pw_secret',
+      '------FormBoundary99--',
+    ].join('\r\n');
+    const scrubbedMultipart = redactSensitiveText(rawMultipart);
+    expect(scrubbedMultipart).not.toContain('raw_multipart_csrf_secret');
+    expect(scrubbedMultipart).not.toContain('raw_multipart_pw_secret');
+    expect(scrubbedMultipart).toContain('Safe public title');
+    expect(redactSensitiveText(scrubbedMultipart)).toBe(scrubbedMultipart);
+
+    expect(
+      redactSensitiveText(
+        'trace:\nCookie: bff_session=rawsecret123\nSet-Cookie: sid=raw2\nAuthorization: Bearer rawtok\nnext: ok',
+      ),
+    ).toBe(
+      'trace:\nCookie: [REDACTED]\nSet-Cookie: [REDACTED]\nAuthorization: Bearer [REDACTED]\nnext: ok',
+    );
+
+    expect(
+      redactSensitiveText(
+        'trace:\\nCookie: bff_session=rawsecret123\\nSet-Cookie: sid=raw2\\nAuthorization: Bearer rawtok\\nnext: ok',
+      ),
+    ).toBe(
+      'trace:\\nCookie: [REDACTED]\\nSet-Cookie: [REDACTED]\\nAuthorization: Bearer [REDACTED]\\nnext: ok',
+    );
+
+    const redactedHar = redactHarJson({
+      log: {
+        entries: [
+          {
+            request: {
+              url: `http://127.0.0.1:4173/cb?token=url_sec&note=prefix_${sampleJwt}`,
+              headers: [
+                { name: 'Cookie', value: 'bff_session=cookie_sec' },
+                { name: 'X-Debug-Note', value: `line1\n${sampleJwt}` },
+              ],
+              cookies: [{ name: 'bff_session', value: 'cookie_val_sec' }],
+              postData: {
+                mimeType: 'application/x-www-form-urlencoded',
+                params: [
+                  { name: 'csrf_token', value: 'param_csrf_sec' },
+                  { name: 'code', value: 'param_code_sec' },
+                ],
+                text: `token=form_tok_sec&code=form_code_sec&note=\\n${sampleJwt}\\nCookie: bff_session=post_sec`,
+              },
+            },
+            response: {
+              headers: [{ name: 'Set-Cookie', value: 'bff_session=resp_sec; HttpOnly' }],
+              cookies: [{ name: 'bff_session', value: 'resp_cookie_sec' }],
+                content: {
+                  mimeType: 'application/json',
+                  text: `{"dump":"\\n${sampleJwt}\\nAuthorization: Bearer resp_bearer","embedded":"session=resp_quoted_sess"}`,
+                },
+              },
+            },
+            {
+              request: {
+                url: 'http://127.0.0.1:4173/upload',
+                headers: [],
+                cookies: [],
+                postData: {
+                  mimeType: 'multipart/form-data; boundary=----FormBoundary99',
+                  text: rawMultipart,
+                },
+              },
+              response: { headers: [], cookies: [] },
+            },
+          ],
+        },
+      });
+    const serializedHar = JSON.stringify(redactedHar);
+    expect(serializedHar).not.toContain('eyJhbGci');
+    expect(serializedHar).not.toContain('url_sec');
+    expect(serializedHar).not.toContain('cookie_sec');
+    expect(serializedHar).not.toContain('cookie_val_sec');
+    expect(serializedHar).not.toContain('post_sec');
+    expect(serializedHar).not.toContain('param_csrf_sec');
+    expect(serializedHar).not.toContain('param_code_sec');
+    expect(serializedHar).not.toContain('form_tok_sec');
+    expect(serializedHar).not.toContain('form_code_sec');
+    expect(serializedHar).not.toContain('resp_sec');
+    expect(serializedHar).not.toContain('resp_cookie_sec');
+    expect(serializedHar).not.toContain('resp_bearer');
+    expect(serializedHar).not.toContain('resp_quoted_sess');
+    expect(serializedHar).not.toContain('raw_multipart_csrf_secret');
+    expect(serializedHar).not.toContain('raw_multipart_pw_secret');
+    expect(serializedHar).toContain('Safe public title');
   });
 });

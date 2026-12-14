@@ -66,6 +66,7 @@ export type AriaRoleName = Parameters<Page['getByRole']>[0];
 
 export const VALID_ASSERTION_KINDS = [
   'expectVisibleByRole',
+  'expectFocusedByRole',
   'expectTextVisible',
   'expectHidden',
   'expectElementCount',
@@ -162,6 +163,7 @@ const SENSITIVE_QUERY_PARAM_NAMES = new Set([
   'refresh_token',
   'code',
   'state',
+  'session_state',
   'csrf',
   'csrf_token',
   'secret',
@@ -174,12 +176,24 @@ const SENSITIVE_QUERY_PARAM_NAMES = new Set([
   'signature',
 ]);
 
-const JWT_TOKEN_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const RAW_HEADER_LINE_SECRET_RE = /\b((?:cookie|set-cookie|x-csrf-token)\s*:\s*)([^\r\n]+)/gim;
+const JWT_TOKEN_RE =
+  /(?:e|\\u0065|%65)(?:y|\\u0079|%79)(?:J|\\u004[aA]|%4[aA])[A-Za-z0-9_-]{8,}(?:\.|%2[eE])[A-Za-z0-9_-]{8,}(?:\.|%2[eE])[A-Za-z0-9_-]{8,}/g;
+const RAW_HEADER_LINE_SECRET_RE =
+  /(^|[^A-Za-z0-9_-]|\\[rnt])((?:cookie|set-cookie|x-csrf-token)\s*:\s*)((?:[^\\\r\n"]|\\[^rnt"])+)/gim;
 const RAW_AUTH_SECRET_RE =
-  /\b((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+)([^\s"',;}\r\n]+)/gim;
+  /(^|[^A-Za-z0-9_-]|\\[rnt])((?:authorization|proxy-authorization)\s*:\s*(?:bearer|basic)\s+)((?:[^\\\s"',;}\r\n]|\\[^rnt"\\])+)/gim;
 const SENSITIVE_QUERY_PARAM_RE =
-  /([?&](?:token|access_token|id_token|refresh_token|code|state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)([^&#\s"',;})\r\n]+)/gi;
+  /([?&](?:token|access_token|id_token|refresh_token|code|state|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)/gi;
+const LEADING_FORM_SECRET_RE =
+  /(^|[\r\n"]|\\[rnt"])((?:token|access_token|id_token|refresh_token|session_state|csrf|csrf_token|secret|password|session|session_id|api_key|apikey|sig|signature)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)/gim;
+const LEADING_FORM_CODE_STATE_AMP_RE =
+  /(^|[\r\n"]|\\[rnt"])((?:code|state)=)((?:[^&#\\\s"',;})\r\n]|\\[^rnt"\\])+)(?=&)/gim;
+const JSON_KV_SECRET_RE =
+  /(\\"(?:cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)\\"\s*:\s*\\"|"(?:cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|csrf_token|csrf)"\s*:\s*")((?:[^\\"]|\\[^"\\])+)(\\"|")/gi;
+const MULTIPART_FORM_SECRET_RE =
+  /(content-disposition\s*:\s*form-data\s*;[^\r\n]*?\bname\s*=\s*(?:\\"|["'])?(?:access_token|id_token|refresh_token|token|session_state|session_id|session|x-csrf-token|csrf_token|csrf|proxy-authorization|authorization|api_key|apikey|signature|sig|password|secret|cookie|code|state)(?:\\"|["']|[;\s\r\n])[^\r\n]*\r?\n(?:[A-Za-z0-9_-]+\s*:[^\r\n]*\r?\n)*\r?\n)((?!--)[^\r\n]+(?:\r?\n(?!--)[^\r\n]+)*)/gi;
+const ESCAPED_MULTIPART_FORM_SECRET_RE =
+  /(content-disposition\s*:\s*form-data\s*;(?:(?!\\[rn]).)*?\bname\s*=\s*(?:\\"|["'])?(?:access_token|id_token|refresh_token|token|session_state|session_id|session|x-csrf-token|csrf_token|csrf|proxy-authorization|authorization|api_key|apikey|signature|sig|password|secret|cookie|code|state)(?:\\"|["';\s]|(?=\\[rn]))(?:(?!\\[rn]).)*(?:\\r\\n|\\n)(?:[A-Za-z0-9_-]+\s*:(?:(?!\\[rn]).)*(?:\\r\\n|\\n))*(?:\\r\\n|\\n))((?!--)(?:(?!\\[rn]|["\\]).)+)/gi;
 
 export function isSensitiveHeaderOrCookieName(headerOrCookieName: string): boolean {
   const lower = headerOrCookieName.trim().toLowerCase();
@@ -207,8 +221,13 @@ export function redactSensitiveText(input: string): string {
   return input
     .replace(JWT_TOKEN_RE, '[REDACTED]')
     .replace(SENSITIVE_QUERY_PARAM_RE, '$1[REDACTED]')
-    .replace(RAW_HEADER_LINE_SECRET_RE, '$1[REDACTED]')
-    .replace(RAW_AUTH_SECRET_RE, '$1[REDACTED]');
+    .replace(LEADING_FORM_SECRET_RE, '$1$2[REDACTED]')
+    .replace(LEADING_FORM_CODE_STATE_AMP_RE, '$1$2[REDACTED]')
+    .replace(MULTIPART_FORM_SECRET_RE, '$1[REDACTED]')
+    .replace(ESCAPED_MULTIPART_FORM_SECRET_RE, '$1[REDACTED]')
+    .replace(RAW_HEADER_LINE_SECRET_RE, '$1$2[REDACTED]')
+    .replace(RAW_AUTH_SECRET_RE, '$1$2[REDACTED]')
+    .replace(JSON_KV_SECRET_RE, '$1[REDACTED]$3');
 }
 
 export function redactHeadersMap(
@@ -283,9 +302,49 @@ export function redactHarJson(harValue: unknown): unknown {
           }
         }
       }
-      const postData = msgObj.postData as { text?: unknown } | undefined;
-      if (postData && typeof postData.text === 'string') {
-        postData.text = redactSensitiveText(postData.text);
+      const postData = msgObj.postData as
+        | { mimeType?: unknown; text?: unknown; params?: unknown }
+        | undefined;
+      if (postData) {
+        if (typeof postData.text === 'string') {
+          const rawPostText = postData.text;
+          const mime = typeof postData.mimeType === 'string' ? postData.mimeType.toLowerCase() : '';
+          const looksFormEncoded =
+            mime.includes('application/x-www-form-urlencoded') ||
+            (!rawPostText.trimStart().startsWith('{') &&
+              !rawPostText.trimStart().startsWith('[') &&
+              rawPostText.includes('=') &&
+              !rawPostText.includes(' '));
+          const formScrubbed = looksFormEncoded
+            ? rawPostText
+                .split('&')
+                .map((pair) => {
+                  const eqIdx = pair.indexOf('=');
+                  if (eqIdx <= 0) {
+                    return pair;
+                  }
+                  const k = pair.slice(0, eqIdx);
+                  return isSensitiveQueryParamName(k) || isSensitiveHeaderOrCookieName(k)
+                    ? `${k}=[REDACTED]`
+                    : `${k}=${redactSensitiveText(pair.slice(eqIdx + 1))}`;
+                })
+                .join('&')
+            : rawPostText;
+          postData.text = redactSensitiveText(formScrubbed);
+        }
+        if (Array.isArray(postData.params)) {
+          for (const p of postData.params) {
+            if (typeof p === 'object' && p !== null) {
+              const pRec = p as { name?: unknown; value?: unknown };
+              if (typeof pRec.name === 'string' && typeof pRec.value === 'string') {
+                pRec.value =
+                  isSensitiveQueryParamName(pRec.name) || isSensitiveHeaderOrCookieName(pRec.name)
+                    ? '[REDACTED]'
+                    : redactSensitiveText(pRec.value);
+              }
+            }
+          }
+        }
       }
       const content = msgObj.content as { text?: unknown } | undefined;
       if (content && typeof content.text === 'string') {
@@ -387,6 +446,13 @@ export interface RoleObservation {
   readonly texts: ReadonlyArray<string>;
 }
 
+export interface FocusObservation {
+  readonly count: number;
+  readonly focused: boolean;
+  readonly activeTag: string | null;
+  readonly activeAriaLabel: string | null;
+}
+
 export interface TextObservation {
   readonly visible: boolean;
   readonly count: number;
@@ -436,6 +502,10 @@ export interface BrowserScenarioDriver {
     }>,
   ): Promise<void>;
   observeByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<RoleObservation>;
+  observeFocusByRole?(
+    role: AriaRoleName,
+    options?: AccessibleQueryOptions,
+  ): Promise<FocusObservation>;
   observeText(text: string | RegExp, options?: { exact?: boolean }): Promise<TextObservation>;
   observeInputValueByLabel(
     label: string | RegExp,
@@ -798,6 +868,47 @@ export function createPlaywrightChromiumDriverFactory(
           const texts = rawTexts.map((t) => t.replace(/\s+/g, ' ').trim());
           return { visible, count, texts };
         },
+        async observeFocusByRole(
+          role: AriaRoleName,
+          opts?: AccessibleQueryOptions,
+        ): Promise<FocusObservation> {
+          const loc = pickRoleLocator(role, opts);
+          const count = await loc.count();
+          if (count === 0) {
+            const activeMeta = await page
+              .evaluate(() => {
+                const active = document.activeElement;
+                return {
+                  activeTag: active ? active.tagName.toLowerCase() : null,
+                  activeAriaLabel: active ? active.getAttribute('aria-label') : null,
+                };
+              })
+              .catch(() => ({ activeTag: null, activeAriaLabel: null }));
+            return {
+              count: 0,
+              focused: false,
+              activeTag: activeMeta.activeTag,
+              activeAriaLabel: activeMeta.activeAriaLabel,
+            };
+          }
+          const focusInfo = await loc
+            .first()
+            .evaluate((el) => {
+              const active = document.activeElement;
+              return {
+                focused: el === active,
+                activeTag: active ? active.tagName.toLowerCase() : null,
+                activeAriaLabel: active ? active.getAttribute('aria-label') : null,
+              };
+            })
+            .catch(() => ({ focused: false, activeTag: null, activeAriaLabel: null }));
+          return {
+            count,
+            focused: focusInfo.focused,
+            activeTag: focusInfo.activeTag,
+            activeAriaLabel: focusInfo.activeAriaLabel,
+          };
+        },
         async observeText(
           text: string | RegExp,
           opts?: { exact?: boolean },
@@ -1032,6 +1143,7 @@ export interface StepExecutionContext {
   allowHttpStatus(status: number, urlSubstring?: string): void;
   allowRequestFailure(urlSubstring?: string): void;
   expectVisibleByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<void>;
+  expectFocusedByRole(role: AriaRoleName, options?: AccessibleQueryOptions): Promise<void>;
   expectTextVisible(text: string | RegExp, options?: { exact?: boolean }): Promise<void>;
   expectHidden(text: string | RegExp, options?: { exact?: boolean }): Promise<void>;
   expectElementCount(
@@ -1393,13 +1505,15 @@ export function createBrowserVerificationSession(
                   await driver.waitForSettled?.();
                 },
                 async reload(): Promise<void> {
-                  // Read-only reload() is explicitly allowed in Given, When, AND Then to verify persistence across reloads.
+                  // reload() is permitted solely in Given and When steps; Then steps are strictly observational.
+                  ensureNotThenMutation('reload');
                   actions.push('reload()');
                   uiActionCount += 1;
                   await driver.reload();
                   await driver.waitForSettled?.();
                 },
                 async setColorScheme(scheme: BrowserColorScheme): Promise<void> {
+                  ensureNotThenMutation('setColorScheme');
                   actions.push(`setColorScheme(${scheme})`);
                   uiActionCount += 1;
                   await driver.setColorScheme?.(scheme);
@@ -1508,6 +1622,48 @@ export function createBrowserVerificationSession(
                     `Expected accessible role "${formatQueryTarget(role, queryOpts)}" to be visible, observed count=${String(observed.count)}, visible=${String(observed.visible)}.`,
                   );
                 },
+                async expectFocusedByRole(
+                  role: AriaRoleName,
+                  queryOpts?: AccessibleQueryOptions,
+                ): Promise<void> {
+                  ensureThenAssertionPhase('expectFocusedByRole');
+                  const { observed, passed } = await pollAssertion(async () => {
+                    if (!driver.observeFocusByRole) {
+                      return {
+                        observed: {
+                          count: 0,
+                          focused: false,
+                          activeTag: null,
+                          activeAriaLabel: null,
+                        },
+                        passed: false,
+                      };
+                    }
+                    const obs = await driver.observeFocusByRole(role, queryOpts);
+                    return {
+                      observed: {
+                        ...obs,
+                        activeAriaLabel:
+                          obs.activeAriaLabel !== null
+                            ? redactSensitiveText(obs.activeAriaLabel)
+                            : null,
+                      },
+                      passed: obs.count > 0 && obs.focused,
+                    };
+                  });
+                  const expected = {
+                    role,
+                    ...(queryOpts?.name !== undefined ? { name: String(queryOpts.name) } : {}),
+                    focused: true,
+                  };
+                  recordAndEnforceAssertion(
+                    'expectFocusedByRole',
+                    expected,
+                    observed,
+                    passed,
+                    `Expected accessible role "${formatQueryTarget(role, queryOpts)}" to hold document focus (el === document.activeElement), observed count=${String(observed.count)}, focused=${String(observed.focused)}, activeTag=${String(observed.activeTag)}.`,
+                  );
+                },
                 async expectTextVisible(
                   text: string | RegExp,
                   queryOpts?: { exact?: boolean },
@@ -1558,7 +1714,12 @@ export function createBrowserVerificationSession(
                       : await pollAssertion(evaluateCount);
                   recordAndEnforceAssertion(
                     'expectElementCount',
-                    expectedCount,
+                    {
+                      role,
+                      name: queryOpts?.name !== undefined ? String(queryOpts.name) : null,
+                      exact: queryOpts?.exact ?? false,
+                      count: expectedCount,
+                    },
                     observed,
                     passed,
                     `Expected ${String(expectedCount)} "${formatQueryTarget(role, queryOpts)}" element(s), observed ${String(observed)}.`,
@@ -1587,10 +1748,15 @@ export function createBrowserVerificationSession(
                       : await pollAssertion(evaluateOrdered);
                   recordAndEnforceAssertion(
                     'expectOrderedTexts',
-                    expectedArr,
+                    {
+                      role,
+                      name: queryOpts?.name !== undefined ? String(queryOpts.name) : null,
+                      exact: queryOpts?.exact ?? false,
+                      texts: expectedArr,
+                    },
                     observed,
                     passed,
-                    `Expected ordered texts ${JSON.stringify(expectedArr)}, observed ${JSON.stringify(observed)}.`,
+                    `Expected ordered texts ${JSON.stringify(expectedArr)} for "${formatQueryTarget(role, queryOpts)}", observed ${JSON.stringify(observed)}.`,
                   );
                 },
                 async expectPathname(expectedPathname: string | RegExp): Promise<void> {
@@ -1626,7 +1792,11 @@ export function createBrowserVerificationSession(
                   });
                   recordAndEnforceAssertion(
                     'expectInputValueByLabel',
-                    expectedValue,
+                    {
+                      label: String(label),
+                      exact: queryOpts?.exact ?? false,
+                      value: expectedValue,
+                    },
                     observed,
                     passed,
                     `Expected input "${String(label)}" to have value "${expectedValue}", observed ${JSON.stringify(observed)}.`,
@@ -1669,7 +1839,7 @@ export function createBrowserVerificationSession(
                     const shotRel = `screenshots/scenario-${String(sIdx + 1)}-step-${String(stIdx + 1)}.png`;
                     await driver.captureScreenshotPng(join(outDir, shotRel));
                     screenshots.push(shotRel);
-                    ariaSnapshot = await driver.captureAriaSnapshot();
+                    ariaSnapshot = redactSensitiveText(await driver.captureAriaSnapshot());
                   }
                 }
               } catch (err) {
@@ -1712,8 +1882,8 @@ export function createBrowserVerificationSession(
             await driver.waitForSettled?.();
             const finalAxe: EvidenceAxeRecord = latestAxeRecord ?? (await driver.runAxe());
             const telemetry = driver.collectTelemetry();
-            const failedReqs = telemetry.failedRequests ?? [];
-            const danglingReqs = telemetry.danglingRequests ?? [];
+            const failedReqs = (telemetry.failedRequests ?? []).map(redactSensitiveText);
+            const danglingReqs = (telemetry.danglingRequests ?? []).map(redactSensitiveText);
             const hasServer5xx = telemetry.networkTrace.some((n) => n.status >= 500);
 
             let scenarioStatus: VerificationVerdictStatus = scenarioStopStatus ?? 'PASS';

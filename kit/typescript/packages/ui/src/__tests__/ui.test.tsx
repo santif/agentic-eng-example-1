@@ -278,6 +278,12 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
 
       await user.click(screen.getByRole('button', { name: 'Open Scoped Dialog' }));
       const dialog = await screen.findByRole('dialog', { name: 'Confirm archive action' });
+      expect(dialog).toHaveClass(
+        'max-h-[calc(100vh-2rem)]',
+        'supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]',
+        'overflow-y-auto',
+        'overscroll-contain',
+      );
       const dialogScope = dialog.closest('[data-ds]');
       expect(dialogScope).not.toBeNull();
       expect(dialogScope).toHaveAttribute('data-ds', system);
@@ -296,6 +302,60 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
       await user.click(screen.getByRole('option', { name: 'Expedited' }));
     },
   );
+
+  it('bounds tall DialogContent to the viewport height with internal vertical scrolling even when max-width is overridden', async () => {
+    const { user } = renderWithDesignSystem(
+      <Dialog defaultOpen>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Inspect multi-row batch</DialogTitle>
+            <DialogDescription>
+              Review every flagged row and confirm or cancel the batch update.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            {Array.from({ length: 6 }, (_, index) => (
+              <FormField
+                key={index}
+                label={`Row ${String(index + 1)} count`}
+                error={`Row ${String(index + 1)} exceeds the allowed upper bound.`}
+              >
+                {(controlProps) => <Input {...controlProps} defaultValue={String(index + 10)} />}
+              </FormField>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline">
+              Cancel
+            </Button>
+            <Button type="button" variant="primary">
+              Confirm batch
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>,
+      { system: 'tactile', mode: 'light' },
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Inspect multi-row batch' });
+    expect(dialog).toHaveClass(
+      'fixed',
+      'left-1/2',
+      'top-1/2',
+      '-translate-x-1/2',
+      '-translate-y-1/2',
+      'max-h-[calc(100vh-2rem)]',
+      'supports-[height:100dvh]:max-h-[calc(100dvh-2rem)]',
+      'overflow-y-auto',
+      'overscroll-contain',
+      'max-w-2xl',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Confirm batch' })).toBeInTheDocument();
+    await expectNoAxeViolations(dialog.closest('[data-ds]')!);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 
   it('supports keyboard roving focus on Tabs, Space toggling on Checkbox/Switch, and option selection on Select', async () => {
     function InteractiveControls() {
@@ -414,7 +474,7 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(screen.getByText('Nothing queued')).toBeInTheDocument();
   });
 
-  it('H4 + M4 + L9: supports non-destructive draft typing, blur clamping, ArrowUp/ArrowDown stepping, safe-integer minor-unit parsing, and explicit aria-describedby links', async () => {
+  it('H4 + M4 + L6 + L9: supports non-destructive draft typing, out-of-range invalidation without blur clamping, ArrowUp/ArrowDown stepping, safe-integer minor-unit parsing, and explicit aria-describedby links', async () => {
     expect(parseDecimalToMinorUnits('19.99', 2)).toBe(1999);
     expect(parseDecimalToMinorUnits('0.05', 2)).toBe(5);
     expect(parseDecimalToMinorUnits('99999999999999999999.99', 2)).toBeNull();
@@ -519,23 +579,42 @@ describe('@kit/ui multi-design-system components, keyboard behavior, and axe acc
     expect(amountField).not.toHaveAttribute('aria-invalid');
     expect(screen.getByTestId('minor-out')).toHaveTextContent('1200');
 
-    // H4: Out-of-range "2.00" (< minMinor=500) flags aria-invalid while typing and clamps to 500 ("5.00") on blur
+    // L6: Out-of-range "2.00" (< minMinor=500) flags aria-invalid, emits onChangeMinor(null) + onValidityChange(false), and preserves "2.00" on blur without silent clamping
     await user.clear(amountField);
     await user.type(amountField, '2.00');
     expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
     await user.tab();
-    expect(amountField).toHaveValue('5.00');
-    expect(amountField).not.toHaveAttribute('aria-invalid');
-    expect(screen.getByTestId('minor-out')).toHaveTextContent('500');
+    expect(amountField).toHaveValue('2.00');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
 
-    // L4: Enter key commits & clamps an above-max draft ("99.00" > maxMinor=5000 -> "50.00" / 5000)
+    // L6: Above-max draft ("99.00" > maxMinor=5000) preserves "99.00", aria-invalid="true", null minor, and valid=false on Enter & blur (no silent clamp to 50.00)
     await user.clear(amountField);
     await user.type(amountField, '99.00');
     expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
     await user.keyboard('{Enter}');
-    expect(amountField).toHaveValue('50.00');
+    expect(amountField).toHaveValue('99.00');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+    await user.tab();
+    expect(amountField).toHaveValue('99.00');
+    expect(amountField).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('null');
+    expect(screen.getByTestId('minor-valid')).toHaveTextContent('false');
+
+    // Valid within-range shorthand "12" normalizes to "12.00" (1200) on blur
+    await user.clear(amountField);
+    await user.type(amountField, '12');
+    await user.tab();
+    expect(amountField).toHaveValue('12.00');
     expect(amountField).not.toHaveAttribute('aria-invalid');
-    expect(screen.getByTestId('minor-out')).toHaveTextContent('5000');
+    expect(screen.getByTestId('minor-out')).toHaveTextContent('1200');
     expect(screen.getByTestId('minor-valid')).toHaveTextContent('true');
 
     // H1: Typing valid "8.00" (800) followed by invalid "2,45", "1e3", or "abc" MUST immediately emit onChangeMinor(null)

@@ -5033,6 +5033,116 @@ portals:
             "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the workspace displays a 422 refusal message\n",
             "HTTP status phrase '422 refusal'",
         ),
+        (
+            "L4 rejects it with 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the service rejects it with 422\n",
+            "HTTP status phrase 'rejects it with 422'",
+        ),
+        (
+            "L4 receives 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the operator receives 422\n",
+            "HTTP status phrase 'receives 422'",
+        ),
+        (
+            "L4 gets 404 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the visitor gets 404\n",
+            "HTTP status phrase 'gets 404'",
+        ),
+        (
+            "L4 401 Unauthorized reason phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then an alert indicates 401 Unauthorized\n",
+            "HTTP status phrase '401 Unauthorized'",
+        ),
+        (
+            "L4 409 Conflict reason phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then an alert indicates 409 Conflict\n",
+            "HTTP status phrase '409 Conflict'",
+        ),
+        (
+            "L4 503 Service Unavailable reason phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then an alert indicates 503 Service Unavailable\n",
+            "HTTP status phrase '503 Service Unavailable'",
+        ),
+        (
+            "L6 is refused with 403 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the request is refused with 403\n",
+            "HTTP status phrase 'is refused with 403'",
+        ),
+        (
+            "L6 refuses it with 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the service refuses it with 422\n",
+            "HTTP status phrase 'refuses it with 422'",
+        ),
+        (
+            "L6 refused 409 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the duplicate entry refused 409\n",
+            "HTTP status phrase 'refused 409'",
+        ),
+        (
+            "L6 replies 503 and replied with 404 phrases are flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the gateway replies 503 after upstream replied with 404\n",
+            "HTTP status phrase 'replies 503'",
+        ),
+        (
+            "L6 error 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then an error 422 banner appears\n",
+            "HTTP status phrase 'error 422'",
+        ),
+        (
+            "L6 status code is 404 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the indicator shows status code is 404\n",
+            "HTTP status phrase 'status code is 404'",
+        ),
+        (
+            "R2-L1 is refused with a 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the request is refused with a 422\n",
+            "HTTP status phrase 'is refused with a 422'",
+        ),
+        (
+            "R2-L1 refuses it with a 409 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the service refuses it with a 409\n",
+            "HTTP status phrase 'refuses it with a 409'",
+        ),
+        (
+            "R3-L4 is refused with code 422 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the submission is refused with code 422\n",
+            "HTTP status phrase 'is refused with code 422'",
+        ),
+        (
+            "R3-L4 a 422 is returned phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then a 422 is returned by the gateway\n",
+            "HTTP status phrase 'a 422 is returned'",
+        ),
+        (
+            "R3-L4 error 422 blocks submission phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then error 422 blocks the submission\n",
+            "HTTP status phrase 'error 422'",
+        ),
+        (
+            "R3-L4 the refusal code is 409 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the refusal code is 409\n",
+            "HTTP status phrase 'refusal code is 409'",
+        ),
+        (
+            "R3-L4 the returned code is 404 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the returned code is 404\n",
+            "HTTP status phrase 'returned code is 404'",
+        ),
+        (
+            "R4-L2 error 422 with a message appears phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then error 422 with a message appears\n",
+            "HTTP status phrase 'error 422'",
+        ),
+        (
+            "R4-L2 the server says 503 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the server says 503\n",
+            "HTTP status phrase 'says 503'",
+        ),
+        (
+            "R4-L2 service unavailable 503 appears phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then service unavailable 503 appears\n",
+            "HTTP status phrase 'service unavailable 503'",
+        ),
     ] {
         tmp.write(
             "web/apps/intake-portal/src/features/intake/intake.feature",
@@ -5087,6 +5197,15 @@ Feature: Portal intake search and returns
       And the requester returns 300 with a receipt
       And the coordinator returns 200 because of a recall
       Then the directory search returns 200 records
+      And the legacy import summary lists 500 errors across 401 codes
+      And the reward balance credits 500 loyalty points to the member
+      And the voucher code is 412 for the seasonal promotion
+      And the transfer is refused with 400 damaged items
+      And the operator reports error 404 crates missing
+      And the supervisor refuses the substitution with 409 reasons
+      And the audit fails 401 records across the batch
+      And the line fails 500 to 550 grams tolerance
+      And the coordinator answers 500 to the supplier
       And operators react promptly to the updated count
 "##,
     );
@@ -5243,8 +5362,14 @@ Feature: Intake ticket verification
                     "actions": [],
                     "assertions": [
                         {
+                            "kind": "expectFocusedByRole",
+                            "expected": { "role": "button", "name": "Filter", "focused": true },
+                            "observed": { "count": 1, "focused": true, "activeTag": "button", "activeAriaLabel": null },
+                            "passed": true
+                        },
+                        {
                             "kind": "expectElementCount",
-                            "expected": 1,
+                            "expected": { "role": "listitem", "name": null, "exact": false, "count": 1 },
                             "observed": 1,
                             "passed": true
                         }
@@ -5437,6 +5562,41 @@ Feature: Intake ticket verification
                     serde_json::json!("inventedAssertion");
             }),
             &["has unsupported kind 'inventedAssertion'"],
+        ),
+        (
+            "Then step with non-empty actions (reload() forbidden in Then)",
+            Box::new(|d| {
+                d["scenarios"][0]["steps"][3]["actions"] = serde_json::json!(["reload()"]);
+            }),
+            &[
+                "Then-phase step #4",
+                "records forbidden browser/setup action(s)",
+                "Then steps must be strictly observational with empty 'actions'",
+            ],
+        ),
+        (
+            "T34 degenerate started_at 'Z' rejected",
+            Box::new(|d| {
+                d["started_at"] = serde_json::json!("Z");
+            }),
+            &["must be valid UTC RFC 3339 timestamps ending with 'Z'"],
+        ),
+        (
+            "T34 impossible calendar date in finished_at rejected",
+            Box::new(|d| {
+                d["finished_at"] = serde_json::json!("2026-02-30T10:00:05Z");
+            }),
+            &["must be valid UTC RFC 3339 timestamps ending with 'Z'"],
+        ),
+        (
+            "T34 finished_at preceding started_at rejected",
+            Box::new(|d| {
+                d["started_at"] = serde_json::json!("2026-12-12T10:00:10Z");
+                d["finished_at"] = serde_json::json!("2026-12-12T10:00:05Z");
+            }),
+            &[
+                "'finished_at' ('2026-12-12T10:00:05Z') must not precede 'started_at' ('2026-12-12T10:00:10Z')",
+            ],
         ),
         (
             "When PASS without browser action in portal-browser mode (L8)",
@@ -5720,6 +5880,293 @@ Feature: Intake ticket verification
                 "missing secret leak error {needles:?}, got: {secret_errs:?}"
             );
         }
+        let _ = fs::remove_file(ev_dir.join("trace.har"));
+    }
+
+    // 7. Additional T5 boundary probes: JSON-escaped newline/tab/unicode and non-word-boundary secrets
+    {
+        // (7a) JWT immediately after `\n` inside serialized JSON string (`\neyJ...` in raw file bytes)
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["steps"][3]["aria_snapshot"] = serde_json::json!(
+            "- text:\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345"
+        );
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs_newline_jwt =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify newline jwt in aria_snapshot");
+        assert!(
+            has_all(
+                &errs_newline_jwt,
+                &["evidence.json", "unredacted JWT token ('eyJ...')"]
+            ),
+            "expected JWT immediately after \\n in JSON string to fail, got: {errs_newline_jwt:?}"
+        );
+
+        // (7b) Unicode-escaped JWT (`\u0065yJ...` in raw JSON / HAR bytes)
+        restore_clean_files();
+        let mut unicode_doc = build_valid_evidence(&feature_sha, &tree_sha);
+        unicode_doc["scenarios"][0]["steps"][3]["aria_snapshot"] =
+            serde_json::json!("- text: __UNICODE_JWT_PROBE__");
+        let unicode_jwt_raw = serde_json::to_string_pretty(&unicode_doc).unwrap().replace(
+            "__UNICODE_JWT_PROBE__",
+            "\\u0065yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345",
+        );
+        assert!(
+            unicode_jwt_raw.contains("\\u0065yJhbGci") && !unicode_jwt_raw.contains("eyJhbGci"),
+            "raw JSON on disk must contain \\u0065yJ escape, not literal eyJ"
+        );
+        fs::write(&ev_json_path, unicode_jwt_raw).unwrap();
+        let errs_unicode_jwt =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify unicode-escaped jwt");
+        assert!(
+            has_all(
+                &errs_unicode_jwt,
+                &["evidence.json", "unredacted JWT token ('eyJ...')"]
+            ),
+            "expected Unicode-escaped JWT (\\u0065yJ...) to fail, got: {errs_unicode_jwt:?}"
+        );
+
+        // (7c) Concatenated JWT without leading word boundary (`prefix_eyJ...`)
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["steps"][3]["aria_snapshot"] = serde_json::json!(
+            "- text: prefix_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345"
+        );
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs_concat_jwt =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify concatenated jwt");
+        assert!(
+            has_all(
+                &errs_concat_jwt,
+                &["evidence.json", "unredacted JWT token ('eyJ...')"]
+            ),
+            "expected concatenated JWT (prefix_eyJ...) to fail, got: {errs_concat_jwt:?}"
+        );
+
+        // (7d) Sensitive headers (`Cookie:` and `Authorization: Bearer ...`) immediately after `\n` in a JSON string
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["diagnostic"] = serde_json::json!(
+            "trace:\nCookie: bff_session=rawsecret123\nAuthorization: Bearer rawbearer456"
+        );
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs_newline_header =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify newline Cookie/Authorization in diagnostic");
+        assert!(
+            has_all(
+                &errs_newline_header,
+                &["evidence.json", "unredacted 'Cookie' header value"]
+            ) && has_all(
+                &errs_newline_header,
+                &["evidence.json", "unredacted 'Authorization' credential"]
+            ),
+            "expected sensitive headers after \\n in JSON string to fail, got: {errs_newline_header:?}"
+        );
+        // Deduplication check: Cookie finding should appear once for evidence.json, not duplicated across raw + decoded passes
+        let cookie_err_count = errs_newline_header
+            .iter()
+            .filter(|e| {
+                e.contains("unredacted 'Cookie' header value")
+                    || e.contains("unredacted 'cookie' header value")
+            })
+            .count();
+        assert_eq!(
+            cookie_err_count, 1,
+            "expected deduplicated Cookie secret diagnostic, got: {errs_newline_header:?}"
+        );
+
+        // (7e) Malformed `.har` JSON with raw `\n`-escaped Cookie/JWT + recursive nested `.json` object/array sensitive keys
+        restore_clean_files();
+        fs::write(
+            ev_dir.join("broken.har"),
+            "{ malformed har \"dump\": \"trace:\\nCookie: bff_session=raw_in_broken\\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345\"",
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("nested.json"),
+            r#"{"meta":{"nested":{"X-CSRF-Token":"\u0072aw_csrf","Set-Cookie":["bff_session=raw_arr_cookie"]}}}"#,
+        )
+        .unwrap();
+        let errs_broken_har =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify malformed har and nested json");
+        let _ = fs::remove_file(ev_dir.join("broken.har"));
+        let _ = fs::remove_file(ev_dir.join("nested.json"));
+        for needles in [
+            &["broken.har", "malformed JSON"][..],
+            &["broken.har", "unredacted 'Cookie' header value"],
+            &["broken.har", "unredacted JWT token ('eyJ...')"],
+            &["nested.json", "unredacted 'X-CSRF-Token' field"],
+            &["nested.json", "unredacted 'Set-Cookie' field"],
+        ] {
+            assert!(
+                has_all(&errs_broken_har, needles),
+                "expected {needles:?}, got: {errs_broken_har:?}"
+            );
+        }
+
+        // (7f) L5 fail-closed checks: unlisted extension + non-UTF-8 bytes, fake `.png` hiding secret,
+        //      symlink rejection, `"csrf_token"` / `"csrf"` JSON body fields, `session_state` query param,
+        //      and literal `\u0065yJ` / `%65yJ` in plain `.md` / `.txt` files
+        restore_clean_files();
+        let mut non_utf8_payload = vec![0xffu8, 0xfeu8, b' '];
+        non_utf8_payload
+            .extend_from_slice(b"http://127.0.0.1:4173/cb?session_state=raw_oidc_session_state\n");
+        fs::write(ev_dir.join("raw-capture.bin"), &non_utf8_payload).unwrap();
+        fs::write(
+            ev_dir.join("screenshots/steganography.png"),
+            b"FAKE_PNG\nCookie: bff_session=hidden_in_fake_png\n",
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("csrf-body.har"),
+            r#"{"log":{"entries":[{"response":{"content":{"text":"{\"authenticated\":true,\"csrf_token\":\"raw_har_csrf_tok\",\"csrf\":\"raw_csrf_short\"}"}}}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("encoded-jwt.txt"),
+            "escaped: \\u0065yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345\n",
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("percent-jwt.log"),
+            "url: %65yJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature12345\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(ev_dir.join("report.md"), ev_dir.join("linked-report.md"))
+            .unwrap();
+
+        let errs_l5 = evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+            .expect("verify L5 fail-closed probes");
+        let _ = fs::remove_file(ev_dir.join("raw-capture.bin"));
+        let _ = fs::remove_file(ev_dir.join("screenshots/steganography.png"));
+        let _ = fs::remove_file(ev_dir.join("csrf-body.har"));
+        let _ = fs::remove_file(ev_dir.join("encoded-jwt.txt"));
+        let _ = fs::remove_file(ev_dir.join("percent-jwt.log"));
+        let _ = fs::remove_file(ev_dir.join("linked-report.md"));
+
+        for needles in [
+            &[
+                "raw-capture.bin",
+                "unredacted 'session_state' URL query parameter",
+            ][..],
+            &["steganography.png", "is not a valid PNG file"],
+            &["steganography.png", "unredacted 'Cookie' header value"],
+            &["csrf-body.har", "unredacted 'csrf_token' field"],
+            &["csrf-body.har", "unredacted 'csrf' field"],
+            &["encoded-jwt.txt", "unredacted JWT token ('eyJ...')"],
+            &["percent-jwt.log", "unredacted JWT token ('eyJ...')"],
+        ] {
+            assert!(
+                has_all(&errs_l5, needles),
+                "expected L5 fail-closed error {needles:?}, got: {errs_l5:?}"
+            );
+        }
+        #[cfg(unix)]
+        assert!(
+            has_all(
+                &errs_l5,
+                &["linked-report.md", "symbolic links are forbidden"]
+            ),
+            "expected symlink inside evidence dir to be rejected, got: {errs_l5:?}"
+        );
+
+        // (7f-bis) R2-L2 HAR postData.params and form-encoded postData.text at index 0
+        restore_clean_files();
+        fs::write(
+            ev_dir.join("post-params.har"),
+            r#"{"log":{"entries":[{"request":{"postData":{"mimeType":"application/x-www-form-urlencoded","params":[{"name":"csrf_token","value":"raw_param_csrf"},{"name":"password","value":"raw_param_pw"}],"text":"token=raw_form_tok&session_state=raw_form_state"}}}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("leading-form.txt"),
+            "access_token=raw_leading_access_tok\ncode=raw_leading_code&state=raw_leading_state\n",
+        )
+        .unwrap();
+        let errs_r2_l2 = evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+            .expect("verify R2-L2 HAR postData.params and form postData.text");
+        let _ = fs::remove_file(ev_dir.join("post-params.har"));
+        let _ = fs::remove_file(ev_dir.join("leading-form.txt"));
+        for needles in [
+            &[
+                "post-params.har",
+                "unredacted HAR request postData parameter 'csrf_token'",
+            ][..],
+            &[
+                "post-params.har",
+                "unredacted HAR request postData parameter 'password'",
+            ],
+            &[
+                "post-params.har",
+                "unredacted HAR request postData.text parameter 'token'",
+            ],
+            &[
+                "post-params.har",
+                "unredacted HAR request postData.text parameter 'session_state'",
+            ],
+            &["leading-form.txt", "'access_token'"],
+            &["leading-form.txt", "'code'"],
+            &["leading-form.txt", "'state'"],
+        ] {
+            assert!(
+                has_all(&errs_r2_l2, needles),
+                "expected R2-L2 secret error {needles:?}, got: {errs_r2_l2:?}"
+            );
+        }
+
+        // (7f-ter) R3-L5 multipart/form-data sensitive fields in HAR and raw logs
+        restore_clean_files();
+        fs::write(
+            ev_dir.join("multipart-leak.har"),
+            r#"{"log":{"entries":[{"request":{"postData":{"mimeType":"multipart/form-data; boundary=----B1","text":"------B1\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\nraw_mp_har_csrf\r\n------B1\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\npublic_note\r\n------B1--"}}}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            ev_dir.join("multipart-escaped.log"),
+            "dump: \"------B1\\r\\nContent-Disposition: form-data; name=\\\"password\\\"\\r\\nContent-Type: text/plain\\r\\n\\r\\nraw_mp_log_pw\\r\\n------B1--\"\n",
+        )
+        .unwrap();
+        let errs_r3_l5 = evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+            .expect("verify R3-L5 multipart secret detection");
+        let _ = fs::remove_file(ev_dir.join("multipart-leak.har"));
+        let _ = fs::remove_file(ev_dir.join("multipart-escaped.log"));
+        for needles in [
+            &[
+                "multipart-leak.har",
+                "unredacted 'csrf_token' multipart form-data field",
+            ][..],
+            &[
+                "multipart-escaped.log",
+                "unredacted 'password' multipart form-data field",
+            ],
+        ] {
+            assert!(
+                has_all(&errs_r3_l5, needles),
+                "expected R3-L5 multipart secret error {needles:?}, got: {errs_r3_l5:?}"
+            );
+        }
+
+        // (7g) Positive control: valid receipt with `[REDACTED]` (including multi-line `\nCookie: [REDACTED]\nAuthorization: Bearer [REDACTED]`) passes cleanly
+        restore_clean_files();
+        let mut doc = build_valid_evidence(&feature_sha, &tree_sha);
+        doc["scenarios"][0]["steps"][3]["aria_snapshot"] =
+            serde_json::json!("- heading \"Catalogue\" [level=1]\n- text:\n[REDACTED]");
+        doc["scenarios"][0]["diagnostic"] = serde_json::json!(
+            "trace:\nCookie: [REDACTED]\nAuthorization: Bearer [REDACTED]\nnext: ok"
+        );
+        fs::write(&ev_json_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let errs_redacted_control =
+            evidence::verify_evidence(&ws, &ev_dir, VerifyEvidenceOptions::default())
+                .expect("verify redacted positive control");
+        assert!(
+            errs_redacted_control.is_empty(),
+            "expected clean [REDACTED] receipt to pass [OK] evidence verify, got: {errs_redacted_control:?}"
+        );
     }
 }
 

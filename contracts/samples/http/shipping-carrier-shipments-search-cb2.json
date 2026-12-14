@@ -1,0 +1,23 @@
+{
+  "shipments": [
+    {
+      "order_number": "O-1004",
+      "shipment_stage": "delivery-failed",
+      "delivery_date": "2026-03-03",
+      "order_cut_off": "2026-03-02T20:00:00Z",
+      "delivery_address": {
+        "recipient_name": "Alan Turing",
+        "street_and_number": "8 King's Parade",
+        "city": "Cambridge",
+        "postcode": "CB2 1SJ"
+      },
+      "delivery_note": "Ring bell twice",
+      "line_count": 1,
+      "carrier_id": "CARR-1",
+      "tracking_number": "TRK-1004",
+      "handed_over_at": "2026-03-03T08:00:00Z",
+      "failure_reason": "recipient-absent"
+    }
+  ],
+  "next_cursor": null
+}

@@ -221,17 +221,6 @@ export function AmountInput({
     return true;
   }
 
-  function clampMinor(val: number): number {
-    let next = val;
-    if (minMinor !== undefined && next < minMinor) {
-      next = minMinor;
-    }
-    if (maxMinor !== undefined && next > maxMinor) {
-      next = maxMinor;
-    }
-    return next;
-  }
-
   function commitDraft(rawDraft: string): void {
     const trimmed = rawDraft.trim();
     if (trimmed === '') {
@@ -243,11 +232,10 @@ export function AmountInput({
       return;
     }
     const parsed = parseDecimalToMinorUnits(trimmed, minorUnitScale);
-    if (parsed !== null) {
+    if (parsed !== null && isWithinBounds(parsed)) {
       internalInvalidNullRef.current = false;
-      const clamped = clampMinor(parsed);
-      onChangeMinor(clamped);
-      setDraftText(formatMinorUnitsToDecimal(clamped, minorUnitScale));
+      onChangeMinor(parsed);
+      setDraftText(formatMinorUnitsToDecimal(parsed, minorUnitScale));
       setDraftInvalid(false);
       onValidityChange?.(true);
     } else {
@@ -302,7 +290,7 @@ export function AmountInput({
           if (parsed === null || !isWithinBounds(parsed)) {
             internalInvalidNullRef.current = true;
             setDraftInvalid(true);
-            onValidityChange?.(parsed !== null);
+            onValidityChange?.(false);
             onChangeMinor(null);
             return;
           }

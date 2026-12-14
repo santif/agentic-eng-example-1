@@ -70,7 +70,9 @@ pub struct DispatchRequest {
 #[serde(deny_unknown_fields)]
 pub struct DeliveryOutcomeRequest {
     pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<String>,
 }
 

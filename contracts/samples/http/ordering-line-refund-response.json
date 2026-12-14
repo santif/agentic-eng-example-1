@@ -1,0 +1,8 @@
+{
+  "reference": "REF-2",
+  "amount_cents": 1780,
+  "cause": "line-refund",
+  "product_code": "OIL-OLIV-1L",
+  "reason": "damaged",
+  "stage": "granted"
+}
