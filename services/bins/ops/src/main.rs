@@ -11,6 +11,14 @@ fn main() {
     std::process::exit(2);
 }
 
+/// Classifies PostgreSQL `TRUNCATE` deadlock contention (`SQLSTATE 40P01` or `"deadlock detected"`)
+/// so `POST /reset` retries boundedly when a background worker or `outbox-relay` is closing an
+/// overlapping transaction in a different table lock order.
+#[cfg_attr(not(any(test, feature = "dev-clock")), allow(dead_code))]
+fn is_truncate_deadlock_error(sqlstate: Option<&str>, message: &str) -> bool {
+    matches!(sqlstate, Some("40P01")) || message.to_ascii_lowercase().contains("deadlock detected")
+}
+
 #[cfg(feature = "dev-clock")]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -47,6 +55,27 @@ mod dev_ops {
         "shipping-worker",
         "notifications-worker",
     ];
+    const TRUNCATE_MAX_ATTEMPTS: usize = 6;
+    const TRUNCATE_RETRY_BACKOFF: Duration = Duration::from_millis(75);
+
+    pub(crate) fn is_sqlx_truncate_deadlock(err: &sqlx::Error) -> bool {
+        let sqlstate = err.as_database_error().and_then(|db| db.code());
+        let message = err.to_string();
+        super::is_truncate_deadlock_error(sqlstate.as_deref(), &message)
+    }
+
+    async fn execute_truncate_with_retry(pool: &PgPool, sql: &str) -> Result<(), String> {
+        for attempt in 1..=TRUNCATE_MAX_ATTEMPTS {
+            match sqlx::query(sql).execute(pool).await {
+                Ok(_) => return Ok(()),
+                Err(err) if attempt < TRUNCATE_MAX_ATTEMPTS && is_sqlx_truncate_deadlock(&err) => {
+                    tokio::time::sleep(TRUNCATE_RETRY_BACKOFF).await;
+                }
+                Err(err) => return Err(format!("truncate tables: {err}")),
+            }
+        }
+        unreachable!("truncate retry loop terminates within 1..=TRUNCATE_MAX_ATTEMPTS")
+    }
 
     struct OpsState {
         pool: PgPool,
@@ -555,10 +584,7 @@ mod dev_ops {
                 notifications.waiting_news, notifications.recipients, notifications.emails, \
                 notifications.handled_events \
                 RESTART IDENTITY CASCADE";
-            sqlx::query(sql)
-                .execute(&state.pool)
-                .await
-                .map_err(|e| format!("truncate tables: {e}"))?;
+            execute_truncate_with_retry(&state.pool, sql).await?;
 
             sqlx::query("ALTER SEQUENCE ordering.order_number_seq RESTART WITH 1001")
                 .execute(&state.pool)
@@ -580,7 +606,7 @@ mod dev_ops {
             let _ = state.http.delete(&url).send().await;
         }
 
-        // 4. Clear Redis rate-limit keys across all gateway prefixes
+        // 4. Clear Redis rate-limit and BFF session keys across all gateway & portal prefixes
         if let Some(redis_url) = &state.redis_url {
             for ctx in ["ordering", "billing", "shipping"] {
                 if let Ok(limiter) = rediskit::RateLimiter::connect(
@@ -597,8 +623,51 @@ mod dev_ops {
                     let _ = limiter.clear_prefix().await;
                 }
             }
+            if let Ok(kv) = rediskit::RedisKvStore::connect(redis_url).await {
+                let _ = kv.clear_prefix("bff:sess").await;
+                let _ = kv.clear_prefix("rl:bff").await;
+            }
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_truncate_deadlock_error;
+
+    #[test]
+    fn classifies_postgres_deadlock_sqlstate_and_message_only_for_deadlocks() {
+        assert!(is_truncate_deadlock_error(
+            Some("40P01"),
+            "relation lock failure"
+        ));
+        assert!(is_truncate_deadlock_error(
+            None,
+            "error returned from database: Deadlock Detected while waiting for AccessExclusiveLock"
+        ));
+        assert!(!is_truncate_deadlock_error(
+            Some("42P01"),
+            "relation \"ordering.orders\" does not exist"
+        ));
+        assert!(!is_truncate_deadlock_error(
+            Some("55P03"),
+            "lock not available"
+        ));
+        assert!(!is_truncate_deadlock_error(None, "connection refused"));
+    }
+
+    #[cfg(feature = "dev-clock")]
+    #[test]
+    fn classifies_sqlx_error_deadlock_variants() {
+        let deadlock_err =
+            sqlx::Error::Protocol("ERROR: deadlock detected (SQLSTATE 40P01)".into());
+        assert!(super::dev_ops::is_sqlx_truncate_deadlock(&deadlock_err));
+
+        let non_deadlock_err = sqlx::Error::RowNotFound;
+        assert!(!super::dev_ops::is_sqlx_truncate_deadlock(
+            &non_deadlock_err
+        ));
     }
 }

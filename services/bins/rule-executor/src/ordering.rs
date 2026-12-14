@@ -1,6 +1,6 @@
 //! Deterministic Ordering & General business rule example verification
-//! (BR-GEN-001..002 + BR-ORD-001..027, 110 rows).
-//! @implements ADR-0010, BR-GEN-001, BR-GEN-002, BR-ORD-001, BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-005, BR-ORD-006, BR-ORD-007, BR-ORD-008, BR-ORD-009, BR-ORD-010, BR-ORD-011, BR-ORD-012, BR-ORD-013, BR-ORD-014, BR-ORD-015, BR-ORD-016, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-ORD-022, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-ORD-026, BR-ORD-027
+//! (BR-GEN-001..004 + BR-ORD-001..030, 143 rows).
+//! @implements ADR-0010, BR-GEN-001, BR-GEN-002, BR-GEN-003, BR-GEN-004, BR-ORD-001, BR-ORD-002, BR-ORD-003, BR-ORD-004, BR-ORD-005, BR-ORD-006, BR-ORD-007, BR-ORD-008, BR-ORD-009, BR-ORD-010, BR-ORD-011, BR-ORD-012, BR-ORD-013, BR-ORD-014, BR-ORD-015, BR-ORD-016, BR-ORD-017, BR-ORD-018, BR-ORD-019, BR-ORD-020, BR-ORD-021, BR-ORD-022, BR-ORD-023, BR-ORD-024, BR-ORD-025, BR-ORD-026, BR-ORD-027, BR-ORD-028, BR-ORD-029, BR-ORD-030
 
 use std::collections::HashMap;
 
@@ -11,9 +11,14 @@ use ordering_domain::order::{
     PlacementRefusal, PlacementViolation,
 };
 use ordering_domain::pricing;
+use ordering_domain::queries::{
+    CatalogueProductsQuery, CatalogueProductsRefusal, CustomerOrdersQuery, CustomerOrdersRefusal,
+    OfferedCatalogueQuery, OfferedCatalogueRefusal, PageLimitOutOfBounds, PageSize,
+    browse_offered_catalogue, list_catalogue_products, list_customer_orders,
+};
 use ordering_domain::types::{
-    self, CancellationReason, DeliveryAddress, FailureReason, OfferStatus, PickedQuantity, Product,
-    RequestedQuantity, SellingMethod,
+    self, CancellationReason, DeliveryAddress, FailureReason, OfferStatus, PaymentDisplayStatus,
+    PaymentFacts, PickedQuantity, Product, RequestedQuantity, SellingMethod,
 };
 use shipping_domain::shipment::{
     self, DeliveryAddress as ShpAddress, DispatchError, DispatchRefusal, PickLineInput, Quantity,
@@ -2039,6 +2044,696 @@ pub(crate) fn run_rules() -> Vec<RuleOutcome> {
                                     PlacementViolation::DeliveryNoteInvalid
                                 ])),
                         "C1 control U+0085 refused"
+                    );
+                    Ok(())
+                },
+            );
+        }),
+        // BR-GEN-003: 7 rows
+        rule("BR-GEN-003", |r| {
+            r.row(1, "| omitted | `20` | allowed |", || {
+                ensure!(
+                    PageSize::parse_optional(None).map(PageSize::get) == Ok(20),
+                    "omitted page size defaults to 20"
+                );
+                Ok(())
+            });
+            r.row(2, "| `1` | `1` | allowed |", || {
+                ensure!(
+                    PageSize::parse_optional(Some("1")).map(PageSize::get) == Ok(1),
+                    "page size 1 allowed"
+                );
+                Ok(())
+            });
+            r.row(3, "| `20` | `20` | allowed |", || {
+                ensure!(
+                    PageSize::parse_optional(Some("20")).map(PageSize::get) == Ok(20),
+                    "page size 20 allowed"
+                );
+                Ok(())
+            });
+            r.row(4, "| `100` | `100` | allowed |", || {
+                ensure!(
+                    PageSize::parse_optional(Some("100")).map(PageSize::get) == Ok(100),
+                    "page size 100 allowed"
+                );
+                Ok(())
+            });
+            r.row(
+                5,
+                "| `0` | `none` | refused (page size below minimum `1`) |",
+                || {
+                    ensure!(
+                        PageSize::parse_optional(Some("0")) == Err(PageLimitOutOfBounds),
+                        "page size 0 refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                6,
+                "| `-5` | `none` | refused (page size below minimum `1`) |",
+                || {
+                    ensure!(
+                        PageSize::parse_optional(Some("-5")) == Err(PageLimitOutOfBounds),
+                        "page size -5 refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                7,
+                "| `101` | `none` | refused (page size above maximum `100`) |",
+                || {
+                    ensure!(
+                        PageSize::parse_optional(Some("101")) == Err(PageLimitOutOfBounds),
+                        "page size 101 refused"
+                    );
+                    Ok(())
+                },
+            );
+        }),
+        // BR-GEN-004: 6 rows
+        rule("BR-GEN-004", |r| {
+            let three_pears = || {
+                vec![
+                    Product {
+                        code: "PEAR-A".to_owned(),
+                        version: 1,
+                        name: "Pear A".to_owned(),
+                        selling_method: SellingMethod::Weighed,
+                        price_cents: 250,
+                        offer_status: OfferStatus::OnOffer,
+                    },
+                    Product {
+                        code: "PEAR-B".to_owned(),
+                        version: 1,
+                        name: "Pear B".to_owned(),
+                        selling_method: SellingMethod::Weighed,
+                        price_cents: 250,
+                        offer_status: OfferStatus::OnOffer,
+                    },
+                    Product {
+                        code: "PEAR-C".to_owned(),
+                        version: 1,
+                        name: "Pear C".to_owned(),
+                        selling_method: SellingMethod::Weighed,
+                        price_cents: 250,
+                        offer_status: OfferStatus::OnOffer,
+                    },
+                ]
+            };
+            r.row(
+                1,
+                "| Catalogue (search `\"pear\"`, ascending product name) | `[PEAR-A, PEAR-B, PEAR-C]` (`3` entries) | `2` | omitted | `[PEAR-A, PEAR-B]`, next-page cursor bound to `PEAR-B`, search `\"pear\"`, ascending product name | allowed |",
+                || {
+                    let q = OfferedCatalogueQuery::validate(Some("pear"), None, None, Some("2"), None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let page = browse_offered_catalogue(&three_pears(), &q);
+                    let codes: Vec<&str> = page.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(
+                        codes == ["PEAR-A", "PEAR-B"] && page.next_cursor.is_some(),
+                        "page 1 returns [PEAR-A, PEAR-B] + next_cursor"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| Catalogue (search `\"pear\"`, ascending product name) | `[PEAR-A, PEAR-B, PEAR-C]` (`3` entries) | `2` | cursor bound to `PEAR-B`, search `\"pear\"`, ascending product name | `[PEAR-C]`, no next-page cursor | allowed |",
+                || {
+                    let items = three_pears();
+                    let q1 = OfferedCatalogueQuery::validate(Some("pear"), None, None, Some("2"), None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let p1 = browse_offered_catalogue(&items, &q1);
+                    let q2 = OfferedCatalogueQuery::validate(
+                        Some("pear"),
+                        None,
+                        None,
+                        Some("2"),
+                        p1.next_cursor.as_deref(),
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let p2 = browse_offered_catalogue(&items, &q2);
+                    let codes: Vec<&str> = p2.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(
+                        codes == ["PEAR-C"] && p2.next_cursor.is_none(),
+                        "page 2 returns [PEAR-C] with no next_cursor"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| Catalogue (search `\"pear\"`, ascending product name) | `[PEAR-A, PEAR-B]` (`2` entries, exact page boundary) | `2` | omitted | `[PEAR-A, PEAR-B]`, no next-page cursor | allowed |",
+                || {
+                    let mut two = three_pears();
+                    two.truncate(2);
+                    let q = OfferedCatalogueQuery::validate(Some("pear"), None, None, Some("2"), None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let page = browse_offered_catalogue(&two, &q);
+                    let codes: Vec<&str> = page.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(
+                        codes == ["PEAR-A", "PEAR-B"] && page.next_cursor.is_none(),
+                        "exact boundary omits next_cursor"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                4,
+                "| Catalogue (search `\"pear\"`, ascending product name) | `[PEAR-A, PEAR-B, PEAR-C]` (`3` entries) | `2` | `\"%%%not-a-valid-cursor%%%\"` | `none` | refused (malformed continuation cursor) |",
+                || {
+                    ensure!(
+                        OfferedCatalogueQuery::validate(
+                            Some("pear"),
+                            None,
+                            None,
+                            Some("2"),
+                            Some("%%%not-a-valid-cursor%%%"),
+                        ) == Err(OfferedCatalogueRefusal::CursorInvalid),
+                        "malformed cursor refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                5,
+                "| Catalogue (search `\"pear\"`, ascending product price) | `[PEAR-A, PEAR-B, PEAR-C]` (`3` entries) | `2` | cursor bound to `PEAR-B`, search `\"pear\"`, ascending product name | `none` | refused (continuation cursor mismatched with active sort order) |",
+                || {
+                    let q1 = OfferedCatalogueQuery::validate(Some("pear"), None, None, Some("2"), None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let cur = q1.encode_cursor("PEAR-B", "Pear B", 250);
+                    ensure!(
+                        OfferedCatalogueQuery::validate(
+                            Some("pear"),
+                            None,
+                            Some("price_asc"),
+                            Some("2"),
+                            Some(&cur),
+                        ) == Err(OfferedCatalogueRefusal::CursorInvalid),
+                        "sort-mismatched cursor refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                6,
+                "| Catalogue (search `\"apple\"`, ascending product name) | `[PEAR-A, PEAR-B, PEAR-C]` (`3` entries) | `2` | cursor bound to `PEAR-B`, search `\"pear\"`, ascending product name | `none` | refused (continuation cursor mismatched with active filter criteria) |",
+                || {
+                    let q1 = OfferedCatalogueQuery::validate(Some("pear"), None, None, Some("2"), None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let cur = q1.encode_cursor("PEAR-B", "Pear B", 250);
+                    ensure!(
+                        OfferedCatalogueQuery::validate(
+                            Some("apple"),
+                            None,
+                            None,
+                            Some("2"),
+                            Some(&cur),
+                        ) == Err(OfferedCatalogueRefusal::CursorInvalid),
+                        "filter-mismatched cursor refused"
+                    );
+                    Ok(())
+                },
+            );
+        }),
+        // BR-ORD-028: 3 rows
+        rule("BR-ORD-028", |r| {
+            let mk_prod = |code: &str, name: &str, status: OfferStatus| Product {
+                code: code.to_owned(),
+                version: 1,
+                name: name.to_owned(),
+                selling_method: SellingMethod::Weighed,
+                price_cents: 250,
+                offer_status: status,
+            };
+            r.row(
+                1,
+                "| `PEAR-CONF` (`on offer`), `APPL-GALA` (`withdrawn`) | omitted | `[PEAR-CONF]` |",
+                || {
+                    let items = vec![
+                        mk_prod("PEAR-CONF", "Conference pears", OfferStatus::OnOffer),
+                        mk_prod("APPL-GALA", "Gala apples", OfferStatus::Withdrawn),
+                    ];
+                    let q = OfferedCatalogueQuery::validate(None, None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = browse_offered_catalogue(&items, &q);
+                    let codes: Vec<&str> = res.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(codes == ["PEAR-CONF"], "withdrawn APPL-GALA excluded");
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `PEAR-CONF` (`on offer`), `PEAR-BOSC` (`withdrawn`) | `\"pear\"` | `[PEAR-CONF]` (`PEAR-BOSC` excluded because status is `withdrawn`) |",
+                || {
+                    let items = vec![
+                        mk_prod("PEAR-CONF", "Conference pears", OfferStatus::OnOffer),
+                        mk_prod("PEAR-BOSC", "Bosc pears", OfferStatus::Withdrawn),
+                    ];
+                    let q = OfferedCatalogueQuery::validate(Some("pear"), None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = browse_offered_catalogue(&items, &q);
+                    let codes: Vec<&str> = res.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(codes == ["PEAR-CONF"], "withdrawn PEAR-BOSC excluded");
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| `APPL-GALA` (`withdrawn`) | `\"gala\"` | `[]` (empty list) |",
+                || {
+                    let items = vec![mk_prod("APPL-GALA", "Gala apples", OfferStatus::Withdrawn)];
+                    let q = OfferedCatalogueQuery::validate(Some("gala"), None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = browse_offered_catalogue(&items, &q);
+                    ensure!(
+                        res.items.is_empty(),
+                        "empty list when only withdrawn matches"
+                    );
+                    Ok(())
+                },
+            );
+        }),
+        // BR-ORD-029: 9 rows
+        rule("BR-ORD-029", |r| {
+            let mk_p =
+                |code: &str, name: &str, sm: SellingMethod, price: i64, os: OfferStatus| Product {
+                    code: code.to_owned(),
+                    version: 1,
+                    name: name.to_owned(),
+                    selling_method: sm,
+                    price_cents: price,
+                    offer_status: os,
+                };
+            r.row(
+                1,
+                "| `PEAR-B` (`\"Pear\"`, `weighed`, `250`, `on offer`), `PEAR-A` (`\"Pear\"`, `weighed`, `250`, `on offer`) | sort omitted (default ascending product name) | `[PEAR-A, PEAR-B]` (name tie broken by ascending lexicographical product code) | allowed |",
+                || {
+                    let items = vec![
+                        mk_p("PEAR-B", "Pear", SellingMethod::Weighed, 250, OfferStatus::OnOffer),
+                        mk_p("PEAR-A", "Pear", SellingMethod::Weighed, 250, OfferStatus::OnOffer),
+                    ];
+                    let q = CatalogueProductsQuery::validate(None, None, None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = list_catalogue_products(&items, &q);
+                    let codes: Vec<&str> = res.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(codes == ["PEAR-A", "PEAR-B"], "name tie broken by code ASC");
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `PEAR-CONF` (`\"Conference pears\"`, `weighed`, `320`, `on offer`), `OIL-OLIV` (`\"Extra virgin olive oil\"`, `unit`, `950`, `on offer`) | search `\"conf\"` | `[PEAR-CONF]` (case-insensitive product name match) | allowed |",
+                || {
+                    let items = vec![
+                        mk_p("PEAR-CONF", "Conference pears", SellingMethod::Weighed, 320, OfferStatus::OnOffer),
+                        mk_p("OIL-OLIV", "Extra virgin olive oil", SellingMethod::Unit, 950, OfferStatus::OnOffer),
+                    ];
+                    let q = CatalogueProductsQuery::validate(Some("conf"), None, None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = list_catalogue_products(&items, &q);
+                    let codes: Vec<&str> = res.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(codes == ["PEAR-CONF"], "case-insensitive name search");
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| `PEAR-CONF` (`\"Conference pears\"`, `weighed`, `320`, `on offer`), `OIL-OLIV` (`\"Extra virgin olive oil\"`, `unit`, `950`, `on offer`) | search `\"oil-\"` | `[OIL-OLIV]` (case-insensitive product code match) | allowed |",
+                || {
+                    let items = vec![
+                        mk_p("PEAR-CONF", "Conference pears", SellingMethod::Weighed, 320, OfferStatus::OnOffer),
+                        mk_p("OIL-OLIV", "Extra virgin olive oil", SellingMethod::Unit, 950, OfferStatus::OnOffer),
+                    ];
+                    let q = CatalogueProductsQuery::validate(Some("oil-"), None, None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = list_catalogue_products(&items, &q);
+                    let codes: Vec<&str> = res.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(codes == ["OIL-OLIV"], "case-insensitive code search");
+                    Ok(())
+                },
+            );
+            r.row(
+                4,
+                "| `PEAR-CONF` (`weighed`, `on offer`), `PEAR-BOSC` (`weighed`, `withdrawn`), `OIL-OLIV` (`unit`, `withdrawn`) | selling method `weighed`, offer status `withdrawn` (merchandiser query) | `[PEAR-BOSC]` | allowed |",
+                || {
+                    let items = vec![
+                        mk_p("PEAR-CONF", "Conference pears", SellingMethod::Weighed, 320, OfferStatus::OnOffer),
+                        mk_p("PEAR-BOSC", "Bosc pears", SellingMethod::Weighed, 320, OfferStatus::Withdrawn),
+                        mk_p("OIL-OLIV", "Olive oil", SellingMethod::Unit, 950, OfferStatus::Withdrawn),
+                    ];
+                    let q = CatalogueProductsQuery::validate(
+                        None,
+                        Some("withdrawn"),
+                        Some("weighed"),
+                        None,
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_catalogue_products(&items, &q);
+                    let codes: Vec<&str> = res.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(codes == ["PEAR-BOSC"], "combined selling_method + offer_status");
+                    Ok(())
+                },
+            );
+            r.row(
+                5,
+                "| `PEAR-CONF` (`280`), `APPL-GALA` (`280`), `OIL-OLIV` (`950`) | sort ascending product price | `[APPL-GALA, PEAR-CONF, OIL-OLIV]` (price tie broken by ascending lexicographical product code) | allowed |",
+                || {
+                    let items = vec![
+                        mk_p("PEAR-CONF", "Conference pears", SellingMethod::Weighed, 280, OfferStatus::OnOffer),
+                        mk_p("APPL-GALA", "Gala apples", SellingMethod::Weighed, 280, OfferStatus::OnOffer),
+                        mk_p("OIL-OLIV", "Olive oil", SellingMethod::Unit, 950, OfferStatus::OnOffer),
+                    ];
+                    let q = CatalogueProductsQuery::validate(
+                        None,
+                        None,
+                        None,
+                        Some("price_asc"),
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_catalogue_products(&items, &q);
+                    let codes: Vec<&str> = res.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(
+                        codes == ["APPL-GALA", "PEAR-CONF", "OIL-OLIV"],
+                        "price_asc tie broken by code ASC"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                6,
+                "| `PEAR-CONF` (`280`), `APPL-GALA` (`280`), `OIL-OLIV` (`950`) | sort descending product price | `[OIL-OLIV, APPL-GALA, PEAR-CONF]` (price tie broken by ascending lexicographical product code) | allowed |",
+                || {
+                    let items = vec![
+                        mk_p("PEAR-CONF", "Conference pears", SellingMethod::Weighed, 280, OfferStatus::OnOffer),
+                        mk_p("APPL-GALA", "Gala apples", SellingMethod::Weighed, 280, OfferStatus::OnOffer),
+                        mk_p("OIL-OLIV", "Olive oil", SellingMethod::Unit, 950, OfferStatus::OnOffer),
+                    ];
+                    let q = CatalogueProductsQuery::validate(
+                        None,
+                        None,
+                        None,
+                        Some("price_desc"),
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_catalogue_products(&items, &q);
+                    let codes: Vec<&str> = res.items.iter().map(|p| p.code.as_str()).collect();
+                    ensure!(
+                        codes == ["OIL-OLIV", "APPL-GALA", "PEAR-CONF"],
+                        "price_desc tie broken by code ASC"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                7,
+                "| `PEAR-CONF` (`weighed`, `on offer`) | selling method `\"bulk\"` | `none` | refused (unknown selling-method filter) |",
+                || {
+                    ensure!(
+                        CatalogueProductsQuery::validate(None, None, Some("bulk"), None, None, None)
+                            == Err(CatalogueProductsRefusal::SellingMethodUnknown),
+                        "unknown selling_method refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                8,
+                "| `PEAR-CONF` (`weighed`, `on offer`) | offer status `\"archived\"` (merchandiser query) | `none` | refused (unknown offer-status filter) |",
+                || {
+                    ensure!(
+                        CatalogueProductsQuery::validate(None, Some("archived"), None, None, None, None)
+                            == Err(CatalogueProductsRefusal::OfferStatusUnknown),
+                        "unknown offer_status refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                9,
+                "| `PEAR-CONF` (`weighed`, `on offer`) | sort `\"newest\"` | `none` | refused (unknown catalogue sort order) |",
+                || {
+                    ensure!(
+                        CatalogueProductsQuery::validate(None, None, None, Some("newest"), None, None)
+                            == Err(CatalogueProductsRefusal::SortOrderUnknown),
+                        "unknown sort refused"
+                    );
+                    Ok(())
+                },
+            );
+        }),
+        // BR-ORD-030: 8 rows
+        rule("BR-ORD-030", |r| {
+            let mk_ord = |num: &str,
+                          stage: OrderStage,
+                          placed_at: chrono::DateTime<chrono::Utc>,
+                          delivery_date: chrono::NaiveDate,
+                          cutoff: chrono::DateTime<chrono::Utc>,
+                          pay_status: PaymentDisplayStatus| {
+                let mut o = place_worked_order();
+                o.order_number = num.to_owned();
+                o.customer_id = "CUST-1".to_owned();
+                o.placed_at = placed_at;
+                o.delivery_date = delivery_date;
+                o.order_cut_off = cutoff;
+                o.stage = stage;
+                o.payment = PaymentFacts {
+                    status: pay_status,
+                    latest_decline_reason: None,
+                    authorized_cents: None,
+                    captured_cents: None,
+                    released_cents: None,
+                };
+                o
+            };
+            r.row(
+                1,
+                "| `O-1001` (placed `10:00`), `O-1002` (placed `10:00`) | sort omitted (default descending placement timestamp) | `[O-1002, O-1001]` (timestamp tie broken by descending lexicographical order number) | allowed |",
+                || {
+                    let t = ts("2026-04-10T10:00:00Z");
+                    let cutoff = ts("2026-04-11T19:00:00Z");
+                    let orders = vec![
+                        mk_ord("O-1001", OrderStage::Confirmed { confirmed_at: t }, t, d("2026-04-12"), cutoff, PaymentDisplayStatus::Authorized),
+                        mk_ord("O-1002", OrderStage::Confirmed { confirmed_at: t }, t, d("2026-04-12"), cutoff, PaymentDisplayStatus::Authorized),
+                    ];
+                    let q = CustomerOrdersQuery::validate("CUST-1", None, None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = list_customer_orders(&orders, &q, t);
+                    let nums: Vec<&str> = res.items.iter().map(|o| o.order_number.as_str()).collect();
+                    ensure!(nums == ["O-1002", "O-1001"], "placed_at tie broken by order_number DESC");
+                    Ok(())
+                },
+            );
+            r.row(
+                2,
+                "| `O-1001` (delivery `2026-04-12`), `O-1003` (delivery `2026-04-12`), `O-1002` (delivery `2026-04-13`) | sort ascending delivery date | `[O-1003, O-1001, O-1002]` (delivery-date tie broken by descending lexicographical order number) | allowed |",
+                || {
+                    let t = ts("2026-04-10T10:00:00Z");
+                    let cutoff = ts("2026-04-11T19:00:00Z");
+                    let orders = vec![
+                        mk_ord("O-1001", OrderStage::Confirmed { confirmed_at: t }, t, d("2026-04-12"), cutoff, PaymentDisplayStatus::Authorized),
+                        mk_ord("O-1003", OrderStage::Confirmed { confirmed_at: t }, t, d("2026-04-12"), cutoff, PaymentDisplayStatus::Authorized),
+                        mk_ord("O-1002", OrderStage::Confirmed { confirmed_at: t }, t, d("2026-04-13"), cutoff, PaymentDisplayStatus::Authorized),
+                    ];
+                    let q = CustomerOrdersQuery::validate(
+                        "CUST-1",
+                        None,
+                        None,
+                        Some("delivery_date_asc"),
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_customer_orders(&orders, &q, t);
+                    let nums: Vec<&str> = res.items.iter().map(|o| o.order_number.as_str()).collect();
+                    ensure!(
+                        nums == ["O-1003", "O-1001", "O-1002"],
+                        "delivery_date_asc tie broken by order_number DESC"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                3,
+                "| `O-1001` (`confirmed`), `O-1002` (`delivered`) | search `\"o-1002\"` | `[O-1002]` (case-insensitive order number match) | allowed |",
+                || {
+                    let t = ts("2026-04-10T10:00:00Z");
+                    let cutoff = ts("2026-04-11T19:00:00Z");
+                    let orders = vec![
+                        mk_ord("O-1001", OrderStage::Confirmed { confirmed_at: t }, t, d("2026-04-12"), cutoff, PaymentDisplayStatus::Authorized),
+                        mk_ord(
+                            "O-1002",
+                            OrderStage::Delivered {
+                                confirmed_at: t,
+                                final_merchandise_total_cents: 1889,
+                                final_total_cents: 2379,
+                                carrier_id: "CARR-1".to_owned(),
+                                tracking_number: "TRK-1".to_owned(),
+                                handed_over_at: cutoff,
+                                delivered_at: cutoff,
+                            },
+                            t,
+                            d("2026-04-12"),
+                            cutoff,
+                            PaymentDisplayStatus::Captured,
+                        ),
+                    ];
+                    let q = CustomerOrdersQuery::validate(
+                        "CUST-1",
+                        Some("o-1002"),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_customer_orders(&orders, &q, t);
+                    let nums: Vec<&str> = res.items.iter().map(|o| o.order_number.as_str()).collect();
+                    ensure!(nums == ["O-1002"], "case-insensitive order_number match");
+                    Ok(())
+                },
+            );
+            r.row(
+                4,
+                "| `O-1001` (`confirmed`), `O-1002` (`delivered`) | stage `confirmed` | `[O-1001]` | allowed |",
+                || {
+                    let t = ts("2026-04-10T10:00:00Z");
+                    let cutoff = ts("2026-04-11T19:00:00Z");
+                    let orders = vec![
+                        mk_ord("O-1001", OrderStage::Confirmed { confirmed_at: t }, t, d("2026-04-12"), cutoff, PaymentDisplayStatus::Authorized),
+                        mk_ord(
+                            "O-1002",
+                            OrderStage::Delivered {
+                                confirmed_at: t,
+                                final_merchandise_total_cents: 1889,
+                                final_total_cents: 2379,
+                                carrier_id: "CARR-1".to_owned(),
+                                tracking_number: "TRK-1".to_owned(),
+                                handed_over_at: cutoff,
+                                delivered_at: cutoff,
+                            },
+                            t,
+                            d("2026-04-12"),
+                            cutoff,
+                            PaymentDisplayStatus::Captured,
+                        ),
+                    ];
+                    let q = CustomerOrdersQuery::validate(
+                        "CUST-1",
+                        None,
+                        Some("confirmed"),
+                        None,
+                        None,
+                        None,
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                    let res = list_customer_orders(&orders, &q, t);
+                    let nums: Vec<&str> = res.items.iter().map(|o| o.order_number.as_str()).collect();
+                    ensure!(nums == ["O-1001"], "stage confirmed filter");
+                    Ok(())
+                },
+            );
+            r.row(
+                5,
+                "| `O-1001` (`confirmed`, cut-off `2026-04-11T19:00:00Z`) | Shop time `2026-04-11T18:59:59Z` (strictly before cut-off) | cancellation eligible (`true`), final total omitted | allowed |",
+                || {
+                    let placed = ts("2026-04-10T10:00:00Z");
+                    let cutoff = ts("2026-04-11T19:00:00Z");
+                    let orders = vec![mk_ord(
+                        "O-1001",
+                        OrderStage::Confirmed { confirmed_at: placed },
+                        placed,
+                        d("2026-04-12"),
+                        cutoff,
+                        PaymentDisplayStatus::Authorized,
+                    )];
+                    let q = CustomerOrdersQuery::validate("CUST-1", None, None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = list_customer_orders(&orders, &q, ts("2026-04-11T18:59:59Z"));
+                    ensure!(
+                        res.items[0].cancellable && res.items[0].final_total_cents.is_none(),
+                        "strictly before cut-off -> cancellable=true, final_total=None"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                6,
+                "| `O-1001` (`confirmed`, cut-off `2026-04-11T19:00:00Z`), `O-1002` (`finalized`, final total `2379`) | Shop time `2026-04-11T19:00:00Z` (at exact cut-off) | `O-1001`: cancellation ineligible (`false`), final total omitted; `O-1002`: cancellation ineligible (`false`), final total `2379` | allowed |",
+                || {
+                    let placed = ts("2026-04-10T10:00:00Z");
+                    let cutoff = ts("2026-04-11T19:00:00Z");
+                    let orders = vec![
+                        mk_ord(
+                            "O-1001",
+                            OrderStage::Confirmed { confirmed_at: placed },
+                            placed,
+                            d("2026-04-12"),
+                            cutoff,
+                            PaymentDisplayStatus::Authorized,
+                        ),
+                        mk_ord(
+                            "O-1002",
+                            OrderStage::Finalized {
+                                confirmed_at: placed,
+                                final_merchandise_total_cents: 1889,
+                                final_total_cents: 2379,
+                            },
+                            placed,
+                            d("2026-04-12"),
+                            cutoff,
+                            PaymentDisplayStatus::Captured,
+                        ),
+                    ];
+                    let q = CustomerOrdersQuery::validate("CUST-1", None, None, None, None, None)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let res = list_customer_orders(&orders, &q, cutoff);
+                    ensure!(
+                        res.items[0].order_number == "O-1002"
+                            && !res.items[0].cancellable
+                            && res.items[0].final_total_cents == Some(2379)
+                            && res.items[1].order_number == "O-1001"
+                            && !res.items[1].cancellable
+                            && res.items[1].final_total_cents.is_none(),
+                        "at exact cut-off -> cancellable=false, final_total coherent with stage"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                7,
+                "| `O-1001` (`confirmed`) | stage `\"shipped\"` | `none` | refused (unknown order stage filter) |",
+                || {
+                    ensure!(
+                        CustomerOrdersQuery::validate("CUST-1", None, Some("shipped"), None, None, None)
+                            == Err(CustomerOrdersRefusal::OrderStageUnknown),
+                        "unknown stage refused"
+                    );
+                    Ok(())
+                },
+            );
+            r.row(
+                8,
+                "| `O-1001` (`confirmed`) | sort `\"amount descending\"` | `none` | refused (unknown customer order sort order) |",
+                || {
+                    ensure!(
+                        CustomerOrdersQuery::validate(
+                            "CUST-1",
+                            None,
+                            None,
+                            Some("amount descending"),
+                            None,
+                            None,
+                        ) == Err(CustomerOrdersRefusal::SortOrderUnknown),
+                        "unknown customer order sort refused"
                     );
                     Ok(())
                 },

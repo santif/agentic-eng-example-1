@@ -1,0 +1,11 @@
+{
+  "products": [
+    {
+      "code": "PEAR-CONF",
+      "name": "Conference pears",
+      "selling_method": "weighed",
+      "price_cents": 201
+    }
+  ],
+  "next_cursor": null
+}

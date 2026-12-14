@@ -1,0 +1,26 @@
+{
+  "products": [
+    {
+      "code": "OIL-OLIV-1L",
+      "name": "Olive oil, 1 litre",
+      "selling_method": "unit",
+      "price_cents": 890,
+      "offer_status": "on-offer"
+    },
+    {
+      "code": "APPL-GALA",
+      "name": "Gala apples",
+      "selling_method": "weighed",
+      "price_cents": 201,
+      "offer_status": "withdrawn"
+    },
+    {
+      "code": "PEAR-CONF",
+      "name": "Conference pears",
+      "selling_method": "weighed",
+      "price_cents": 201,
+      "offer_status": "on-offer"
+    }
+  ],
+  "next_cursor": null
+}

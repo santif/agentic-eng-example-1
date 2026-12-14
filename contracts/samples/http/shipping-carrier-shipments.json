@@ -1,0 +1,35 @@
+{
+  "shipments": [
+    {
+      "order_number": "O-1001",
+      "shipment_stage": "dispatched",
+      "delivery_date": "2026-03-04",
+      "order_cut_off": "2026-03-03T20:00:00Z",
+      "delivery_address": {
+        "recipient_name": "Ada Lovelace",
+        "street_and_number": "12 High St",
+        "city": "London",
+        "postcode": "SW1A 1AA"
+      },
+      "delivery_note": "Leave by the back gate",
+      "line_count": 3,
+      "carrier_id": "CARR-1",
+      "tracking_number": "TRK-1001",
+      "handed_over_at": "2026-03-04T07:30:00Z"
+    },
+    {
+      "order_number": "O-1002",
+      "shipment_stage": "picked",
+      "delivery_date": "2026-03-05",
+      "order_cut_off": "2026-03-04T20:00:00Z",
+      "delivery_address": {
+        "recipient_name": "Ada Lovelace",
+        "street_and_number": "12 High St",
+        "city": "London",
+        "postcode": "SW1A 1AA"
+      },
+      "line_count": 2
+    }
+  ],
+  "next_cursor": null
+}

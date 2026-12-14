@@ -1,0 +1,39 @@
+[package]
+name = "bffs"
+description = "Declarative Backend-for-Frontend gateway binaries (storefront-bff, merchandising-bff, picking-bff, carrier-bff) driven by contracts/bff.yaml and contracts/edge.yaml."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[[bin]]
+name = "storefront-bff"
+path = "src/bin/storefront_bff.rs"
+
+[[bin]]
+name = "merchandising-bff"
+path = "src/bin/merchandising_bff.rs"
+
+[[bin]]
+name = "picking-bff"
+path = "src/bin/picking_bff.rs"
+
+[[bin]]
+name = "carrier-bff"
+path = "src/bin/carrier_bff.rs"
+
+[dependencies]
+edgekit = { path = "../../../kit/rust/edgekit" }
+envcfg = { path = "../../../kit/rust/envcfg" }
+httpkit = { path = "../../../kit/rust/httpkit" }
+rediskit = { path = "../../../kit/rust/rediskit" }
+shop-runtime = { path = "../../crates/shop-runtime" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tracing = "0.1"

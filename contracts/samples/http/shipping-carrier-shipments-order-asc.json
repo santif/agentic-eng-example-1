@@ -1,0 +1,70 @@
+{
+  "shipments": [
+    {
+      "order_number": "O-1001",
+      "shipment_stage": "dispatched",
+      "delivery_date": "2026-03-04",
+      "order_cut_off": "2026-03-03T20:00:00Z",
+      "delivery_address": {
+        "recipient_name": "Ada Lovelace",
+        "street_and_number": "12 High St",
+        "city": "London",
+        "postcode": "SW1A 1AA"
+      },
+      "delivery_note": "Leave by the back gate",
+      "line_count": 3,
+      "carrier_id": "CARR-1",
+      "tracking_number": "TRK-1001",
+      "handed_over_at": "2026-03-04T07:30:00Z"
+    },
+    {
+      "order_number": "O-1002",
+      "shipment_stage": "picked",
+      "delivery_date": "2026-03-05",
+      "order_cut_off": "2026-03-04T20:00:00Z",
+      "delivery_address": {
+        "recipient_name": "Ada Lovelace",
+        "street_and_number": "12 High St",
+        "city": "London",
+        "postcode": "SW1A 1AA"
+      },
+      "line_count": 2
+    },
+    {
+      "order_number": "O-1003",
+      "shipment_stage": "delivered",
+      "delivery_date": "2026-03-06",
+      "order_cut_off": "2026-03-05T20:00:00Z",
+      "delivery_address": {
+        "recipient_name": "Grace Hopper",
+        "street_and_number": "44 Fleet St",
+        "city": "London",
+        "postcode": "EC4Y 1AA"
+      },
+      "line_count": 2,
+      "carrier_id": "CARR-1",
+      "tracking_number": "TRK-1003",
+      "handed_over_at": "2026-03-06T07:15:00Z",
+      "delivered_at": "2026-03-06T10:45:00Z"
+    },
+    {
+      "order_number": "O-1004",
+      "shipment_stage": "delivery-failed",
+      "delivery_date": "2026-03-03",
+      "order_cut_off": "2026-03-02T20:00:00Z",
+      "delivery_address": {
+        "recipient_name": "Alan Turing",
+        "street_and_number": "8 King's Parade",
+        "city": "Cambridge",
+        "postcode": "CB2 1SJ"
+      },
+      "delivery_note": "Ring bell twice",
+      "line_count": 1,
+      "carrier_id": "CARR-1",
+      "tracking_number": "TRK-1004",
+      "handed_over_at": "2026-03-03T08:00:00Z",
+      "failure_reason": "recipient-absent"
+    }
+  ],
+  "next_cursor": null
+}

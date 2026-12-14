@@ -6,6 +6,8 @@ kb_root = "kb"
 profile = "kit/kb-profile/profile.toml"
 contracts_root = "contracts"
 services_root = "services"
+web_root = "web"
+tui_root = "tui"
 tests_root = "tests"
 kit_root = "kit"
 
@@ -87,9 +89,17 @@ forbidden_terms = [
   "unit_product",
   "weight_tolerance",
   "shop_time",
+  "customer",
   "merchandiser",
   "picker",
   "carrier",
+  "storefront",
+  "merchandising",
+  "picking",
+  "storefront_bff",
+  "merchandising_bff",
+  "picking_bff",
+  "carrier_bff",
   "greengrocer",
   "PEAR-CONF",
   "APPL-GALA",

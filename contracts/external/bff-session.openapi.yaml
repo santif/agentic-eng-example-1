@@ -1,0 +1,165 @@
+openapi: "3.1.0"
+info:
+  title: "BFF Browser Session Protocol"
+  version: "1.0.0"
+  description: "Normative browser-to-BFF session introspection, dev/test JWT token exchange, and logout protocol shared across declarative portal BFF gateways (ADR-0013)."
+paths:
+  /auth/session:
+    get:
+      operationId: getBffSession
+      description: "Inspect the caller's active HttpOnly BFF session cookie and return the verified principal identity, portal role, synchronizer CSRF token, and UTC session expiry."
+      responses:
+        "200":
+          description: "Active authenticated portal session."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffSessionResponse"
+        "401":
+          description: "Session cookie is absent, unknown, or expired (not-authenticated)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "403":
+          description: "Session role does not match this portal's required role (not-authorised)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "503":
+          description: "Session store is temporarily unavailable (session-unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+
+    post:
+      operationId: exchangeDevBffSession
+      description: "Exchange a verified JWT for an HttpOnly BFF session cookie in dev/test mode (DEV_AUTH_TOKEN_EXCHANGE=true), enforcing JSON Content-Type and same-origin Login-CSRF protection."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DevTokenExchangeRequest"
+      responses:
+        "200":
+          description: "Session established and HttpOnly cookie set."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffSessionResponse"
+        "400":
+          description: "Malformed JSON payload (request-unreadable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "401":
+          description: "Token failed signature, expiry, or mandatory claim verification (not-authenticated)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "403":
+          description: "Cross-origin Login-CSRF attempt (csrf-rejected) or portal role mismatch (not-authorised)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "405":
+          description: "Dev token exchange is disabled in production builds (method-not-allowed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "415":
+          description: "Content-Type is not application/json (unsupported-media-type)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "503":
+          description: "Authentication key source or session store unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+
+    delete:
+      operationId: deleteBffSession
+      description: "Invalidate the caller's server-side BFF session and clear the HttpOnly session cookie after verifying same-origin intent and the synchronizer X-CSRF-Token header."
+      parameters:
+        - $ref: "#/components/parameters/CsrfTokenHeader"
+      responses:
+        "204":
+          description: "Active session invalidated and cookie cleared."
+        "401":
+          description: "Session cookie is absent, unknown, or expired (not-authenticated)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "403":
+          description: "Missing/invalid X-CSRF-Token or cross-origin request (csrf-rejected)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+        "503":
+          description: "Session store is temporarily unavailable (session-unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BffRefusalResponse"
+
+components:
+  parameters:
+    CsrfTokenHeader:
+      name: "X-CSRF-Token"
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+  schemas:
+    DevTokenExchangeRequest:
+      type: object
+      required: ["token"]
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 1
+    BffSessionResponse:
+      type: object
+      required: ["authenticated", "sub", "role", "email", "csrf_token", "expires_at"]
+      additionalProperties: false
+      properties:
+        authenticated:
+          type: boolean
+          const: true
+        sub:
+          type: string
+          minLength: 1
+        role:
+          type: string
+          enum: ["customer", "merchandiser", "picker", "carrier"]
+        email:
+          type: ["string", "null"]
+        csrf_token:
+          type: string
+          minLength: 1
+        expires_at:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    BffRefusalResponse:
+      type: object
+      required: ["refusal"]
+      additionalProperties: false
+      properties:
+        refusal:
+          type: string
+          minLength: 1

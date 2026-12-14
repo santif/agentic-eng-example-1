@@ -1,11 +1,11 @@
 ---
 name: check-drift
-description: "Cross-layer alignment audit and drift remediation across <kb_root>/, <contracts_root>/, <services_root>/, and <tests_root>/, distinguishing expected in-memory harness vs production adapter boundaries from genuine specification/code divergence. Invoked in add-requirement Phase 4, safe-refactor, or via flow for periodic repository audits; not an entry point for new features or PR reviews."
+description: "Cross-layer alignment audit and drift remediation across <kb_root>/, <contracts_root>/, <services_root>/, <web_root>/, and <tests_root>/, distinguishing expected in-memory harness vs production adapter boundaries from genuine specification/code divergence. Invoked in add-requirement Phase 4, safe-refactor, or via flow for periodic repository audits; not an entry point for new features or PR reviews."
 ---
 
 # Check Drift
 
-Perform a comprehensive cross-layer alignment audit (`<kb_root> <-> <contracts_root> <-> <services_root> <-> <tests_root>`)
+Perform a comprehensive cross-layer alignment audit (`<kb_root> <-> <contracts_root> <-> <services_root> <-> <web_root> <-> <tests_root>`)
 and resolve every genuine drift finding.
 
 ## Entry Contract
@@ -48,12 +48,13 @@ Inspect each boundary for subtle drift not fully covered by static checks:
    - Every context-owned `Business Rule` is covered in `<context>-domain` `@implements` and backed by `# Examples` unit tests, and 100% of `<contracts_root>/samples/manifest.json` round-trips cleanly.
 3. **KB `# Examples` <-> Rule Executor <-> Attestation Receipts:**
    - Every `# Examples` row in `<kb_root>/rules/*.md` is implemented with matching canonical row text and SHA-256 in the rule executor and verified without drift.
-4. **Runtime env vars & deployment:**
+4. **Runtime env vars, BFF portals, & deployment:**
    - Every `envcfg` key is documented in `<kb_root>/design/reference-architecture.md` with accurate default and scope.
+   - When `<web_root>/` is configured, every portal macro-component `.feature` stays in pure business/UX language (zero `*.steps.*` files, zero selector/HTTP/wire/framework leaks, zero duplicate scenarios overlapping `# Design:` IDs with `<tests_root>/acceptance/`), matches implementing `.ts`/`.tsx` `@implements` annotations and `<contracts_root>/bff.yaml` route `use_case` IDs, and maintains deterministic `createContractTestServer` + `axe` `*.test.ts(x)` coverage without raw mocks, `page.route` interception, or `<kit_root>/typescript/` token bypasses.
 5. **Adapter boundary filter:**
    - Classify each observed difference as either:
      - **Expected adapter boundary** (in-memory test harness store/bus/clock vs PostgreSQL/NATS/Redis/SMTP/gateways documented in `translation-guide.md`) -> document as expected.
-     - **Genuine drift** -> fix at the authoritative layer using the appropriate skill (`write-rule`, `sync-contracts`, `design-domain`, `implement-service`, or `attest`). Whenever a remediation edits an existing KB document and refreshes `generated.at`, strip stale `verified:` entries (`verified.at <= generated.at`) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains so `okf check` and later human sign-offs succeed.
+     - **Genuine drift** -> fix at the authoritative layer using the appropriate skill (`write-rule`, `sync-contracts`, `design-domain`, `implement-service`, `implement-ui-feature`, or `attest`). Whenever a remediation edits an existing KB document and refreshes `generated.at`, strip stale `verified:` entries (`verified.at <= generated.at`) and reset `status: stable` to `status: draft` if no valid `human:` stamp remains so `okf check` and later human sign-offs succeed.
 
 ## Verification Gate
 

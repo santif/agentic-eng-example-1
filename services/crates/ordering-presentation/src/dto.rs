@@ -1,8 +1,11 @@
 //! Ordering HTTP request and response DTOs matching `contracts/http/ordering.openapi.yaml`.
-//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016
 
 use chrono::{DateTime, NaiveDate, Utc};
 use ordering_domain::order::{Order, OrderLineInput, OrderStage};
+use ordering_domain::queries::{
+    CatalogueProductView, OfferedProductView, OrderSummary, PageResult,
+};
 use ordering_domain::types::{
     CancellationReason, DeliveryAddress, PickedQuantity, RefundCause, RefundRecord, RefundStage,
     RequestedQuantity,
@@ -467,6 +470,127 @@ impl OrderViewResponse {
                 })
                 .collect(),
             latest_event_at: order.latest_event_at().map(clock::format_rfc3339_utc),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferedProductDto {
+    pub code: String,
+    pub name: String,
+    pub selling_method: String,
+    pub price_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferedCatalogueResponse {
+    pub products: Vec<OfferedProductDto>,
+    pub next_cursor: Option<String>,
+}
+
+impl From<PageResult<OfferedProductView>> for OfferedCatalogueResponse {
+    fn from(page: PageResult<OfferedProductView>) -> Self {
+        Self {
+            products: page
+                .items
+                .into_iter()
+                .map(|p| OfferedProductDto {
+                    code: p.code,
+                    name: p.name,
+                    selling_method: p.selling_method.as_str().to_owned(),
+                    price_cents: p.price_cents,
+                })
+                .collect(),
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogueProductDto {
+    pub code: String,
+    pub name: String,
+    pub selling_method: String,
+    pub price_cents: i64,
+    pub offer_status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogueProductsResponse {
+    pub products: Vec<CatalogueProductDto>,
+    pub next_cursor: Option<String>,
+}
+
+impl From<PageResult<CatalogueProductView>> for CatalogueProductsResponse {
+    fn from(page: PageResult<CatalogueProductView>) -> Self {
+        Self {
+            products: page
+                .items
+                .into_iter()
+                .map(|p| CatalogueProductDto {
+                    code: p.code,
+                    name: p.name,
+                    selling_method: p.selling_method.as_str().to_owned(),
+                    price_cents: p.price_cents,
+                    offer_status: p.offer_status.as_str().to_owned(),
+                })
+                .collect(),
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrderSummaryDto {
+    pub order_number: String,
+    pub stage: String,
+    pub placed_at: String,
+    pub delivery_date: String,
+    pub order_cut_off: String,
+    pub line_count: usize,
+    pub delivery_fee_cents: i64,
+    pub estimated_total_cents: i64,
+    pub maximum_total_cents: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_total_cents: Option<i64>,
+    pub payment_status: String,
+    pub cancellable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomerOrdersResponse {
+    pub orders: Vec<OrderSummaryDto>,
+    pub next_cursor: Option<String>,
+}
+
+impl From<PageResult<OrderSummary>> for CustomerOrdersResponse {
+    fn from(page: PageResult<OrderSummary>) -> Self {
+        Self {
+            orders: page
+                .items
+                .into_iter()
+                .map(|o| OrderSummaryDto {
+                    order_number: o.order_number,
+                    stage: o.stage.as_str().to_owned(),
+                    placed_at: clock::format_rfc3339_utc(o.placed_at),
+                    delivery_date: o.delivery_date.format("%Y-%m-%d").to_string(),
+                    order_cut_off: clock::format_rfc3339_utc(o.order_cut_off),
+                    line_count: o.line_count,
+                    delivery_fee_cents: o.delivery_fee_cents,
+                    estimated_total_cents: o.estimated_total_cents,
+                    maximum_total_cents: o.maximum_total_cents,
+                    final_total_cents: o.final_total_cents,
+                    payment_status: o.payment_status.as_str().to_owned(),
+                    cancellable: o.cancellable,
+                })
+                .collect(),
+            next_cursor: page.next_cursor,
         }
     }
 }

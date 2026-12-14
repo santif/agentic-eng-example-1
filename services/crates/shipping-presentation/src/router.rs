@@ -1,12 +1,12 @@
 //! Shipping Axum HTTP router enforcing unified refusal priority (`contracts/http/shipping.openapi.yaml`).
-//! @implements UC-005, UC-006, UC-007, UC-008, ADR-0008
+//! @implements UC-005, UC-006, UC-007, UC-008, UC-017, BR-GEN-001, BR-GEN-003, BR-GEN-004, ADR-0008
 
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::{get, put};
 use clock::Clock;
@@ -14,11 +14,13 @@ use shipping_application::ports::ShippingStore;
 use shipping_application::use_cases::ShippingService;
 
 use crate::dto::{
-    DeliveryConfirmationResponse, DeliveryOutcomeRequest, DispatchConfirmationResponse,
-    DispatchRequest, PickingConfirmationResponse, PickingListResponse, PickingResultRequest,
+    CarrierShipmentsResponse, DeliveryConfirmationResponse, DeliveryOutcomeRequest,
+    DispatchConfirmationResponse, DispatchRequest, PickingConfirmationResponse,
+    PickingListResponse, PickingResultRequest,
 };
 use crate::refusals::{
-    map_delivery_outcome_failure, map_dispatch_failure, map_pick_failure, map_unavailable,
+    map_carrier_shipments_failure, map_delivery_outcome_failure, map_dispatch_failure,
+    map_pick_failure, map_unavailable,
 };
 
 pub fn router<S, C>(service: Arc<ShippingService<S, C>>) -> Router
@@ -28,6 +30,7 @@ where
 {
     Router::new()
         .route("/shipping/picking-list", get(view_picking_list::<S, C>))
+        .route("/shipping/shipments", get(list_carrier_shipments::<S, C>))
         .route(
             "/shipping/shipments/{order_number}/picking-result",
             put(pick_shipment::<S, C>),
@@ -41,6 +44,43 @@ where
             put(report_delivery_outcome::<S, C>),
         )
         .with_state(service)
+}
+
+async fn list_carrier_shipments<S, C>(
+    State(service): State<Arc<ShippingService<S, C>>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response
+where
+    S: ShippingStore + 'static,
+    C: Clock + 'static,
+{
+    let Some(carrier_id) = httpkit::non_blank_header(&headers, "x-carrier-id") else {
+        return httpkit::refusal(StatusCode::UNAUTHORIZED, "requester-not-identified");
+    };
+    let params = match httpkit::parse_query_params(uri.query()) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    match service
+        .list_carrier_shipments(
+            &carrier_id,
+            params.get("q").map(String::as_str),
+            params.get("stage").map(String::as_str),
+            params.get("delivery_date").map(String::as_str),
+            params.get("sort").map(String::as_str),
+            params.get("limit").map(String::as_str),
+            params.get("cursor").map(String::as_str),
+        )
+        .await
+    {
+        Ok(page) => {
+            let dto = CarrierShipmentsResponse::from(page);
+            let val = serde_json::to_value(dto).expect("serialize carrier shipments");
+            httpkit::json_value(StatusCode::OK, &val)
+        }
+        Err(err) => map_carrier_shipments_failure(err),
+    }
 }
 
 async fn view_picking_list<S, C>(

@@ -4,7 +4,7 @@ title: "shipment"
 description: "A shipment is the physical parcel prepared, dispatched, and delivered to fulfil one confirmed order."
 tags: [shipping, subject, lifecycle]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:47:47Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 x-spec-concept-kind: subject
 x-spec-owner-context: shipping
 ---
@@ -62,4 +62,4 @@ Every row lists the full set of properties present in that stage. Line-level sta
 
 # Governing rules
 
-[BR-SHP-001](../rules/br-shp-001-one-shipment-per-confirmed-order.md) · [BR-SHP-002](../rules/br-shp-002-picking-after-cut-off.md) · [BR-SHP-007](../rules/br-shp-007-unfulfillable-shipment.md) · [BR-SHP-008](../rules/br-shp-008-dispatch-of-picked-shipments.md) · [BR-SHP-010](../rules/br-shp-010-tracking-number-permanence.md) · [BR-SHP-011](../rules/br-shp-011-one-delivery-outcome.md) · [BR-SHP-012](../rules/br-shp-012-shipment-of-a-cancelled-order.md) · [BR-SHP-013](../rules/br-shp-013-delivery-outcome-timestamp.md) · [BR-SHP-014](../rules/br-shp-014-dispatching-carrier-authority.md) · [BR-SHP-015](../rules/br-shp-015-dispatch-handover-timestamp.md)
+[BR-SHP-001](../rules/br-shp-001-one-shipment-per-confirmed-order.md) · [BR-SHP-002](../rules/br-shp-002-picking-after-cut-off.md) · [BR-SHP-007](../rules/br-shp-007-unfulfillable-shipment.md) · [BR-SHP-008](../rules/br-shp-008-dispatch-of-picked-shipments.md) · [BR-SHP-010](../rules/br-shp-010-tracking-number-permanence.md) · [BR-SHP-011](../rules/br-shp-011-one-delivery-outcome.md) · [BR-SHP-012](../rules/br-shp-012-shipment-of-a-cancelled-order.md) · [BR-SHP-013](../rules/br-shp-013-delivery-outcome-timestamp.md) · [BR-SHP-014](../rules/br-shp-014-dispatching-carrier-authority.md) · [BR-SHP-015](../rules/br-shp-015-dispatch-handover-timestamp.md) · [BR-SHP-016](../rules/br-shp-016-carrier-shipment-list-visibility.md) · [BR-SHP-017](../rules/br-shp-017-carrier-shipment-list-filtering-and-sort-order.md)

@@ -1,0 +1,12 @@
+{
+  "products": [
+    {
+      "code": "APPL-GALA",
+      "name": "Gala apples",
+      "selling_method": "weighed",
+      "price_cents": 201,
+      "offer_status": "withdrawn"
+    }
+  ],
+  "next_cursor": null
+}

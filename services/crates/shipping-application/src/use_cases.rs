@@ -1,8 +1,11 @@
-//! Shipping use cases (UC-005..UC-008) and event reactions (SHP-R001, SHP-R002).
-//! @implements UC-005, UC-006, UC-007, UC-008, SHP-R001, SHP-R002, BR-GEN-001, FR-GEN-008
+//! Shipping use cases (UC-005..UC-008, UC-017) and event reactions (SHP-R001, SHP-R002).
+//! @implements UC-005, UC-006, UC-007, UC-008, UC-017, SHP-R001, SHP-R002, BR-GEN-001, BR-GEN-003, BR-GEN-004, FR-GEN-008, FR-GEN-015
 
 use chrono::{DateTime, Utc};
 use clock::Clock;
+use shipping_domain::queries::{
+    CarrierShipmentSummary, CarrierShipmentsQuery, CarrierShipmentsRefusal, PageResult,
+};
 use shipping_domain::shipment::{
     self, DeliveryOutcomeRefusal, DispatchError, DispatchRefusal, PickLineInput, PickRefusal,
     Shipment,
@@ -47,6 +50,37 @@ where
         let now = self.clock.now();
         match self.store.list_awaiting_picking(now).await {
             Ok(shipments) => Ok(shipment::picking_list(&shipments, now)),
+            Err(CommitError::Conflict) => Err(Failure::Unavailable(
+                "optimistic concurrency conflict".to_owned(),
+            )),
+            Err(CommitError::Unavailable(msg)) => Err(Failure::Unavailable(msg)),
+        }
+    }
+
+    /// UC-017 List carrier shipments.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_carrier_shipments(
+        &self,
+        carrier_id: &str,
+        q: Option<&str>,
+        stage: Option<&str>,
+        delivery_date: Option<&str>,
+        sort: Option<&str>,
+        limit: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<PageResult<CarrierShipmentSummary>, Failure<CarrierShipmentsRefusal>> {
+        let query = CarrierShipmentsQuery::validate(
+            carrier_id,
+            q,
+            stage,
+            delivery_date,
+            sort,
+            limit,
+            cursor,
+        )
+        .map_err(Failure::Refusal)?;
+        match self.store.query_carrier_shipments(&query).await {
+            Ok(page) => Ok(page),
             Err(CommitError::Conflict) => Err(Failure::Unavailable(
                 "optimistic concurrency conflict".to_owned(),
             )),

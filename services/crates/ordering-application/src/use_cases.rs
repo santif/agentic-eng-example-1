@@ -1,10 +1,16 @@
-//! Ordering command use cases (UC-001, UC-003, UC-009..UC-013) and event reactions (ORD-R001..ORD-R009).
-//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009, BR-GEN-001, BR-GEN-002, FR-GEN-008, FR-GEN-009, FR-GEN-012, FR-GEN-013
+//! Ordering command use cases (UC-001, UC-003, UC-009..UC-013), read queries (UC-014..UC-016),
+//! and event reactions (ORD-R001..ORD-R009).
+//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, ORD-R001, ORD-R002, ORD-R003, ORD-R004, ORD-R005, ORD-R006, ORD-R007, ORD-R008, ORD-R009, BR-GEN-001, BR-GEN-002, BR-GEN-003, BR-GEN-004, FR-GEN-008, FR-GEN-009, FR-GEN-012, FR-GEN-013, FR-GEN-015
 
 use clock::Clock;
 use ordering_domain::catalogue::{self, CatalogueRefusal};
 use ordering_domain::order::{
     self, CancelRefusal, LineRefundRefusal, Order, OrderStage, PlacementRefusal,
+};
+use ordering_domain::queries::{
+    CatalogueProductView, CatalogueProductsQuery, CatalogueProductsRefusal, CustomerOrdersQuery,
+    CustomerOrdersRefusal, OfferedCatalogueQuery, OfferedCatalogueRefusal, OfferedProductView,
+    OrderSummary, PageResult,
 };
 use ordering_domain::types::{CancellationReason, FailureReason, RefundRecord};
 use workflow::command::{self, TxOutcome};
@@ -675,6 +681,68 @@ where
             tx.commit().await
         })
         .await
+    }
+
+    /// UC-014 Browse the offered catalogue (`customer`).
+    pub async fn browse_offered_catalogue(
+        &self,
+        q: Option<&str>,
+        selling_method: Option<&str>,
+        sort: Option<&str>,
+        limit: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<PageResult<OfferedProductView>, Failure<OfferedCatalogueRefusal>> {
+        let query = OfferedCatalogueQuery::validate(q, selling_method, sort, limit, cursor)
+            .map_err(Failure::Refusal)?;
+        self.store
+            .query_offered_catalogue(&query)
+            .await
+            .map_err(map_query_commit_err)
+    }
+
+    /// UC-015 List catalogue products (`merchandiser`).
+    pub async fn list_catalogue_products(
+        &self,
+        q: Option<&str>,
+        offer_status: Option<&str>,
+        selling_method: Option<&str>,
+        sort: Option<&str>,
+        limit: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<PageResult<CatalogueProductView>, Failure<CatalogueProductsRefusal>> {
+        let query =
+            CatalogueProductsQuery::validate(q, offer_status, selling_method, sort, limit, cursor)
+                .map_err(Failure::Refusal)?;
+        self.store
+            .query_catalogue_products(&query)
+            .await
+            .map_err(map_query_commit_err)
+    }
+
+    /// UC-016 List customer orders (`customer`).
+    pub async fn list_customer_orders(
+        &self,
+        customer_id: &str,
+        q: Option<&str>,
+        stage: Option<&str>,
+        sort: Option<&str>,
+        limit: Option<&str>,
+        cursor: Option<&str>,
+    ) -> Result<PageResult<OrderSummary>, Failure<CustomerOrdersRefusal>> {
+        let query = CustomerOrdersQuery::validate(customer_id, q, stage, sort, limit, cursor)
+            .map_err(Failure::Refusal)?;
+        let now = self.clock.now();
+        self.store
+            .query_customer_orders(&query, now)
+            .await
+            .map_err(map_query_commit_err)
+    }
+}
+
+fn map_query_commit_err<R>(err: CommitError) -> Failure<R> {
+    match err {
+        CommitError::Conflict => Failure::Unavailable("optimistic concurrency conflict".to_owned()),
+        CommitError::Unavailable(msg) => Failure::Unavailable(msg),
     }
 }
 

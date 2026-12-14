@@ -1,0 +1,8 @@
+{
+  "authenticated": true,
+  "sub": "M-1",
+  "role": "merchandiser",
+  "email": null,
+  "csrf_token": "csrf-merchandiser-01",
+  "expires_at": "2099-01-01T00:00:00Z"
+}

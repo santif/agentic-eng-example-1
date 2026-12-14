@@ -1,5 +1,5 @@
 //! Ordering HTTP refusal mappers matching `contracts/refusals.yaml`.
-//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013
+//! @implements UC-001, UC-003, UC-009, UC-010, UC-011, UC-012, UC-013, UC-014, UC-015, UC-016, BR-GEN-003, BR-GEN-004
 
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -10,6 +10,9 @@ use ordering_application::use_cases::{
 use ordering_domain::catalogue::CatalogueRefusal;
 use ordering_domain::order::{
     CancelRefusal, LineRefundRefusal, PlacementRefusal, PlacementViolation,
+};
+use ordering_domain::queries::{
+    CatalogueProductsRefusal, CustomerOrdersRefusal, OfferedCatalogueRefusal,
 };
 use serde_json::{Map, Value, json};
 use workflow::Failure;
@@ -216,6 +219,75 @@ pub fn map_catalogue_failure(err: Failure<CatalogueFailureRefusal>) -> Response 
             }
             CatalogueRefusal::ProductNotFound => {
                 httpkit::refusal(StatusCode::NOT_FOUND, "product-not-found")
+            }
+        },
+    }
+}
+
+pub fn map_offered_catalogue_failure(err: Failure<OfferedCatalogueRefusal>) -> Response {
+    match err {
+        Failure::Unavailable(_) => {
+            httpkit::refusal(StatusCode::SERVICE_UNAVAILABLE, "ordering-unavailable")
+        }
+        Failure::Refusal(r) => match r {
+            OfferedCatalogueRefusal::PageLimitOutOfBounds => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "page-limit-out-of-bounds")
+            }
+            OfferedCatalogueRefusal::SellingMethodUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "selling-method-unknown")
+            }
+            OfferedCatalogueRefusal::SortOrderUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "sort-order-unknown")
+            }
+            OfferedCatalogueRefusal::CursorInvalid => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "cursor-invalid")
+            }
+        },
+    }
+}
+
+pub fn map_catalogue_products_failure(err: Failure<CatalogueProductsRefusal>) -> Response {
+    match err {
+        Failure::Unavailable(_) => {
+            httpkit::refusal(StatusCode::SERVICE_UNAVAILABLE, "ordering-unavailable")
+        }
+        Failure::Refusal(r) => match r {
+            CatalogueProductsRefusal::PageLimitOutOfBounds => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "page-limit-out-of-bounds")
+            }
+            CatalogueProductsRefusal::OfferStatusUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "offer-status-unknown")
+            }
+            CatalogueProductsRefusal::SellingMethodUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "selling-method-unknown")
+            }
+            CatalogueProductsRefusal::SortOrderUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "sort-order-unknown")
+            }
+            CatalogueProductsRefusal::CursorInvalid => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "cursor-invalid")
+            }
+        },
+    }
+}
+
+pub fn map_customer_orders_failure(err: Failure<CustomerOrdersRefusal>) -> Response {
+    match err {
+        Failure::Unavailable(_) => {
+            httpkit::refusal(StatusCode::SERVICE_UNAVAILABLE, "ordering-unavailable")
+        }
+        Failure::Refusal(r) => match r {
+            CustomerOrdersRefusal::PageLimitOutOfBounds => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "page-limit-out-of-bounds")
+            }
+            CustomerOrdersRefusal::OrderStageUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "order-stage-unknown")
+            }
+            CustomerOrdersRefusal::SortOrderUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "sort-order-unknown")
+            }
+            CustomerOrdersRefusal::CursorInvalid => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "cursor-invalid")
             }
         },
     }

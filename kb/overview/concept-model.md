@@ -4,7 +4,7 @@ title: "Concept model"
 description: "This concept model summarizes the domain vocabulary graph, verb concepts, categorization schemes, stage-bound measures, whole-part compositions, and cross-context term boundaries."
 tags: [ordering, billing, shipping]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 ---
 
 # Overview
@@ -43,10 +43,12 @@ flowchart LR
 
 | Subject | Wording | Object | Multiplicity |
 | :---- | :---- | :---- | :---- |
+| [customer](../concepts/customer.md) | *browses* | [offered catalogue](../use-cases/uc-014-browse-the-offered-catalogue.md) | Exclusively `on offer` products. |
 | [customer](../concepts/customer.md) | *places* | [order](../concepts/order.md) | An order is placed by exactly one customer. |
 | [customer](../concepts/customer.md) | *cancels* | [order](../concepts/order.md) | Strictly prior to the order cut-off, for an order placed by that customer. |
-| [customer](../concepts/customer.md) | *tracks* | [order](../concepts/order.md) | Exclusively orders placed by that customer. |
+| [customer](../concepts/customer.md) | *lists* and *tracks* | [order](../concepts/order.md) | Exclusively orders placed by that customer. |
 | [customer](../concepts/customer.md) | *requests* | [refund](../concepts/refund.md) | At most one line refund per eligible delivered order line. |
+| [merchandiser](../concepts/merchandiser.md) | *lists* | [product](../concepts/product.md) | Across both `on offer` and `withdrawn` statuses. |
 | [merchandiser](../concepts/merchandiser.md) | *adds* | [product](../concepts/product.md) | Each product carries one globally unique [product code](../concepts/product-code.md). |
 | [merchandiser](../concepts/merchandiser.md) | *sets* | [product price](../concepts/product-price.md) | A product has exactly one current product price at any instant. |
 | [merchandiser](../concepts/merchandiser.md) | *withdraws* or *returns* | [product](../concepts/product.md) | Sets offer status to `on offer` or `withdrawn` (accepting reaffirmation of the current status). |
@@ -67,6 +69,7 @@ flowchart LR
 | [picker](../concepts/picker.md) | *states* | [picking result](../concepts/picking-result.md) | At most one recorded picking result per shipment. |
 | [picker](../concepts/picker.md) | *hands over* | [shipment](../concepts/shipment.md) | To a [carrier](../concepts/carrier.md) once picked. |
 | [picking result](../concepts/picking-result.md) | *states* the [picked quantity](../concepts/shipment-line.md#picked-quantity) of | [shipment line](../concepts/shipment-line.md) | Every shipment line of the shipment, exactly once. |
+| [carrier](../concepts/carrier.md) | *lists* | [shipment](../concepts/shipment.md) | `picked` shipments available for collection plus post-dispatch shipments assigned to that carrier. |
 | [carrier](../concepts/carrier.md) | *dispatches* | [shipment](../concepts/shipment.md) | Under exactly one permanent [tracking number](../concepts/tracking-number.md) and physical handover timestamp. |
 | [carrier](../concepts/carrier.md) | *reports* | [delivery outcome](../concepts/delivery-outcome.md) | At most one delivery outcome for a shipment it dispatched. |
 | [delivery outcome](../concepts/delivery-outcome.md) | *concludes* | [shipment](../concepts/shipment.md) | Exactly one dispatched shipment. |

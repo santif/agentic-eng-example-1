@@ -1,10 +1,11 @@
 //! Shipping HTTP refusal mappers matching `contracts/refusals.yaml`.
-//! @implements UC-005, UC-006, UC-007, UC-008
+//! @implements UC-005, UC-006, UC-007, UC-008, UC-017, BR-GEN-003, BR-GEN-004
 
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 use shipping_application::use_cases::PickFailureRefusal;
+use shipping_domain::queries::CarrierShipmentsRefusal;
 use shipping_domain::shipment::{
     DeliveryOutcomeRefusal, DispatchRefusal, PickRefusal, PickingProblem, PickingViolation,
 };
@@ -213,6 +214,29 @@ pub fn map_delivery_outcome_failure(err: Failure<DeliveryOutcomeRefusal>) -> Res
                         ),
                     ],
                 )
+            }
+        },
+    }
+}
+
+pub fn map_carrier_shipments_failure(err: Failure<CarrierShipmentsRefusal>) -> Response {
+    match err {
+        Failure::Unavailable(_) => map_unavailable(),
+        Failure::Refusal(r) => match r {
+            CarrierShipmentsRefusal::PageLimitOutOfBounds => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "page-limit-out-of-bounds")
+            }
+            CarrierShipmentsRefusal::ShipmentStageUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "shipment-stage-unknown")
+            }
+            CarrierShipmentsRefusal::DeliveryDateInvalid => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "delivery-date-invalid")
+            }
+            CarrierShipmentsRefusal::SortOrderUnknown => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "sort-order-unknown")
+            }
+            CarrierShipmentsRefusal::CursorInvalid => {
+                httpkit::refusal(StatusCode::UNPROCESSABLE_ENTITY, "cursor-invalid")
             }
         },
     }

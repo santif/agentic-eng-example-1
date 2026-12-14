@@ -1,8 +1,9 @@
 //! Shipping application ports: transactional store and incoming event types.
-//! @implements UC-005, UC-006, UC-007, UC-008, SHP-R001, SHP-R002
+//! @implements UC-005, UC-006, UC-007, UC-008, UC-017, SHP-R001, SHP-R002
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
+use shipping_domain::queries::{CarrierShipmentSummary, CarrierShipmentsQuery, PageResult};
 use shipping_domain::shipment::{
     DeliveryAddress, Shipment, ShipmentLine, ShippingEscalation, ShippingEvent,
 };
@@ -53,6 +54,10 @@ pub trait ShippingStore: Send + Sync {
     async fn begin(&self) -> Result<Self::Tx, CommitError>;
     async fn list_awaiting_picking(&self, now: DateTime<Utc>)
     -> Result<Vec<Shipment>, CommitError>;
+    async fn query_carrier_shipments(
+        &self,
+        query: &CarrierShipmentsQuery,
+    ) -> Result<PageResult<CarrierShipmentSummary>, CommitError>;
 }
 
 /// Atomic database transaction for Shipping commands and reactions.

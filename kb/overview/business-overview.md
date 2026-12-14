@@ -4,7 +4,7 @@ title: "Business overview"
 description: "This overview specifies the domain scope, operational sequence, bounded contexts, participating actors, and assumptions for the Shop."
 tags: [ordering, billing, shipping, notifications, general]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 ---
 
 # Domain summary
@@ -45,10 +45,10 @@ Each context decides exclusively from its own stored records and received [busin
 
 | Actor | Classification | Responsibilities |
 | :---- | :---- | :---- |
-| [customer](../concepts/customer.md) | Person (`role`) | Places, pays for, cancels, and tracks orders; requests line refunds. |
-| [merchandiser](../concepts/merchandiser.md) | Staff (`role`) | Adds products, sets product prices, and changes product offer status. |
+| [customer](../concepts/customer.md) | Person (`role`) | Browses the offered catalogue; places, pays for, cancels, lists, and tracks orders; requests line refunds. |
+| [merchandiser](../concepts/merchandiser.md) | Staff (`role`) | Lists catalogue products, adds products, sets product prices, and changes product offer status. |
 | [picker](../concepts/picker.md) | Staff (`role`) | Views the picking list, weighs or counts items, and records picking results. |
-| [carrier](../concepts/carrier.md) | External company (`role`) | Confirms parcel collection with a tracking number and handover timestamp, and reports delivery outcomes for shipments it dispatched. |
+| [carrier](../concepts/carrier.md) | External company (`role`) | Lists picked shipments available for collection and post-dispatch shipments assigned to that carrier, confirms parcel collection with a tracking number and handover timestamp, and reports delivery outcomes for shipments it dispatched. |
 | [payment provider](../concepts/payment-provider.md) | External company (`role`) | Executes payment authorizations, captures, voids, and refund payouts. |
 | Clock (Shop time) | Time trigger | Triggers cut-off transitions for open payments and picking eligibility. |
 
@@ -61,7 +61,7 @@ All capabilities specified in [use cases](../use-cases/index.md), [reactions](..
 The following capabilities are deferred to future extensions of this model:
 
 - Pre-picking inventory accounting and stock reservations (stock depletion is observed during picking).
-- Shopping carts, catalogue browsing, and draft orders (each order request arrives ready for placement).
+- Server-persisted shopping carts and draft orders (each order request arrives ready for placement).
 - Customer registration and authentication mechanics (actor requests arrive pre-authenticated).
 - In-place order edits (changes occur by cancelling strictly prior to cut-off and placing a replacement order).
 - Product substitutions during picking.

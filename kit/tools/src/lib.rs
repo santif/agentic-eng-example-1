@@ -1,10 +1,13 @@
 pub mod attest;
 pub mod config;
 pub mod contracts;
+pub mod evidence;
 pub mod extract;
 pub mod frontmatter;
+pub mod gherkin;
 pub mod invariants;
 pub mod markdown;
 pub mod okf;
 pub mod profile;
 pub mod trace;
+pub mod web_common;

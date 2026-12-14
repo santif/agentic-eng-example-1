@@ -11,3 +11,9 @@ kit/kb-profile
 *.md
 Makefile
 project.toml
+**/node_modules
+web/**/dist
+kit/typescript/**/dist
+**/coverage
+.turbo
+.vite

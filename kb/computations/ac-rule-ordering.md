@@ -1,10 +1,10 @@
 ---
 type: Attested Computation
 title: "AC-RULE-ORDERING Ordering and general business rules"
-description: "Deterministic verification of general and Ordering business rules (BR-GEN-001..002, BR-ORD-001..027) against the production Rust domain crate."
+description: "Deterministic verification of general and Ordering business rules (BR-GEN-001..004, BR-ORD-001..030) against the production Rust domain crate."
 tags: [ordering, computation, attestation]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-10T23:02:01Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T10:30:00Z" }
 x-spec-id: AC-RULE-ORDERING
 x-spec-computation-kind: rule
 ---
@@ -15,6 +15,8 @@ Attests general and Ordering business rules against `ordering-domain` and `workf
 
 - [BR-GEN-001](../rules/br-gen-001-repeated-requests.md)
 - [BR-GEN-002](../rules/br-gen-002-own-orders-only.md)
+- [BR-GEN-003](../rules/br-gen-003-list-page-size-bounds.md)
+- [BR-GEN-004](../rules/br-gen-004-list-cursor-continuation.md)
 - [BR-ORD-001](../rules/br-ord-001-positive-product-price.md)
 - [BR-ORD-002](../rules/br-ord-002-at-least-one-order-line.md)
 - [BR-ORD-003](../rules/br-ord-003-one-line-per-product.md)
@@ -42,10 +44,13 @@ Attests general and Ordering business rules against `ordering-domain` and `workf
 - [BR-ORD-025](../rules/br-ord-025-product-code-catalogue-registry.md)
 - [BR-ORD-026](../rules/br-ord-026-quantity-measure-match.md)
 - [BR-ORD-027](../rules/br-ord-027-delivery-note-form.md)
+- [BR-ORD-028](../rules/br-ord-028-customer-catalogue-offer-visibility.md)
+- [BR-ORD-029](../rules/br-ord-029-catalogue-query-filtering-and-sort-order.md)
+- [BR-ORD-030](../rules/br-ord-030-customer-order-list-filtering-and-sort-order.md)
 
 # Parameters
 
-- Context scope: `ordering` (`29` rules, `110` `# Examples` rows)
+- Context scope: `ordering` (`34` rules, `143` `# Examples` rows)
 
 # Runtime
 

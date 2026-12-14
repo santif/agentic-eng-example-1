@@ -4,7 +4,7 @@ title: "customer"
 description: "A customer is a person who places, pays for, cancels, and tracks orders and requests line refunds."
 tags: [ordering, billing, role]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T11:10:00-03:00" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 x-spec-concept-kind: role
 x-spec-owner-context: ordering
 ---
@@ -26,12 +26,13 @@ A person who places [orders](order.md) with the Shop.
 
 # Verb concepts
 
+- a customer *browses* `on offer` [products](product.md) in the catalogue
 - a customer *places* an [order](order.md)
 - a customer *makes* a [payment attempt](payment-attempt.md) for an order they placed
 - a customer *cancels* an order they placed
 - a customer *requests* a [refund](refund.md) for an [order line](order-line.md) of an order they placed
-- a customer *tracks* an order they placed
+- a customer *lists* and *tracks* orders they placed
 
 # Governing rules
 
-[BR-GEN-002](../rules/br-gen-002-own-orders-only.md) · [BR-ORD-018](../rules/br-ord-018-customer-cancellation.md) · [BR-ORD-021](../rules/br-ord-021-line-refund.md)
+[BR-GEN-002](../rules/br-gen-002-own-orders-only.md) · [BR-ORD-018](../rules/br-ord-018-customer-cancellation.md) · [BR-ORD-021](../rules/br-ord-021-line-refund.md) · [BR-ORD-028](../rules/br-ord-028-customer-catalogue-offer-visibility.md) · [BR-ORD-030](../rules/br-ord-030-customer-order-list-filtering-and-sort-order.md)

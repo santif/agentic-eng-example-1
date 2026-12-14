@@ -4,7 +4,7 @@ title: "Shipping"
 description: "Shipping manages picking readiness, picking validation, dispatch tracking, and delivery outcome reporting."
 tags: [shipping, context]
 status: draft
-generated: { by: "antigravity/gemini-4-neon", at: "2026-12-10T21:55:30Z" }
+generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T09:45:00Z" }
 ---
 
 # Purpose
@@ -59,6 +59,7 @@ Stage matrices reside in [Shipping reactions](../reactions/shipping.md).
 | View | Actor | Use case |
 | :---- | :---- | :---- |
 | Picking list | [picker](../concepts/picker.md) | [UC-005](../use-cases/uc-005-view-the-picking-list.md) |
+| Carrier shipment list (`picked` shipments available for collection and post-dispatch shipments assigned to the requesting carrier, with search, filters, deterministic sort, and cursor pagination) | [carrier](../concepts/carrier.md) | [UC-017](../use-cases/uc-017-list-carrier-shipments.md) |
 
 # Announces
 
@@ -66,7 +67,7 @@ Stage matrices reside in [Shipping reactions](../reactions/shipping.md).
 
 # Functional requirements
 
-See [Shipping requirements](../requirements/shipping.md) (`FR-SHP-001` through `FR-SHP-008`).
+See [Shipping requirements](../requirements/shipping.md) (`FR-SHP-001` through `FR-SHP-009`).
 
 # External counterparties
 
