@@ -444,7 +444,7 @@ services:
   storefront-bff:
     build:
       context: .
-      target: dev-service
+      target: dev-storefront-bff
       args:
         BIN: storefront-bff
     restart: unless-stopped
@@ -454,6 +454,7 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
       ORDERING_UPSTREAM_URL: http://ordering-api:8080
       BILLING_UPSTREAM_URL: http://billing-api:8080
+      STATIC_DIR: /srv/static/storefront
       JWT_ALG: ${JWT_ALG:-HS256}
       JWT_KEY: ${JWT_KEY:-dev-local-jwt-secret-change-me}
       REDIS_URL: redis://redis:6379

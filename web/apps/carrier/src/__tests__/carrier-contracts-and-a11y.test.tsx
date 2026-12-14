@@ -436,6 +436,25 @@ describe('carrier portal deterministic contract-sample & tactile light/dark acce
         expect(observedUrls[observedUrls.length - 1]).not.toContain('cursor=');
         expect(screen.getByText(/Page 1/)).toBeInTheDocument();
 
+        // L1: Selecting "Delivery failed" sends exact query parameter `stage=delivery-failed`
+        server.useSample({
+          method: 'get',
+          path: '/api/shipping/shipments',
+          sample: 'http/shipping-carrier-shipments-after-failed.json',
+          onRequest: ({ request }) => {
+            observedUrls.push(request.url);
+          },
+        });
+        await user.click(screen.getByLabelText('Shipment stage'));
+        await user.click(await screen.findByRole('option', { name: 'Delivery failed' }));
+        await waitFor(() => {
+          expect(
+            new URL(observedUrls[observedUrls.length - 1] ?? 'http://localhost/').searchParams.get(
+              'stage',
+            ),
+          ).toBe('delivery-failed');
+        });
+
         // 2. Sort order change from Page 2 resets cursor
         server.useSample({
           method: 'get',
@@ -1267,6 +1286,56 @@ describe('carrier portal deterministic contract-sample & tactile light/dark acce
         );
         expect(seenOutcomeCsrfTokens).toEqual(['csrf-carrier-01', 'csrf-carrier-rotated-02']);
         // M2(c): With empty table and zero active filters, focus falls back cleanly to Carrier shipments explorer landmark (never document.body)
+        await waitFor(() => {
+          expect(
+            screen.getByRole('region', { name: 'Carrier shipments explorer' }),
+          ).toHaveFocus();
+        });
+        expect(document.activeElement).not.toBe(document.body);
+      },
+    );
+
+    // 3b. Post-mutation 503 refresh keeps focus on Carrier shipments explorer landmark (never document.body)
+    cleanup();
+    await withContractTest(
+      server,
+      'carrier post-mutation 503 refresh focus fallback',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-carrier.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/shipping/shipments',
+          sample: 'http/shipping-carrier-shipments.json',
+        });
+
+        const user = userEvent.setup();
+        renderCarrierPortal('light');
+        await user.click(
+          await screen.findByRole('button', { name: 'Dispatch shipment for O-1002' }),
+        );
+        const dialog = await screen.findByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Tracking number'), 'TRK-1002');
+
+        server.useSample({
+          method: 'put',
+          path: '/api/shipping/shipments/O-1002/dispatch',
+          sample: 'http/shipping-dispatch-confirmation.json',
+        });
+        server.useRefusal({
+          method: 'get',
+          path: '/api/shipping/shipments',
+          refusal: 'shipping-unavailable',
+          sample: 'http/refusal-shipping-unavailable.json',
+        });
+
+        await user.click(within(dialog).getByRole('button', { name: 'Confirm dispatch' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+          /Unable to load carrier shipments/i,
+        );
         await waitFor(() => {
           expect(
             screen.getByRole('region', { name: 'Carrier shipments explorer' }),

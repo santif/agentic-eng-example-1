@@ -1,0 +1,17 @@
+{
+  "refusal": "order-request-invalid",
+  "violations": [
+    {
+      "violation": "order-cut-off-reached",
+      "order_cut_off": "2026-03-03T20:00:00Z"
+    },
+    {
+      "violation": "address-field-blank",
+      "field": "postcode"
+    },
+    {
+      "violation": "weight-out-of-bounds",
+      "product_code": "PEAR-CONF"
+    }
+  ]
+}

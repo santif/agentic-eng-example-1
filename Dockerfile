@@ -12,10 +12,12 @@ COPY kit/typescript ./kit/typescript
 COPY web ./web
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm --dir web install --frozen-lockfile --ignore-pnpmfile \
+    && pnpm --dir web --filter @the-shop/storefront-portal run build \
     && pnpm --dir web --filter @the-shop/merchandising-portal run build \
     && pnpm --dir web --filter @the-shop/picking-portal run build \
     && pnpm --dir web --filter @the-shop/carrier-portal run build \
-    && mkdir -p /out/static/merchandising /out/static/picking /out/static/carrier \
+    && mkdir -p /out/static/storefront /out/static/merchandising /out/static/picking /out/static/carrier \
+    && cp -R /workspace/web/apps/storefront/dist/. /out/static/storefront/ \
     && cp -R /workspace/web/apps/merchandising/dist/. /out/static/merchandising/ \
     && cp -R /workspace/web/apps/picking/dist/. /out/static/picking/ \
     && cp -R /workspace/web/apps/carrier/dist/. /out/static/carrier/
@@ -113,6 +115,10 @@ EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/service"]
 
 # Actor-portal BFF dev targets (layer compiled SPA bundles without coupling the other Rust dev containers to build-web)
+FROM dev-service AS dev-storefront-bff
+COPY --from=build-web /out/static/storefront /srv/static/storefront
+ENV STATIC_DIR=/srv/static/storefront
+
 FROM dev-service AS dev-merchandising-bff
 COPY --from=build-web /out/static/merchandising /srv/static/merchandising
 ENV STATIC_DIR=/srv/static/merchandising
@@ -157,6 +163,8 @@ ENTRYPOINT ["/usr/local/bin/service"]
 
 FROM ${DISTROLESS_IMAGE} AS storefront-bff
 COPY --from=build-prod /out/prod/storefront-bff /usr/local/bin/service
+COPY --from=build-web /out/static/storefront /srv/static/storefront
+ENV STATIC_DIR=/srv/static/storefront
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/service"]

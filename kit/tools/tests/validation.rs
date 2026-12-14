@@ -5128,6 +5128,21 @@ portals:
             "# Design: UC-001\nFeature: F\n  Scenario: S\n    When opening\n    Then the returned code is 404\n",
             "HTTP status phrase 'returned code is 404'",
         ),
+        (
+            "R4-L2 error 422 with a message appears phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then error 422 with a message appears\n",
+            "HTTP status phrase 'error 422'",
+        ),
+        (
+            "R4-L2 the server says 503 phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then the server says 503\n",
+            "HTTP status phrase 'says 503'",
+        ),
+        (
+            "R4-L2 service unavailable 503 appears phrase is flagged",
+            "# Design: UC-001\nFeature: F\n  Scenario: S\n    When submitting\n    Then service unavailable 503 appears\n",
+            "HTTP status phrase 'service unavailable 503'",
+        ),
     ] {
         tmp.write(
             "web/apps/intake-portal/src/features/intake/intake.feature",
@@ -5189,6 +5204,8 @@ Feature: Portal intake search and returns
       And the operator reports error 404 crates missing
       And the supervisor refuses the substitution with 409 reasons
       And the audit fails 401 records across the batch
+      And the line fails 500 to 550 grams tolerance
+      And the coordinator answers 500 to the supplier
       And operators react promptly to the updated count
 "##,
     );

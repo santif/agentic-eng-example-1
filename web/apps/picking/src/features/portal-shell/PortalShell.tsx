@@ -1,5 +1,5 @@
 // @implements UC-005, ADR-0013, ADR-0014, FR-GEN-001
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
 import { useDesignSystem } from '@kit/design-systems';
 import { isProblemError, normalizeProblemPayload } from '@kit/http';
@@ -60,6 +60,7 @@ export function PickingWorkspace({ apiClient }: PickingWorkspaceProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
+  const refreshVersionRef = useRef(0);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [completedMutationVersion, setCompletedMutationVersion] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -204,16 +205,17 @@ export function PickingWorkspace({ apiClient }: PickingWorkspaceProps) {
 
   async function handlePickingRecorded(announcement: string): Promise<void> {
     setStatusNotice(announcement);
-    setRefreshVersion((prev) => {
-      const next = prev + 1;
-      setCompletedMutationVersion(next);
-      return next;
-    });
+    const next = refreshVersionRef.current + 1;
+    refreshVersionRef.current = next;
+    setRefreshVersion(next);
+    setCompletedMutationVersion(next);
     await queryClient.invalidateQueries({ queryKey: ['warehouse-picking-list'] });
   }
 
   function handleRefreshQueue(): void {
-    setRefreshVersion((prev) => prev + 1);
+    const next = refreshVersionRef.current + 1;
+    refreshVersionRef.current = next;
+    setRefreshVersion(next);
   }
 
   const nextThemeMode = resolvedMode === 'dark' ? 'light' : 'dark';

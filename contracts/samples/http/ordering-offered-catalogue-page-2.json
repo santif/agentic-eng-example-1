@@ -1,0 +1,11 @@
+{
+  "products": [
+    {
+      "code": "OIL-OLIV-1L",
+      "name": "Olive oil, 1 litre",
+      "selling_method": "unit",
+      "price_cents": 890
+    }
+  ],
+  "next_cursor": null
+}

@@ -268,8 +268,47 @@ HTTP 401
 jsonpath "$.refusal" == "not-authenticated"
 
 # =============================================================================
-# 4. Storefront BFF: UC-014, multi-upstream (Ordering + Billing), and UC-016
+# 4. Storefront BFF: Static SPA hosting, cross-role isolation, UC-014, multi-upstream (Ordering + Billing), and UC-016
 # =============================================================================
+
+# 4.0. Static SPA index and client-route fallback on storefront-bff (`STATIC_DIR`)
+GET {{storefront_bff}}/
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<title>The Shop — Fresh Produce &amp; Pantry</title>"
+body contains "<div id=\"root\"></div>"
+
+GET {{storefront_bff}}/orders
+HTTP 200
+[Asserts]
+header "Content-Type" contains "text/html"
+header "X-Content-Type-Options" == "nosniff"
+header "Cache-Control" == "no-cache"
+body contains "<title>The Shop — Fresh Produce &amp; Pantry</title>"
+body contains "<div id=\"root\"></div>"
+
+GET {{storefront_bff}}/assets/missing.js
+HTTP 404
+[Asserts]
+jsonpath "$.refusal" == "route-not-found"
+
+# 4.1. Cross-role isolation on storefront-bff: merchandiser JWT is refused with 403 not-authorised
+POST {{storefront_bff}}/auth/session
+Content-Type: application/json
+Sec-Fetch-Site: same-origin
+{"token": "{{merch_tok}}"}
+HTTP 403
+[Asserts]
+jsonpath "$.refusal" == "not-authorised"
+
+GET {{storefront_bff}}/api/ordering/catalogue
+Authorization: Bearer {{merch_tok}}
+HTTP 403
+[Asserts]
+jsonpath "$.refusal" == "not-authorised"
 
 POST {{storefront_bff}}/auth/session
 Content-Type: application/json

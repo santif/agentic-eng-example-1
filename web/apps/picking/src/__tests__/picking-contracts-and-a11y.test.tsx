@@ -608,7 +608,7 @@ describe('picking portal deterministic contract-sample & tactile light/dark acce
         },
       });
 
-      for (const badDraft of ['540.5', '2,5', '1.5', '1e2', '-5', 'abc', '']) {
+      for (const badDraft of ['540.5', '540.', '2.0', '2,5', '1.5', '1e2', '-5', 'abc', '']) {
         await user.clear(pearInput);
         if (badDraft.length > 0) {
           await user.type(pearInput, badDraft);
@@ -616,10 +616,61 @@ describe('picking portal deterministic contract-sample & tactile light/dark acce
         expect(pearInput.value).toBe(badDraft);
         await user.click(within(dialog).getByRole('button', { name: 'Confirm picking result' }));
         expect(pearInput).toHaveAttribute('aria-invalid', 'true');
+        if (badDraft.length > 0) {
+          expect(within(dialog).getByText(/using digits only/i)).toBeInTheDocument();
+        }
         expect(within(dialog).queryByText(/HTTP 0|HTTP 422/)).not.toBeInTheDocument();
       }
       expect(putCalls).toBe(0);
     });
+  });
+
+  it('keeps focus on the Awaiting picking shipments landmark when post-mutation queue refresh fails with 503', async () => {
+    await withContractTest(
+      server,
+      'UC-006 post-mutation 503 queue refresh focus fallback',
+      async () => {
+        server.useSample({
+          method: 'get',
+          path: '/auth/session',
+          sample: 'http/bff-session-picker.json',
+        });
+        server.useSample({
+          method: 'get',
+          path: '/api/shipping/picking-list',
+          sample: 'http/shipping-picking-list.json',
+        });
+
+        const user = userEvent.setup();
+        renderPickingPortal('light');
+
+        await user.click(
+          await screen.findByRole('button', { name: 'Record picking for O-1001' }),
+        );
+        const dialog = await screen.findByRole('dialog');
+
+        server.useSample({
+          method: 'put',
+          path: '/api/shipping/shipments/O-1001/picking-result',
+          sample: 'http/shipping-picking-confirmation-picked.json',
+        });
+        server.useRefusal({
+          method: 'get',
+          path: '/api/shipping/picking-list',
+          refusal: 'shipping-unavailable',
+          sample: 'http/refusal-shipping-unavailable.json',
+        });
+
+        await user.click(within(dialog).getByRole('button', { name: 'Confirm picking result' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(/Unable to load picking queue/i);
+        await waitFor(() => {
+          expect(
+            screen.getByRole('region', { name: 'Awaiting picking shipments' }),
+          ).toHaveFocus();
+        });
+        expect(document.activeElement).not.toBe(document.body);
+      },
+    );
   });
 
   it('renders accumulated 422 violations, 409 cancelled/conflict/cut-off refusals with zero status notices, and preserves Idempotency-Key across 503 retries', async () => {
