@@ -1,5 +1,5 @@
 //! Shared edge gateway launcher for Ordering, Billing, and Shipping gateways.
-//! @implements ADR-0005, ADR-0008
+//! @implements ADR-0005, ADR-0008, ADR-0016
 
 use std::net::SocketAddr;
 use std::sync::Arc;

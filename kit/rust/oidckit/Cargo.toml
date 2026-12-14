@@ -1,0 +1,31 @@
+[package]
+name = "oidckit"
+description = "Project-agnostic OIDC native client library supporting discovery, RFC 8252 PKCE loopback, RFC 8628 Device Authorization Grant, JWT role claim extraction, and pluggable token storage."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[features]
+default = []
+os-keyring = ["dep:keyring"]
+
+[dependencies]
+axum = "0.8"
+base64 = "0.22"
+keyring = { version = "3", optional = true, default-features = false, features = ["apple-native", "windows-native", "sync-secret-service"] }
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+url = "2"

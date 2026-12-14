@@ -4,7 +4,7 @@ title: "Reference architecture"
 description: "This guide defines the unified Rust DMMF system architecture across pure domain/application crates, zero-container in-memory verification, and multi-process production deployment."
 tags: [ordering, billing, shipping, notifications, design, architecture]
 status: draft
-generated: { by: "antigravity/gemini-4-carbon", at: "2026-12-12T11:30:00Z" }
+generated: { by: "antigravity/gemini-4-neon", at: "2026-12-12T23:59:00Z" }
 ---
 
 # Overview
@@ -96,7 +96,7 @@ Every environment variable read through `kit/rust/envcfg` across `services/` is 
 | `JWKS_MIN_REFRESH_INTERVAL_SECONDS` | Edge gateways, BFF gateways | `10` | Minimum interval in seconds between consecutive live JWKS fetches (including post-failure cooldown). |
 | `JWT_ISSUER` | Edge gateways, BFF gateways | none | Optional expected JWT `iss` claim. |
 | `JWT_AUDIENCE` | Edge gateways, BFF gateways | none | Optional expected JWT `aud` claim. |
-| `JWT_ROLE_CLAIM` | Edge gateways, BFF gateways | policy `default_role_claim` (`role`) | JWT claim name carrying the caller role. |
+| `JWT_ROLE_CLAIM` | Edge gateways, BFF gateways | policy `default_role_claim` (`role`) | JWT claim name or dot-delimited path carrying the caller role string or array of role strings. |
 | `REDIS_URL` | BFF gateways (required), Edge gateways (optional), `ops` (optional) | required for BFFs; none for context gateways | Redis connection URL backing BFF session/PKCE storage (`bff:sess:*`), sliding-window rate limiting, and `ops` reset flush. |
 | `RATE_LIMIT_MAX_REQUESTS` | Edge gateways, BFF gateways | `120` (`500` in Compose) | Maximum allowed requests per caller `sub` per window. |
 | `RATE_LIMIT_WINDOW_SECONDS` | Edge gateways, BFF gateways | `60` | Sliding rate-limit window duration in seconds. |

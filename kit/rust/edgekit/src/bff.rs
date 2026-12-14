@@ -1015,11 +1015,7 @@ async fn establish_session_from_claims(
     state: &BffState,
     claims: &serde_json::Map<String, Value>,
 ) -> Result<(String, SessionRecord, u64), Response> {
-    let token_role = claims
-        .get(&state.jwt.role_claim)
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if token_role != state.portal.role {
+    if !crate::claim_matches_role(claims, &state.jwt.role_claim, &state.portal.role) {
         return Err(httpkit::refusal(StatusCode::FORBIDDEN, "not-authorised"));
     }
 
@@ -1071,7 +1067,7 @@ async fn establish_session_from_claims(
     let email = string_claims.get("email").cloned();
     let record = SessionRecord {
         sub: sub.to_owned(),
-        role: token_role.to_owned(),
+        role: state.portal.role.clone(),
         email,
         claims: string_claims,
         csrf_token,
