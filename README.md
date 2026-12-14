@@ -6,7 +6,7 @@ Monorepo unifying formal domain specification (OKF v0.3), machine-readable inter
 
 Start with the [engineering guide](docs/onboarding/README.md) to follow an order from checkout to settlement, trace a delivery fee through the code, and [run the project locally](docs/onboarding/README.md#local-development).
 
-The accompanying Spanish presentation is available as a [PDF](docs/the-shop-ingenieria/The-Shop-ingenieria.pdf), an [editable PowerPoint](docs/the-shop-ingenieria/The-Shop-ingenieria.pptx), or an [offline HTML deck](docs/the-shop-ingenieria/The-Shop-ingenieria.html).
+The companion presentation is available as a [PDF](docs/the-shop-engineering/The-Shop-engineering.pdf), an [editable PowerPoint](docs/the-shop-engineering/The-Shop-engineering.pptx), or an [offline HTML deck](docs/the-shop-engineering/The-Shop-engineering.html).
 
 ## Layout
 
