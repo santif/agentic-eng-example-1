@@ -36,6 +36,7 @@ pub struct SpecCoverage {
     pub rust_test_modules: Vec<String>,
     pub web_modules: Vec<String>,
     pub web_features: Vec<String>,
+    pub tui_modules: Vec<String>,
     pub e2e_tests: Vec<String>,
     pub race_tests: Vec<String>,
     pub acceptance_tests: Vec<String>,
@@ -48,6 +49,7 @@ pub struct TraceReport {
     pub rust_modules_scanned: usize,
     pub web_modules_scanned: usize,
     pub web_feature_files_scanned: usize,
+    pub tui_modules_scanned: usize,
     pub e2e_files_scanned: usize,
     pub race_files_scanned: usize,
     pub acceptance_files_scanned: usize,
@@ -83,6 +85,7 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
                     rust_test_modules: Vec::new(),
                     web_modules: Vec::new(),
                     web_features: Vec::new(),
+                    tui_modules: Vec::new(),
                     e2e_tests: Vec::new(),
                     race_tests: Vec::new(),
                     acceptance_tests: Vec::new(),
@@ -95,6 +98,7 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
     let mut rust_modules_scanned = 0usize;
     let mut web_modules_scanned = 0usize;
     let mut web_feature_files_scanned = 0usize;
+    let mut tui_modules_scanned = 0usize;
     let mut e2e_files_scanned = 0usize;
     let mut race_files_scanned = 0usize;
     let mut acceptance_files_scanned = 0usize;
@@ -152,6 +156,34 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
                 errors.push(format!(
                     "trace: configured services_root '{}' contains no Rust (.rs) modules",
                     rel_display(&ws.root, dir)
+                ));
+            }
+        }
+    }
+
+    // 2b. Scan optional standalone TUI/CLI Rust modules (`tui_root/**/*.rs`)
+    if let Some(tui_dir) = ws.tui_dir() {
+        if !tui_dir.is_dir() {
+            errors.push(format!(
+                "trace: configured tui_root '{}' does not exist",
+                rel_display(&ws.root, &tui_dir)
+            ));
+        } else {
+            for path in collect_files_with_ext(&tui_dir, "rs") {
+                tui_modules_scanned += 1;
+                let rel = rel_display(&ws.root, &path);
+                let declared =
+                    scan_tag_header(&path, &rel, "@implements", false, &defined.all, &mut errors)?;
+                for id in declared {
+                    if let Some(entry) = coverage.get_mut(&id) {
+                        push_unique(&mut entry.tui_modules, &rel);
+                    }
+                }
+            }
+            if tui_modules_scanned == 0 {
+                errors.push(format!(
+                    "trace: configured tui_root '{}' contains no Rust (.rs) modules",
+                    rel_display(&ws.root, &tui_dir)
                 ));
             }
         }
@@ -366,6 +398,7 @@ pub fn check_traceability(ws: &WorkspacePaths) -> Result<TraceReport> {
         rust_modules_scanned,
         web_modules_scanned,
         web_feature_files_scanned,
+        tui_modules_scanned,
         e2e_files_scanned,
         race_files_scanned,
         acceptance_files_scanned,
@@ -1953,6 +1986,9 @@ fn scan_tag_header(
 fn collect_files_with_ext(root: &Path, ext: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = WalkDir::new(root)
         .into_iter()
+        .filter_entry(|e| {
+            !e.file_type().is_dir() || !matches!(e.file_name().to_str(), Some("target" | ".git"))
+        })
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())

@@ -29,6 +29,8 @@ jobs:
         run: cargo test --workspace
       - name: Frontend toolkit and portal checks
         run: make web-check
+      - name: TUI workspace checks (fmt, clippy, contract & headless TUI tests)
+        run: make tui-check
       - name: Specctl checks (OKF, profile, contracts, trace, invariants, extract-check, rule attestations)
         run: cargo run --package specctl -- check
       - name: Verify production Docker stage (build-prod)

@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/shop-api-client",
+    "crates/shop-cli",
+]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
